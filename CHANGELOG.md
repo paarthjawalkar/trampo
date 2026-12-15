@@ -4,6 +4,40 @@ What changes for a team using Trampo, newest first. The format follows Keep a Ch
 change are in `docs/decisions.md`. An entry marked (gap filler) or (new) is this product's own and not the practice it
 was built from. Unless an entry says more, upgrading means setting `core_version` in `workspace.yaml` to the new version.
 
+## [Unreleased]
+
+## [0.7.2] - 2026-12-15
+
+### Added
+- Every question an agent asks has one shape: the question, `Risk:`, `Flagged:`, two or three lettered answers and `Recommended:`, each line at most 200 characters. A question out of shape is refused, naming the rule it broke (T82).
+- A question under an agent's name, and a worker's notice, that holds a file path, a commit or file hash or the agent's own state key is refused by kind, never quoting the value. Tracker item ids are allowed. The paths and ids a question rests on are kept in its `research`, shown by `agent.py questions <name>` (T82).
+- A blocker owned by a person needs an `ask` or a `no_ask` reason, or the run batch is refused (T82).
+- An approver's question back on an item's question is quoted into `sessions/<item>/reply.md`, at most 500 characters with sender and time, for the item's next worker to read as data; the item still waits, and a non-approver's reply is never copied (T82).
+- The findings agent keeps its ready queue, ignore queue, dispositions, source coverage and triage notes as markdown under `sessions/agents/<name>/`, written from its state and never read back; a tick that changes nothing writes nothing (T83).
+- Every wait of the findings agent on a person is a row in its `blockers.md` (what is missing, who it waits on, the ask class) with a `block` line in its ledger, and a cleared row with a `clear` line when it ends (T83).
+- A tick that changes the pool or a wait adds one `lanes:` line to its notes: places used before and after against the cap, and the blocker row of each empty place a wait holds back (T83).
+- A worker is known by the session id its launch program printed last (a review launch prints its worktree first and the session id last), and the agent's day ledger gets a `spawn` line naming the item and the session, or saying it is unknown (T84).
+- Every worker that ends gets one `usage` line: item, session, input, output, cache read and cache write tokens and minutes, read from its own transcript. A cost is written only from the team's `prices:` in `workspace.yaml`, one line per model (`model-name: input output cache-read cache-write`, dollars per million tokens), and only when every model the worker used has one. A release check writes a line with its verdict (T84).
+- `event.py stats` prints a `measures:` line: the share of critical and high findings with a verdict within 1 and 7 days, with counts, and the review findings met again after the change was updated. The health check names a row of `memory/dev/improvements.md` that lacks its date, measure, amount, verdict or cohort sizes (T84).
+- `tracker attachments <id>`, `tracker fetch <id> <attachment>` and `tracker attach <id> <file>`: list an item's files, fetch one per call into `.trampo/attachments/<id>/<attachment>` (a name built from two checked ids, never written over, at most 25 MB, ignored by git in every seeded workspace and checked before each fetch), and attach a workspace file back. Attach refuses a link, a path outside the workspace and a file named like a credential before any call, and an agent attaches only to an item assigned to it. Triage lists and fetches the reporter's files before anything else (T20).
+
+### Changed
+- The findings agent's draft, proven and escalate questions use the shape, with answers `a` and `b` read as yes and no; a bare yes or no still works, and the questions no longer carry paths (T82).
+- The ask slot contract check sends a question in the shape and checks that the record carries the options and the recommended letter; the ask record carries `recommended` (T82).
+- An agent tick commits its records, the release of the claims of units that left its pool, and its state in one commit (T83).
+- A `clear` event with a note settles only the block with that note; a `clear` without one still settles every block of its session (T83).
+- Agent notices are in words too: the review, card, findings and monitor agents no longer name a file, a commit or a state key in a notice. A notice that still holds one is sent with each such name replaced by its kind ("a file", "a commit"), never dropped, and its full text and research are kept in the agent's last 20 notices, which `agent.py questions <name>` lists after the open questions as plain capped lines (T82b).
+- A finished card worker is stopped, unless its checkout holds commits its upstream lacks: then a blocker row names the item and the count and a person is told once; the row clears and the worker stops once the commits are shared (T84).
+- A worker is called stuck from its transcript's last line, not its start time, and the notice gives the minutes since that line (T84).
+- A file or path named like a credential is matched without case, so `.ENV`, `.SSH/id_rsa` and the runtime's settings file in any spelling are refused as their lower-case forms are (T20).
+
+### Fixed
+
+- A worker launched by `claude --bg` is measured: its session id is read from anywhere in the last lines the launch printed, a full id or a short id of 8 or more hex characters, and its transcript is found by the full id or by a short id that begins exactly one. A short id that begins several gives a usage line saying the transcript is ambiguous, with no numbers (T84b).
+- `prices:` takes an optional fifth figure for 1-hour cache writes. With four figures every write is priced at the one cache-write figure (T84b).
+- The pass-through hooks no longer run forever when a machine-wide hook calls the repository's own hook back, and an agent's state commit that a hook holds past 60 seconds is stopped, its lock removed, and the tick says so (T84b).
+- The slot protocol states the 80-character limit on a findings row value (T84b).
+
 ## [0.7.1] - 2026-12-10
 
 ### Added

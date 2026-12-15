@@ -418,6 +418,50 @@ class MachineWideHooks(unittest.TestCase):
         self.assertIn('the machine says no to this commit', r.stderr)
         self.assertNotIn('more', testenv.sh(self.ws, 'git', 'log', '-1', '--format=%s'))
 
+    CHAIN = ('#!/bin/sh\nn=$(grep -c "machine {name}" {log} 2>/dev/null)\necho "machine {name}" >> {log}\n[ "${{n:-0}}" -ge 5 ] && exit 0\n'
+             'local="$(git rev-parse --git-dir)/hooks/{name}"\n[ -x "$local" ] && exec "$local" "$@"\nexit 0\n')
+
+    def committed(self, seconds=30):
+        (self.ws / 'notes.md').write_text('chain\n')
+        testenv.sh(self.ws, 'git', 'add', 'notes.md')
+        proc = subprocess.Popen(['git', '-C', str(self.ws), 'commit', '-q', '-m', 'chain', '--', 'notes.md'], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            proc.communicate(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, 9)
+            proc.communicate()
+            self.fail(f'the commit did not finish in {seconds} seconds: a hook called itself back')
+        return proc.returncode
+
+    def test_a_machine_hook_that_chains_back_to_the_repositorys_own_hook_runs_once_and_the_commit_finishes(self):
+        for name in ('pre-commit', 'commit-msg', 'post-commit'):
+            self.hook(name, self.CHAIN.format(name=name, log=self.log))
+        prepush.install(self.ws)
+        self.assertEqual(self.committed(), 0)
+        ran = self.log.read_text().splitlines()
+        self.assertEqual({n: ran.count(f'machine {n}') for n in ('pre-commit', 'commit-msg', 'post-commit')},
+                         {'pre-commit': 1, 'commit-msg': 1, 'post-commit': 1})
+        self.assertFalse((self.ws / '.git/index.lock').exists())
+
+    def test_a_machine_pre_push_and_prepare_commit_msg_that_chain_back_run_once_too(self):
+        for name in ('pre-push', 'prepare-commit-msg'):
+            self.hook(name, self.CHAIN.format(name=name, log=self.log))
+        prepush.install(self.ws)
+        self.assertEqual(self.committed(), 0)
+        sent = subprocess.run(['git', '-C', str(self.ws), 'push', '-q', 'origin', 'main'], capture_output=True, text=True, timeout=30)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        ran = self.log.read_text().splitlines()
+        self.assertEqual((ran.count('machine pre-push'), ran.count('machine prepare-commit-msg')), (1, 1))
+
+    def test_the_marker_of_one_hook_does_not_skip_another_hook_a_machine_hook_runs(self):
+        self.hook('pre-commit', f'#!/bin/sh\ngit -C "$(git rev-parse --show-toplevel)" status -s >/dev/null\n"$(git rev-parse --git-dir)/hooks/post-merge"\n'
+                  f'echo "machine pre-commit" >> {self.log}\n')
+        self.hook('post-merge', f'#!/bin/sh\necho "machine post-merge" >> {self.log}\n')
+        prepush.install(self.ws)
+        self.assertEqual(self.committed(), 0)
+        self.assertEqual([l for l in self.log.read_text().splitlines() if 'prepare' not in l], ['machine post-merge', 'machine pre-commit'])
+
     def test_the_machines_post_merge_runs_for_a_merge_in_the_workspace(self):
         self.hook('post-merge', f'#!/bin/sh\necho "machine post-merge $1" >> {self.log}\n')
         prepush.install(self.ws)

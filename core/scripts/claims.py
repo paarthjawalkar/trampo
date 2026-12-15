@@ -232,21 +232,28 @@ def update(ws, kind, key, item, **fields):
         committed(ws, [f'{DIR}/{name}'], f'claim: {kind} {shown(key, 60)} for {shown(item, 60)}: {", ".join(fields)}')
 
 
-def drop(ws, names, message):
+def drop(ws, names, message, hold=None):
+    """Remove the claims; the commit that says so is made here, or, with a list as `hold`, left to the caller, who commits the
+    paths added to it with the result that released them."""
     for name in names:
         (Path(ws) / DIR / name).unlink(missing_ok=True)
-    committed(ws, [f'{DIR}/{n}' for n in names], message)
+    rels = [f'{DIR}/{n}' for n in names]
+    if hold is None:
+        committed(ws, rels, message)
+    else:
+        hold += rels
 
 
-def release(ws, item=None, holder=None, keep=(), kinds=KINDS):
-    """Free this copy's claims of the item, or every one the holder holds for an item not in `keep`: [(kind, key)] freed."""
+def release(ws, item=None, holder=None, keep=(), kinds=KINDS, hold=None):
+    """Free this copy's claims of the item, or every one the holder holds for an item not in `keep`: [(kind, key)] freed. With
+    a list as `hold` the claims' paths go into it and nothing is committed (see `drop`)."""
     me, gone = copy_of(ws), []
     for name, rec in local(ws):
         if rec.get('copy') != me or rec.get('kind') not in kinds:
             continue
         if (item and rec.get('item') == item) or (holder and rec.get('holder') == holder and rec.get('item') not in keep):
             gone.append((name, rec))
-    drop(ws, [n for n, _ in gone], f"claims released: {', '.join(sorted({shown(r.get('item'), 60) for _, r in gone}))}")
+    drop(ws, [n for n, _ in gone], f"claims released: {', '.join(sorted({shown(r.get('item'), 60) for _, r in gone}))}", hold)
     return [(r['kind'], r.get('key')) for _, r in gone]
 
 

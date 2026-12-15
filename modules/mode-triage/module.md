@@ -1,6 +1,6 @@
 ---
 name: mode-triage
-version: 0.7.1
+version: 0.7.2
 kind: triage
 seeds:
   - seeds/modes/triage.md
@@ -8,7 +8,7 @@ seeds:
   - seeds/incidents/decisions.md
   - seeds/incidents/HANDOVER.md
 optional_slots:
-  tracker: search move create
+  tracker: search move create attachments fetch
   monitoring: alarm query
   evidence: put
 ---

@@ -25,6 +25,8 @@ STATES = ('open', 'in progress', 'in review', 'ready for release', 'done')
 FIRST_ITERATION = 'iteration 1'
 NOT_FILLED = 3
 SETTLE_DAYS = 90
+ATTACH_MAX = 25 * 1024 * 1024
+SECRET_WORD = re.compile(r'\w*(?:token|secret|password|api_?key|private_?key|credential)\w*', re.I)
 
 
 class Refused(Exception):
@@ -55,6 +57,16 @@ def now():
 def out(*rows):
     for row in rows:
         print(json.dumps(row, ensure_ascii=False))
+
+
+def credential_file(path):
+    """The hook list's rule for a file named like a credential, kept small: this file is copied alone into a team's slots."""
+    parts, name = Path(path.casefold()).parts, Path(path.casefold()).name
+    env = re.fullmatch(r'\.env(?:\.[\w.-]+)?', name) and not re.fullmatch(r'\.env\.(?:example|sample)', name)
+    return bool(env or name.endswith('.settings.json') or (name in ('settings.json', 'settings.local.json') and {'.claude', '.pi'} & set(parts))
+                or name.endswith(('.pem', '.key', '.crt', '.cer', '.der', '.p8', '.p12', '.pfx', '.jks', '.keystore'))
+                or re.match(r'id_(?:rsa|dsa|ecdsa|ed25519)', name) or any(SECRET_WORD.fullmatch(p) for p in re.split(r'[.-]', name))
+                or {'.ssh', '.aws', '.gnupg', 'slots'} & set(parts[:-1]))
 
 
 def text_of(path):
@@ -117,6 +129,17 @@ def tracker(verb, args):
     with Store('tracker', {'seq': 0, 'items': {}}) as db:
         items = db['items']
 
+        def stored(path, name, kind='application/octet-stream'):
+            try:
+                data = Path(path).read_bytes()
+            except OSError:
+                raise Refused(f'{path} cannot be read: give the file to attach')
+            sha = hashlib.sha256(data).hexdigest()
+            (home() / 'attachments').mkdir(exist_ok=True)
+            (home() / 'attachments' / sha).write_bytes(data)
+            return {'attachment': f"A{sum(len(i.get('attachments', [])) for i in items.values()) + 1}", 'name': name, 'bytes': len(data),
+                    'type': kind, 'sha256': sha}
+
         def item(key):
             if key.rsplit('-', 1)[0] != mine:
                 raise Refused(f"{key} is outside the team's project {mine}: this tracker reads and writes only {mine} items")
@@ -124,6 +147,7 @@ def tracker(verb, args):
                 raise Refused(f'there is no item {key}')
             items[key].setdefault('iteration', '')
             items[key].setdefault('blocked', False)
+            items[key].setdefault('attachments', [])
             return items[key]
         if verb == 'list':
             who, state = flag(args, '--assignee'), flag(args, '--state')
@@ -157,6 +181,38 @@ def tracker(verb, args):
             i = item(key)
             i['comments'].append({'n': len(i['comments']) + 1, 'by': me(), 'at': now(), 'text': text_of(path)})
             out({'id': key, 'comment': len(i['comments'])})
+        elif verb == 'attachments':
+            out(*[{f: a[f] for f in ('attachment', 'name', 'bytes', 'type')} for a in item(need(args, 1, 'tracker attachments <id>')[0])['attachments']])
+        elif verb == 'fetch':
+            if len(args) != 3:
+                raise Refused('usage: tracker fetch <id> <attachment> <file>: one attachment per call')
+            key, wanted, dest = args
+            found = [a for a in item(key)['attachments'] if a['attachment'] == wanted]
+            if not found:
+                raise Refused(f'{key} has no attachment {wanted}')
+            if found[0]['bytes'] > ATTACH_MAX:
+                raise Refused(f'{wanted} is over 25 MB: fetch refuses it')
+            data = (home() / 'attachments' / found[0]['sha256']).read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            try:
+                with open(dest, 'xb') as fh:
+                    fh.write(data)
+            except FileExistsError:
+                raise Refused(f'{dest} already exists: fetch never writes over a file')
+            except OSError:
+                raise Refused(f'{dest} cannot be written: give a new file in a folder that exists')
+            out({'path': dest, 'bytes': len(data), 'sha256': sha})
+        elif verb == 'attach':
+            key, path = need(args, 2, 'tracker attach <id> <file>')
+            i = item(key)
+            if credential_file(path):
+                raise Refused(f'{path} is named like a credential: attach refuses it')
+            i['attachments'].append(stored(path, Path(path).name))
+            out({'id': key, 'attachment': i['attachments'][-1]['attachment']})
+        elif verb == 'sim-attach':
+            key, name, kind, path = need(args, 4, 'tracker sim-attach <id> <name> <type> <file>')
+            item(key)['attachments'].append(stored(path, name, kind))
+            out({'attachment': items[key]['attachments'][-1]['attachment']})
         elif verb == 'create':
             fields, body = headed(text_of(need(args, 1, 'tracker create <file>')[0]))
             if not fields.get('title'):
@@ -166,7 +222,7 @@ def tracker(verb, args):
             state = fields.get('state', 'open').lower()
             items[key] = {'id': key, 'title': fields['title'], 'body': body, 'state': state if state in STATES else 'open',
                           'assignee': fields.get('assignee', ''), 'needs': fields.get('needs', '').replace(',', ' ').split(),
-                          'iteration': '', 'blocked': fields.get('blocked', '').lower() in ('yes', 'true'),
+                          'iteration': '', 'blocked': fields.get('blocked', '').lower() in ('yes', 'true'), 'attachments': [],
                           'created_by': me(), 'comments': [], 'history': [{'by': me(), 'at': now(), 'state': state}]}
             out({'id': key})
         elif verb == 'sim-iteration':
@@ -195,8 +251,11 @@ def ask(verb, args):
             db['seq'] += 1
             key = f"q{db['seq']}"
             options = [list(o) for o in re.findall(r'(?m)^\s*([a-z])[).]\s+(.+)$', text)]
-            db['asks'][key] = {'key': key, 'subject': subject, 'text': text, 'options': options, 'by': me(), 'at': now(), 'open': True}
-            record(ev='ask', key=key, subject=subject, options=options, at=now())
+            picked = re.search(r'(?m)^Recommended:\s*([a-z])\b', text)
+            recommended = picked.group(1) if picked else None
+            db['asks'][key] = {'key': key, 'subject': subject, 'text': text, 'options': options, 'recommended': recommended,
+                               'by': me(), 'at': now(), 'open': True}
+            record(ev='ask', key=key, subject=subject, options=options, recommended=recommended, at=now())
             out({'key': key})
         elif verb == 'poll':
             have = {e.get('id') for e in seen() if e.get('ev') == 'answer'}

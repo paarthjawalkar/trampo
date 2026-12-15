@@ -806,7 +806,7 @@ def read_only_why(cmd, raw, path):
 
 MASK = Path(__file__).resolve().parent / 'mask.py'
 SECRET_FILE = re.compile(r'''(?<![\w.-])\.env(?!\.(?:example|sample)(?![\w.-]))(?:\.[\w-]+)*(?![\w-])'''
-                         r'''|(?<![\w-])\.(?:claude|pi(?:/agent)?)/settings(?:\.local)?\.json|[\w-]+\.settings\.json''')
+                         r'''|(?<![\w-])\.(?:claude|pi(?:/agent)?)/settings(?:\.local)?\.json|[\w-]+\.settings\.json''', re.I)
 SECRET_NAME = r'\w*(?:token|secret|password|api_?key|private_?key|credential)\w*'
 VAR_USE = re.compile(r'\$(\{#?)?(\w+)(:?\+)?')
 NO_OUTPUT = {'cp', 'mv', 'rm', 'ls', 'touch', 'chmod', 'chown', 'stat', 'test', '[', 'ln', 'mkdir', 'source', '.', 'echo', 'printf',
@@ -829,11 +829,26 @@ def secret_word(name):
 
 
 def secret_path(path):
+    path = str(path).casefold()
     name = os.path.basename(path)
     if re.fullmatch(r'\.env(?:\.[\w.-]+)?', name):
         return not re.fullmatch(r'\.env\.(?:example|sample)', name)
     parts = Path(path).parts
     return name.endswith('.settings.json') or (name in ('settings.json', 'settings.local.json') and bool({'.claude', '.pi'} & set(parts)))
+
+
+CREDENTIAL_SUFFIXES = ('.pem', '.key', '.crt', '.cer', '.der', '.p8', '.p12', '.pfx', '.jks', '.keystore')
+CREDENTIAL_DIRS = {'.ssh', '.aws', '.gnupg', 'slots'}
+
+
+def credential_file(path):
+    """Whether a file is named like a credential: an env file, a key or certificate, a settings file the runtime reads, a file
+    whose name says token, secret, password or key, or anything in a folder that holds credentials or the team's adapters."""
+    path = str(path).casefold()
+    name = os.path.basename(path)
+    return bool(secret_path(path) or name.endswith(CREDENTIAL_SUFFIXES) or re.match(r'id_(?:rsa|dsa|ecdsa|ed25519)', name)
+                or any(secret_word(part) for part in re.split(r'[.-]', name))
+                or CREDENTIAL_DIRS & set(Path(path).parts[:-1]))
 
 
 def dump_or_value(toks):

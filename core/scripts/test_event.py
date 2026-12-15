@@ -509,6 +509,15 @@ class Report(Case):
         self.emit('--ev', 'clear')
         self.assertEqual(event.waiting(self.ws), [])
 
+    def test_a_clear_with_a_note_settles_only_the_block_with_that_note(self):
+        self.emit('--ev', 'start', '--subject', 'agent')
+        for note in ('draft:r1', 'draft:r2'):
+            self.emit('--ev', 'block', '--cause', 'approval-gate', '--note', note)
+        self.emit('--ev', 'clear', '--note', 'draft:r1')
+        self.assertEqual([w['note'] for w in event.waiting(self.ws)], ['draft:r2'])
+        self.emit('--ev', 'clear')
+        self.assertEqual(event.waiting(self.ws), [])
+
 
 class Stats(Case):
     def played(self):

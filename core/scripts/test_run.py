@@ -109,6 +109,25 @@ class Records(Case):
         self.assertIn('W-3: Open (can be dispatched now)', self.cmd('state'))
         self.assertIn('ask=access: login added', (self.ws / 'sessions/export/blockers.md').read_text())
 
+    def test_a_blocker_owned_by_a_person_says_how_the_person_hears_of_it(self):
+        block = {'op': 'block', 'missing': 'the spec', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'the spec is on the item'}
+        before = (self.ws / 'sessions/export/blockers.md').read_text()
+        said = self.write({'op': 'move', 'item': 'W-1', 'to': 'Intake', 'why': 'dispatched'}, block, status=1)
+        self.assertIn('must be asked', said)
+        self.assertIn('no_ask', said)
+        self.assertEqual((self.ws / 'sessions/export/blockers.md').read_text(), before)
+        self.write({**block, 'ask': 'scope'})
+        self.write({**block, 'missing': 'the logo', 'no_ask': 'Robin told us in the stand-up'})
+        text = (self.ws / 'sessions/export/blockers.md').read_text()
+        self.assertIn('no_ask: Robin told us in the stand-up', text)
+
+    def test_a_blocker_owned_by_the_controller_a_worker_or_an_agent_needs_neither(self):
+        (self.ws / 'agents').mkdir(exist_ok=True)
+        (self.ws / 'agents/card-agent.yaml').write_text('kind: card\n')
+        for owner in ('controller', 'worker W-1', 'Agent card-agent', 'card-agent'):
+            self.write({'op': 'block', 'missing': f'm {owner}', 'items': 'W-1', 'owner': owner, 'resume': 'it lands'})
+        self.assertEqual(self.cmd('state').count('owner'), 4)
+
     def test_a_batch_is_written_whole_or_not_at_all(self):
         before = (self.ws / 'sessions/export/phase-log.md').read_text()
         said = self.write({'op': 'move', 'item': 'W-1', 'to': 'Intake', 'why': 'dispatched'},
@@ -194,7 +213,8 @@ class Dispatch(Case):
     def test_an_item_whose_need_is_not_ready_or_whose_blocker_is_open_does_not_start(self):
         self.ready()
         self.assertIn('W-1 is at Open, not yet Ready', self.go('W-2', status=1))
-        self.write({'op': 'block', 'missing': 'the export spec', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'the spec is on the item'})
+        self.write({'op': 'block', 'missing': 'the export spec', 'items': 'W-1', 'owner': 'Robin Vale', 'resume': 'the spec is on the item',
+                    'ask': 'scope'})
         self.assertIn('blocker 1', self.go(status=1))
 
     def test_a_brief_missing_a_section_or_holding_an_open_point_is_refused(self):

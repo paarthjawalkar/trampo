@@ -13,8 +13,7 @@ prints, its key, version and sha256. **Ledger kind:** `card`.
 **As a worker** started by a run's controller or an agent's tick, the session writes no outward state: no claim,
 comment, move, push, review request, deploy or question to a person. Each step below that acts outward becomes a file
 in the record, and the controller or the tick does the act: a line `Commit: <id>` in `sessions/<item>/report.md` (the
-push and the review), the proof comment in `sessions/<item>/proof.md`, one question in `sessions/<item>/ask.md` (one
-line, then its options). An agent's worker ends with `agent.py --ws . handover <agent> <item>`. The deploy to the test
+push and the review), the proof comment in `sessions/<item>/proof.md`, one question in `sessions/<item>/ask.md` (the question on one line, `Risk:`, `Flagged:`, two or three lettered answers and `Recommended:`, each line at most 200 characters and no path, hash or state key in it). An agent's worker ends with `agent.py --ws . handover <agent> <item>`. The deploy to the test
 environment is theirs too, under that environment's lock; `sessions/<item>/outward.md` says what they did, so read it
 when you start again. Before the first edit, the work area the item changes goes in `sessions/<item>/area.md` (its first
 line the repository or folder, each later line a path in it, none for all of it), handed over the same way: edit there

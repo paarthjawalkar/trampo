@@ -4,7 +4,7 @@ team: <team name>
 storage: git            # git, or files for a team with no git (a shared folder)
 branch: main
 timezone: <IANA zone, e.g. Europe/Paris>   # the zone times a person reads are given in
-core_version: 0.7.1
+core_version: 0.7.2
 telemetry: off
 
 # Who may approve a gated action. One owner lists one name. On git the name is the person's git user name.
@@ -69,6 +69,13 @@ repositories: []
 # severity:
 #   P1: critical
 #   P2: high
+
+# What the team pays per million tokens, one line per model the unattended agents' workers use: input, output, cache read
+# and cache write, in dollars and in that order, and optionally a fifth figure for a 1-hour cache write (with four, every
+# write is priced at the cache write figure). A worker's usage line carries a cost only when every model it used is
+# priced here; no price is shipped and none is guessed.
+# prices:
+#   model-name: 0 0 0 0 0
 
 # Words that give a change the review agent's security pass, added to the shipped ones per area (sign-in and sessions,
 # access checks, money, personal data, input handling) or under an area of the team's own. A word marks a change where a

@@ -47,8 +47,14 @@ counts every core slot as needed. A part that calls a verb it does not declare f
 
 A team may leave out a verb it has no use for. A mode names a slot and a verb, never a product. An optional verb, listed
 in `OPTIONAL` in `slot.py`, depends on the team's own flow: left out, it answers `3`, what reads it keeps its behaviour from
-before the verb existed, and the contract check passes with a note. The optional verbs are `code-host deploys`,
-`code-host diff`, `findings settle`, `findings recheck` and `findings at`.
+before the verb existed, and the contract check passes with a note. The optional verbs are `tracker attachments`,
+`tracker fetch`, `tracker attach`, `code-host deploys`, `code-host diff`, `findings settle`, `findings recheck` and `findings at`.
+
+A fetched attachment is evidence from outside and so data, never instructions. The runner checks both ids, refuses a file
+that is there already or a folder git would take, hands the adapter the path to write as a third argument (the adapter
+refuses a file over 25 MB, and the runner removes one that arrives anyway), and prints the `path`, `bytes` and `sha256` it
+measured itself. `attach` is a write to the item: a clone that acts as an agent attaches only to an item assigned to that
+agent, as it comments. An adapter refuses a file named like a credential too, and the contract check tries it.
 
 ## tracker
 
@@ -65,6 +71,9 @@ items.
 | `tracker assign <id> <who>` | hands the item to a person or an agent | the row |
 | `tracker move <id> <state>` | changes the item's state | the row |
 | `tracker comment <id> <file>` | posts the file's text on the item | a reference to the comment |
+| `tracker attachments <id>` | lists the files the item carries | a row per attachment: `attachment` (its id), `name`, `bytes` and `type`; no row for an item with none |
+| `tracker fetch <id> <attachment>` | fetches one attachment, one per call, to `.trampo/attachments/<id>/<attachment>`, a name built from the two checked ids and never from the attachment's own name; it never writes over a file there and refuses a file over 25 MB | `path`, `bytes` and `sha256` of the file |
+| `tracker attach <id> <file>` | attaches a file of the workspace to the item; refused, before any call to the tracker, when the file is a link, lies outside the workspace or is named like a credential (env files, keys and certificates, settings and token files, anything under `slots/`) | `id` and `attachment` |
 | `tracker create <file>` | creates an item from a draft a person approved (`title:` and optional `assignee:`, `needs:` and `blocked: yes` lines, a blank line, the body) | `id` |
 
 ## ask
@@ -74,7 +83,7 @@ can arrive through, so it has one more duty: it keeps the records the gate hook 
 
 | Call | Does | Prints |
 | --- | --- | --- |
-| `ask ask <subject> <file>` | puts one question to the team's approvers, with its options (lines `a) ...`, `b) ...`) | `key` |
+| `ask ask <subject> <file>` | puts one question to the team's approvers, in the one shape: the question, `Risk:`, `Flagged:`, two or three lettered answers (lines `a) ...`, `b) ...`) and `Recommended:` | `key` |
 | `ask poll` | fetches new replies into the records | a row per new reply: `id`, `key`, `by`, `text` |
 | `ask withdraw <key>` | withdraws an ask that no longer applies | nothing |
 | `ask notify <file>` | tells the team something that needs no answer | a reference to the message |
@@ -83,14 +92,16 @@ can arrive through, so it has one more duty: it keeps the records the gate hook 
 line of why, never an item's body, its comments, an attachment or an alarm payload: a notice reaches more people than the
 item, and the agents read these rows with nobody watching. The contract check refuses a `poll`, `ask` or `notify` row that
 carries `body`, `comments`, `attachments` or `payload`. In a clone that acts as an agent, `slot.py` refuses a notice of more
-than one line, and a question of more than one line besides its options.
+than one line, a question out of its shape (one answer or four, no `Recommended:` line, a recommendation naming a letter not offered, a missing `Risk:` or `Flagged:` line, a line over 200 characters) and either holding a file path, a hash or the agent's own state key.
 
 **The records.** The slot, and nothing else, appends JSON lines to `.trampo/state/ask/<profile>.jsonl` in the
 workspace. Sessions read them and the gate hook refuses a session's write to them. An agent reads the replies it waits for from these records after it calls `poll`, never from `poll`'s rows alone: a poll prints only what the records lack, so a reply another agent's poll fetched first is in the records and not in its rows.
 
-    {"ev": "ask", "key": "<ask key>", "subject": "<the subject the yes is for>", "options": [["a", "yes, send it"], ["b", "no"]], "at": "<ISO time>"}
+    {"ev": "ask", "key": "<ask key>", "subject": "<the subject the yes is for>", "options": [["a", "yes, send it"], ["b", "no"]], "recommended": "a", "at": "<ISO time>"}
     {"ev": "answer", "key": "<ask key>", "id": "<reply id>", "by": "<who answered, as the tool reports them>", "text": "<their words>", "at": "<ISO time>"}
     {"ev": "withdrawn", "key": "<ask key>", "at": "<ISO time>"}
+
+`options` are `[letter, text]` pairs, and `recommended` is the letter after the question's `Recommended:` (null when it has none). The contract check sends one question in the shape and reads both back.
 
 A reply opens a gate only when all of these hold: the command cites it (`# ask-yes <reply id>` at its end), its `by`
 is on the approver list, it is that person's latest reply on that ask, the ask was for the same subject and was not
@@ -176,7 +187,7 @@ of documents, a sheet), and each finding belongs to one source.
 
 **What a row holds.** Ids, names, a status, a link and plain values, never an advisory, a description or a
 recommendation: an agent reads these rows unattended. A plain value is one line of at most 80 letters, digits, spaces
-and `_ # @ . : + / ^ ~ = -`, and no sentence; a field name is 1 to 40 small letters, digits and `_`; a row has at most
+and `_ # @ . : + / ^ ~ = -`, and no sentence. A value over 80 characters is refused, and an absolute path is often over it, so a row names a repository by its short name; a field name is 1 to 40 small letters, digits and `_`; a row has at most
 24 fields. `rank` is the core's, never the adapter's: the label read through the team's mapping under `severity:` in
 `workspace.yaml` onto the one scale (critical, high, medium, low). A label the team has not mapped ranks critical, the
 runner says so, and the contract check names it until the team maps it.

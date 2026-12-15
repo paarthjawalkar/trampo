@@ -156,10 +156,65 @@ def pin_transcript(session, path, replace=False):
         pass
 
 
-def pinned_transcript(session):
-    """The text of the transcript pinned for this sitting, or None when none is or it is no plain file."""
+def transcript_numbers(text):
+    """The numbers of a session transcript, and nothing else of it: {'first', 'last'} the epoch seconds of its first and last
+    timestamped lines, and {'models'} each model's summed input, output, cache_read and cache_write tokens, and of the cache_write the cache_write_1h the
+    transcript says were 1-hour writes. Its text is a
+    worker's own, so no word of it is read: a message that streamed in several lines counts once, by its id."""
+    stamps, seen = [], {}
+    for raw in str(text).split('\n'):
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        try:
+            stamps.append(datetime.fromisoformat(str(e.get('timestamp')).replace('Z', '+00:00')).timestamp())
+        except ValueError:
+            pass
+        msg = e.get('message')
+        u = msg.get('usage') if isinstance(msg, dict) else None
+        if isinstance(u, dict):
+            n = lambda k: u[k] if isinstance(u.get(k), int) and not isinstance(u.get(k), bool) and u[k] >= 0 else 0
+            made = u.get('cache_creation')
+            hour = made.get('ephemeral_1h_input_tokens') if isinstance(made, dict) else None
+            hour = hour if isinstance(hour, int) and not isinstance(hour, bool) and hour >= 0 else 0
+            seen[str(msg.get('id') or len(seen))] = (str(msg.get('model') or 'unknown')[:80], n('input_tokens'), n('output_tokens'),
+                                                     n('cache_read_input_tokens'), n('cache_creation_input_tokens'), hour)
+    models = {}
+    for model, *tokens in seen.values():
+        row = models.setdefault(model, dict.fromkeys(('input', 'output', 'cache_read', 'cache_write', 'cache_write_1h'), 0))
+        for k, v in zip(row, tokens):
+            row[k] += v
+    return {'first': min(stamps), 'last': max(stamps), 'models': models} if stamps else None
+
+
+def pinned_sessions(session):
+    """The sittings with a pinned transcript that `session` names: itself when it is pinned, else, for a short id of 8 or
+    more hex characters, every pinned sitting whose id starts with it."""
+    name = re.sub(r'[^\w-]', '', str(session or ''))
+    pins = config_dir() / 'pinned'
+    if not name:
+        return []
+    if (pins / name).is_file():
+        return [name]
+    if not re.fullmatch(r'[0-9a-f]{8,}', name):
+        return []
     try:
-        f = Path((config_dir() / 'pinned' / re.sub(r'[^\w-]', '', str(session or ''))).read_text(encoding='utf-8').strip())
+        return sorted(p.name for p in pins.iterdir() if p.name.startswith(name) and p.is_file())
+    except OSError:
+        return []
+
+
+def pinned_transcript(session):
+    """The text of the transcript pinned for this sitting, or None when none is, it is no plain file, or a short id names
+    more than one sitting."""
+    found = pinned_sessions(session)
+    if len(found) != 1:
+        return None
+    try:
+        f = Path((config_dir() / 'pinned' / found[0]).read_text(encoding='utf-8').strip())
         return f.read_text(encoding='utf-8', errors='replace') if f.is_file() and not f.is_symlink() else None
     except (OSError, ValueError):
         return None

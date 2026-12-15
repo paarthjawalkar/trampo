@@ -169,6 +169,34 @@ def check_reviews(ws, events, files):
     return fails
 
 
+IMPROVEMENTS = 'memory/dev/improvements.md'
+IMPROVEMENT_COLUMNS = ('edit', 'date', 'measure', 'by how much', 'verdict', 'cohorts')
+IMPROVEMENT_VERDICTS = ('too-early', 'confounded', 'helped', 'no observed effect', 'hurt')
+
+
+def check_improvements(ws, files):
+    """Every row of the improvements table the weekly review keeps carries its date, the measure the edit should move, by how
+    much, a verdict and the cohort sizes on both sides of it: a row without them says nothing a later review can judge."""
+    fails = []
+    for f in (f for f in files if f.relative_to(ws).as_posix() == IMPROVEMENTS):
+        rows = [[c.strip() for c in l.strip().strip('|').split('|')] for l in f.read_text(encoding='utf-8', errors='ignore').splitlines()
+                if l.lstrip().startswith('|')]
+        if [c.lower() for c in rows[0]] != list(IMPROVEMENT_COLUMNS) if rows else True:
+            fails.append(f"{IMPROVEMENTS}: its table has the columns {', '.join(IMPROVEMENT_COLUMNS)}, in that order")
+            continue
+        for row in rows[1:]:
+            if not set(''.join(row)) - set('-: '):
+                continue
+            edit, day, measure, amount, verdict, cohorts = (row + [''] * 6)[:6]
+            lacks = [word for word, ok in (
+                ('its date', re.fullmatch(r'\d{4}-\d{2}-\d{2}', day)), ('the measure it should move', measure), ('by how much', amount),
+                (f"a verdict ({', '.join(IMPROVEMENT_VERDICTS)})", verdict in IMPROVEMENT_VERDICTS),
+                ('the cohort sizes on both sides', len(re.findall(r'\d+', cohorts)) >= 2)) if not ok]
+            if lacks:
+                fails.append(f'{IMPROVEMENTS}: the row "{shown(edit, 60)}" lacks {", ".join(lacks)}')
+    return fails
+
+
 NO_BACKSTOP = re.compile(r'(?i)(?:nothing|none|no|not yet|n/?a|tbd|todo|unknown|\?+)(?: yet| so far| for now)?[\s.!]*')
 
 
@@ -329,6 +357,7 @@ def check(ws, rebuild=False):
             pass
     fails += check_incidents(ws)
     fails += check_reviews(ws, events, files)
+    fails += check_improvements(ws, files)
     import run
     fails += run.team_problems(cfg.get('run') if isinstance(cfg.get('run'), dict) else {})
     f2, w2 = extra_checks(ws, cfg, events, files)

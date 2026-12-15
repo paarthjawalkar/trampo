@@ -302,6 +302,10 @@ def passes(hook):
     return PASS in text
 
 
+def chain_mark(name):
+    return 'TRAMPO_PASS_' + name.upper().replace('-', '_')
+
+
 def pass_through(home, outside, kept):
     """One stub in the repository's folder for each of the machine's other hooks, so they still run for this
     repository now that git looks here. A hook a person put here themselves stays and is named in kept."""
@@ -315,13 +319,16 @@ def pass_through(home, outside, kept):
         if hook.exists() and not ours:
             kept.append(name)
             continue
-        # read again at run time: a stub of ours put out there later would call back here
+        # read again at run time: a stub of ours put out there later would call back here. The marker stops a machine hook
+        # that chains to this repository's own hook of the same name from being run again, and again
+        mark = chain_mark(name)
         body = (f'#!{sys.executable} -B\n# {PASS}: installed by prepush.py install; edit nothing here\n'
                 'import os\nimport subprocess\nimport sys\n'
+                f'if os.environ.get({mark!r}):\n    sys.exit(0)\n'
                 f'hook = {str(theirs)!r}\n'
                 'try:\n    text = open(hook, encoding="utf-8", errors="replace").read()\nexcept OSError:\n    sys.exit(0)\n'
                 f'if any(m in text for m in {OUR_MARKS!r}) or not os.access(hook, os.X_OK):\n    sys.exit(0)\n'
-                'sys.exit(subprocess.run([hook, *sys.argv[1:]]).returncode)\n')
+                f'sys.exit(subprocess.run([hook, *sys.argv[1:]], env={{**os.environ, {mark!r}: "1"}}).returncode)\n')
         if not ours or hook.read_text(encoding='utf-8') != body:
             hook.write_text(body, encoding='utf-8')
         hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -421,7 +428,8 @@ def then(ws, name, args, text=None):
     home, outside = hooks_dir(ws), recorded(ws)
     for after in [home / f'{name}.next'] + ([outside / name] if outside else []):
         if after.is_file() and os.access(after, os.X_OK) and not is_stub(after):
-            code = subprocess.run([str(after), *args], input=text, text=True).returncode
+            code = subprocess.run([str(after), *args], input=text, text=True,
+                                  env={**os.environ, chain_mark(name): '1'}).returncode
             if code:
                 return code
     return 0
@@ -480,10 +488,14 @@ def main(argv=None):
               'ledger that holds it and share: the push carries both')
         return 0
     if len(argv) >= 2 and argv[0] == 'message':
+        if os.environ.get(chain_mark('prepare-commit-msg')):
+            return 0
         return message(argv[1], argv[2:])
     if len(argv) < 2 or argv[0] != 'run':
         print(__doc__)
         return 2
+    if os.environ.get(chain_mark('pre-push')):
+        return 0
     ws, remote = argv[1], (argv[2] if len(argv) > 2 else 'origin')
     try:
         text = sys.stdin.read()

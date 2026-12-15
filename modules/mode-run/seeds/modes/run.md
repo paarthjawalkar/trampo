@@ -24,7 +24,7 @@ Intake, Coding, Local checks, Review request, Waiting build, Reading build, Wait
 
 ## Blockers
 
-One register row per missing thing, not per item: what is missing, the items waiting, the owner, the observable resume condition and the ask class. Park an item only for something irreversible or only a person can give. A blocker owned by a person goes to them through the ask slot once, with the exact thing needed.
+One register row per missing thing, not per item: what is missing, the items waiting, the owner, the observable resume condition and the ask class. Park an item only for something irreversible or only a person can give. A blocker owned by a person goes to them through the ask slot once, with the exact thing needed: the row carries its `ask` class, or a `no_ask` saying why nobody is asked, and a batch with neither is refused.
 
 ## Outward acts
 

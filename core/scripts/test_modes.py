@@ -356,10 +356,9 @@ class HardenedSeeds(unittest.TestCase):
 
     def test_the_findings_docs_quote_the_draft_ask_as_sent_and_say_an_escalate_is_already_told_to_a_person(self):
         docs = self.section('docs/agents.md', 'What a proven finding becomes')
-        self.assertIn('"<name>: Draft <row> is ready: <n> findings from <source>, highest <rank>, at <draft path>. Yes: a person '
-                      'creates the item from it. No: its findings are declined and never drafted again."', docs)
-        self.assertIn('"findings: Draft r1 is ready: 1 finding from login, highest critical, at '
-                      'sessions/agents/drafts/findings-r1.md.', docs)
+        self.assertIn('"<name>: Draft <row> is ready: <n> findings from <source>, highest <rank>. Create the item from it?", answers '
+                      '`a) Yes: a person creates the item from it.` and `b) No: its findings are declined and never drafted again.`', docs)
+        self.assertIn("The draft's path is the question's `research`, never in what a person reads.", docs)
         for rel, text in (('docs/agents.md', docs), ('modules/mode-agents/seeds/modes/agents.md',
                                                      self.section('modules/mode-agents/seeds/modes/agents.md', 'The findings agent'))):
             self.assertIn('an `escalate` is already told to a person', text, rel)

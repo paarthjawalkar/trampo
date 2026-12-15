@@ -21,7 +21,8 @@ and a line under its `## Hosts` naming the hosts the item dials: the worker gets
 probe under `run:` in workspace.yaml must hold first (credentials_unproven).
 
 A batch is JSON, {"message": "<commit subject>", "records": [...]}, each record one of:
-  {"op": "block", "missing": .., "items": .., "owner": .., "resume": .., "ask": ..}   a new blocker row; ask optional
+  {"op": "block", "missing": .., "items": .., "owner": .., "resume": .., "ask": .., "no_ask": ..}   a new blocker row; a
+                                                  person's owns it only with an ask, or a no_ask saying why nobody is asked
   {"op": "edit", "id": "3", "status": "cleared", "note": .., "owner": .., ...}       any cell of a row
   {"op": "move", "item": "W-4", "to": "Coding", "why": .., "from": ..}                "from" defaults to the last move
   {"op": "item", "item": "W-4", "set": {"worker": .., "branch": .., "review": .., "next": ..}}
@@ -160,6 +161,14 @@ class Run:
         return True
 
 
+def of_a_person(run, owner):
+    """Whether a blocker's owner is a person: anyone but the controller, a worker or an agent of this workspace."""
+    who = re.sub(r'\s+', ' ', str(owner).strip().lower())
+    agents = {f.stem.lower() for f in (Path(run.ws) / 'agents').glob('*.yaml')}
+    return not (who.split(' ')[0] in ('controller', 'worker', 'agent') or who in agents
+                or who.split(' ')[-1] in agents or who in {str(w['worker']).lower() for w in run.ledger().values()})
+
+
 def apply(run, batch):
     """The three files after the batch, or Refused naming the first record that does not pass."""
     if not isinstance(batch, dict) or not str(batch.get('message') or '').strip() or not isinstance(batch.get('records'), list):
@@ -176,8 +185,12 @@ def apply(run, batch):
                               'event that resumes it')
             if r.get('ask') is not None and r['ask'] not in ASKS:
                 raise Refused(f"{where}: ask is one of {', '.join(ASKS)}")
+            if not (r.get('ask') or str(r.get('no_ask') or '').strip() or not of_a_person(run, r['owner'])):
+                raise Refused(f"{where}: its owner is a person, so the person must be asked (an ask: {', '.join(ASKS)}) or the reason "
+                              'for not asking given (no_ask)')
             row = {'id': str(max([int(b['id']) for b in register] or [0]) + 1), **{k: cell(r[k]) for k in CELLS},
-                   'status': f'open {stamp(day=True)}' + (f" ask={r['ask']}" if r.get('ask') else '')}
+                   'status': f'open {stamp(day=True)}' + (f" ask={r['ask']}" if r.get('ask') else '')
+                   + (f" no_ask: {cell(r['no_ask'])}" if str(r.get('no_ask') or '').strip() else '')}
             if len(' | '.join(row.values())) > REG_CAP:
                 raise Refused(f'{where}: a blocker row is at most {REG_CAP} characters; the detail belongs in the item\'s record')
             register.append(row)

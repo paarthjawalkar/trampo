@@ -36,9 +36,13 @@ from doctor import SECRET_PATTERNS
 from slot import NOT_FILLED, OPTIONAL, SETTLE_DAYS, SLOTS, deploy_row, diff_text, finding_rows, team_names, team_slot, used, version_rows
 
 ITEM = ('id', 'state', 'assignee', 'title', 'needs')
+ATTACHMENT = ('attachment', 'name', 'bytes', 'type')
 CLAIMED = (*ITEM, 'iteration', 'blocked')
 REVIEW = ('review', 'branch', 'state', 'author', 'approvals', 'checks', 'open_findings', 'behind', 'head')
-ASK_RECORD = {'ask': ('key', 'subject', 'options', 'at'), 'answer': ('key', 'id', 'by', 'text', 'at'), 'withdrawn': ('key', 'at')}
+ASK_RECORD = {'ask': ('key', 'subject', 'options', 'recommended', 'at'), 'answer': ('key', 'id', 'by', 'text', 'at'), 'withdrawn': ('key', 'at')}
+CHECK_OPTIONS = [['a', 'yes: nothing happens.'], ['b', 'no: nothing happens.']]
+CHECK_QUESTION = ('Is the contract check reaching you?\nRisk: none, this is a test of the adapter.\nFlagged: the contract check.\n'
+                  + ''.join(f'{letter}) {text}\n' for letter, text in CHECK_OPTIONS) + 'Recommended: a, it only checks the adapter.\n')
 # what a notice or a reply row never carries: the agents read these rows unattended, and a notice reaches more people than its item
 BODY = ('body', 'comments', 'attachments', 'payload')
 
@@ -154,6 +158,8 @@ class Check:
 
 def tracker(c, write):
     shown = c.call('list', fields=ITEM) + c.call('search', 'contract', fields=ITEM)
+    for row in shown[:1]:
+        c.call('attachments', str(row.get('id')), fields=ATTACHMENT, bare=True)
     if c.foreign:
         c.refuses('read', c.foreign)
         c.expect(c.foreign not in {r.get('id') for r in shown}, f"list or search shows {c.foreign}, an item outside the team's project")
@@ -175,6 +181,7 @@ def tracker(c, write):
     back = (c.call('read', key, one=True) or [{}])[0]
     c.expect(all(back.get(f) == claimed.get(f) for f in CLAIMED), 'what claim prints is not what a read shows after it: print the item read back')
     c.call('comment', key, c.draft('a comment from the contract check\n'), one=True)
+    attachments(c, key)
     read = c.call('read', key, one=True)
     c.expect(read and any('contract check' in str(x.get('text')) for x in read[0].get('comments') or []), 'a comment posted is not read back')
     states = {r.get('state') for r in c.call('list', fields=ITEM)}
@@ -186,16 +193,45 @@ def tracker(c, write):
              'lags shows the same way: run the check again)')
     if c.foreign:
         for args in (('claim', c.foreign), ('assign', c.foreign, 'contract-check'), ('move', c.foreign, 'done'),
-                     ('comment', c.foreign, c.draft('a comment from the contract check\n'))):
+                     ('comment', c.foreign, c.draft('a comment from the contract check\n')), ('attachments', c.foreign),
+                     ('attach', c.foreign, c.draft('a file from the contract check\n')),
+                     ('fetch', c.foreign, 'contract-check', str(Path(tempfile.mkdtemp()) / 'refused'))):
             c.refuses(*args)
+
+
+def attachments(c, key):
+    """Attach a small file to the test item, list it, fetch it and check the checksum; a file named like a credential is refused."""
+    tmp = Path(tempfile.mkdtemp())
+    small, text = tmp / 'contract-check.txt', 'contract check, attached\n'
+    small.write_text(text, encoding='utf-8')
+    c.call('attach', key, str(small), fields=('attachment',), one=True)
+    listed = c.call('attachments', key, fields=ATTACHMENT, bare=True)
+    c.expect(any(r.get('name') == small.name and r.get('bytes') == len(text.encode()) for r in listed),
+             'an attachment posted is not listed with its name and its size in bytes')
+    if listed:
+        back = tmp / 'back.txt'
+        got = c.call('fetch', key, str(listed[0].get('attachment')), str(back), fields=('path', 'bytes', 'sha256'), one=True)
+        stored = back.read_bytes() if back.is_file() else None
+        c.expect(stored is not None, 'fetch leaves no file at the path it is given')
+        c.expect(not got or stored is None or got[0].get('sha256') == hashlib.sha256(stored).hexdigest(),
+                 'fetch prints a sha256 that is not the sha256 of the file it wrote')
+        c.expect(stored is None or any(r.get('attachment') == listed[0].get('attachment') and r.get('bytes') == len(stored) for r in listed),
+                 'fetch writes a file whose size is not the bytes the list shows')
+        again = c.run('fetch', key, str(listed[0].get('attachment')), str(back))
+        c.expect(again is None or again.returncode != 0, 'fetch writes over a file that exists')
+    secret = tmp / '.env'
+    secret.write_text('contract-check\n', encoding='utf-8')
+    before = len(c.call('attachments', key, fields=ATTACHMENT, bare=True))
+    refused = c.run('attach', key, str(secret))
+    c.expect(refused is None or refused.returncode in (1, NOT_FILLED), 'attaching a file named like a credential is not refused')
+    c.expect(len(c.call('attachments', key, fields=ATTACHMENT, bare=True)) == before, 'a file named like a credential was attached')
 
 
 def ask(c, write):
     c.call('poll', fields=('id', 'key', 'by', 'text'), bare=True)
     if not write:
         return
-    made = c.call('ask', 'contract-check', c.draft('Is the contract check reaching you?\n\na) yes\nb) no\n'), fields=('key',), one=True,
-                  bare=True)
+    made = c.call('ask', 'contract-check', c.draft(CHECK_QUESTION), fields=('key',), one=True, bare=True)
     key = made[0].get('key') if made else None
     c.call('notify', c.draft('A notice from the contract check. No answer is needed.\n'), one=True, bare=True)
     if key:
@@ -209,7 +245,8 @@ def ask(c, write):
         for e in mine:
             c.expect(all(f in e for f in fields), f'a "{ev}" record lacks one of {", ".join(fields)}')
     asked = [e for e in events if e.get('ev') == 'ask' and e.get('key') == key]
-    c.expect(not asked or asked[0].get('options') == [['a', 'yes'], ['b', 'no']], 'the ask record does not carry the options as [letter, text] pairs')
+    c.expect(not asked or asked[0].get('options') == CHECK_OPTIONS, 'the ask record does not carry the options as [letter, text] pairs')
+    c.expect(not asked or asked[0].get('recommended') == 'a', 'the ask record does not carry the recommended letter')
 
 
 def code_host(c, write):

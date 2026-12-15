@@ -29,7 +29,7 @@ from pathlib import Path
 import event
 import review_check
 import severity
-from agent import (DAY, NOT_A_PASS, answered, begin, candidate, findings_answer, finish, forget, heard, ledger, load, mark, outside, say,
+from agent import (DAY, NOT_A_PASS, answered, begin, candidate, findings_answer, finish, forget, heard, ledger, load, mark, outside, quiet_for, say, settle,
                    share, spec, stamp, start, tell, unranked, when)
 from common import same
 from run import slot_rows
@@ -189,8 +189,8 @@ def outcomes(ws, name, cfg, rec, now):
         rec['ceiling'] = True
         mark(ws, name, 'pause', stamp(now))
         tell(ws, name, [f'ceiling:{rec["ref"]}'], f'paused itself: {len(by_me)} of its comments on {rec["ref"]}, over its '
-             f'limit of {cfg.get("max_comments", 20)}. A person reads the change, then resumes it with agent.py resume {name}.',
-             now, every=float('inf'))
+             f'limit of {cfg.get("max_comments", 20)}. A person reads the change, then resumes the agent.',
+             now, every=float('inf'), research=f'agent.py resume {name}')
         notes.append(f"{rec['ref']}: over {cfg.get('max_comments', 20)} comments, paused")
     unranked(ws, name, labels, now)
     return touched, notes
@@ -224,7 +224,9 @@ def tick(ws, name, now=None):
         rec['author'] = still.get(ref) or rec.get('author')
         t, said = outcomes(ws, name, cfg, rec, now)
         touched, notes = touched + t, notes + said
-        if ref in pool and now - when(pool[ref]) > float(cfg.get('review_minutes', 60)) * 60:
+        limit = float(cfg.get('review_minutes', 60)) * 60
+        quiet = quiet_for(load(ws, name, 'sessions').get(ref), now) if ref in pool else None
+        if ref in pool and now - when(pool[ref]) > limit and (quiet is None or quiet > limit):
             del pool[ref]
             t, said = not_reviewed(ws, name, ref, rec, f"the worker did not report within {cfg.get('review_minutes', 60)} minutes", now)
             touched.append(t)
@@ -269,7 +271,7 @@ def tick(ws, name, now=None):
         rec['head'], rec['base'] = head, str(row.get('base') or '')
         ok, said = start(ws, cfg, pool, ref, now)
         if ok:
-            rec.update(state='working', at=now, tree=tree_of(ws, said))
+            rec.update(state='working', at=now, tree=tree_of(ws, said) or tree_of(ws, (cfg.get('printed') or [''])[0]))
             intake.pop(ref, None)
             word = 'launched'
             notes.append(f'{ref}: review worker started')
@@ -280,6 +282,7 @@ def tick(ws, name, now=None):
     mark(ws, name, 'pool', json.dumps(pool))
     mark(ws, name, 'reviews', json.dumps(recs))
     mark(ws, name, 'intake', json.dumps(intake))
+    touched += settle(ws, name, cfg, pool, now)
     return finish(ws, name, word, notes + share(ws, name, now, sorted(set(map(str, touched)))))
 
 
@@ -315,6 +318,9 @@ def checked(ws, rec, findings, diff, labels, now):
     secrets = review_check.secrets(hosted or '')
     values = [s[3] for s in secrets + review_check.secrets(diff)]
     data, rows = without(data, values), [(i, without(f, values), why) for i, f, why in rows]
+    earlier = {(p['path'], p.get('category')) for p in rec.get('posted', {}).values()}
+    rec['again'] = sum(1 for _, f, why in rows if (why or '').startswith('duplicates an open finding')
+                       or (why == 'KEEP' and (f.get('path'), f.get('category')) in earlier))
     kept = [f for i, f, _ in rows if i in keep]
     unchecked = [f"Unchecked security finding, dropped by the evidence rules: {shown(f.get('title'), 120)} "
                  f"({shown(f.get('path'), 120)}:{f.get('line')}): {why}." for i, f, why in rows if i not in keep and f.get('category') == 'security']
@@ -425,6 +431,9 @@ def report(ws, name, ref, said, pool, recs, now):
         else:
             rec.setdefault('posted', {}).update(remember)
             rec.update(state='reviewed', at=now)
+            again = rec.pop('again', 0)
+            if again:
+                files.append(log(ws, rec, 'usage', subject=rec['subject'], usage={'measure': 'wrong-place', 'count': again}))
             return files, [f'{ref}: reviewed']
     t, told = not_reviewed(ws, name, ref, rec, why, now)
     return [t, *files], [f'{ref}: not reviewed, {shown(why, 140)}', *told]

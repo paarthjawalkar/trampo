@@ -39,4 +39,4 @@ def key(label, goal, table, unranked):
 def unmapped(label):
     """The one line a person is told of a label that maps to no rank."""
     return (f'severity "{shown(label, 20)}" maps to no rank, so it ranked critical; if it is the team\'s own word, map it under '
-            'severity: in workspace.yaml')
+            'severity: in the workspace settings')

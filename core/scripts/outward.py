@@ -4,7 +4,7 @@ this is the one place that acts on them, for the controller (`run.py publish`) a
 
   sessions/<item>/report.md   a line `Commit: <id>`: the commit, or the version a team's publish program takes
   sessions/<item>/proof.md    the proof for the item, from the card mode's proof template
-  sessions/<item>/ask.md      one question for a person: one line, then its option lines
+  sessions/<item>/ask.md      one question for a person, in the shape agent.unfit checks
   sessions/<item>/area.md     the work area the item changes, claimed before the worker edits it: its first line names
                               the repository or folder, each later line a path in it (none: all of it)
   sessions/<item>/outward.md  written here, never by the worker: each act done for the item, and how to undo a deploy
@@ -37,9 +37,9 @@ import claims
 import common
 from untrusted import read_held, shown, walked
 
-WRITES = {'tracker': ('claim', 'assign', 'move', 'comment', 'create'), 'ask': ('ask', 'withdraw', 'notify'),
+WRITES = {'tracker': ('claim', 'assign', 'move', 'comment', 'create', 'attach'), 'ask': ('ask', 'withdraw', 'notify'),
           'code-host': ('open-review', 'describe', 'comment', 'resolve')}
-REPORT, PROOF, ASK, AREA, RECORD = 'report.md', 'proof.md', 'ask.md', 'area.md', 'outward.md'
+REPORT, PROOF, ASK, AREA, RECORD, REPLY = 'report.md', 'proof.md', 'ask.md', 'area.md', 'outward.md', 'reply.md'
 HANDED_MAX = 256 * 1024
 COMMIT = re.compile(r'(?m)^Commit:[ \t]*(\S+)[ \t]*$')
 # a commit, an environment or an item given to a program as one argument: never an option or a path
@@ -204,10 +204,10 @@ def deployed(ws, env, item, commit):
     claims.update(ws, 'env', env, item, commit=commit)
 
 
-def release(ws, item=None, holder=None, keep=(), kinds=claims.KINDS):
+def release(ws, item=None, holder=None, keep=(), kinds=claims.KINDS, hold=None):
     """Free this copy's claims the item holds, or every one the holder holds for an item not in `keep`, its locks among
     them, both halves; the environments freed."""
-    freed = [key for kind, key in claims.release(ws, item, holder, keep, kinds) if kind == 'env']
+    freed = [key for kind, key in claims.release(ws, item, holder, keep, kinds, hold) if kind == 'env']
     if 'env' in kinds:
         freed += [env for env in unlock(ws, lambda r: (item and r.get('item') == item) or (
             holder and r.get('holder') == holder and r.get('item') not in keep)) if env not in freed]
@@ -275,15 +275,15 @@ def handed(ws, item):
     return out
 
 
-def noted(ws, item, line):
-    """One line in sessions/<item>/outward.md, which the worker reads when it starts again. It can write that folder, so
-    the file is opened without following a link and written only when it is a regular file with one name."""
+def noted(ws, item, line, record=RECORD):
+    """One line in sessions/<item>/outward.md (or `record`), which the worker reads when it starts again. It can write that
+    folder, so the file is opened without following a link and written only when it is a regular file with one name."""
     try:
         fd = walked(Path(ws) / 'sessions', (item,))
     except OSError:
         return
     try:
-        f = os.open(RECORD, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=fd)
+        f = os.open(record, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=fd)
     except OSError:
         return
     finally:

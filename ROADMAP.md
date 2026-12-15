@@ -10,7 +10,6 @@ that delivery runs only once both checks it relies on are in place.
 | Release | Adds | Why it is here |
 | --- | --- | --- |
 | 0.6.x | Hardening | The differences from the practice it was built from, listed under "Known differences" in the 0.6.0 entry of `CHANGELOG.md` |
-| 0.7.2 | Asks, records, measures and attachment verbs for the findings agent | The parts of the findings agent that were planned for 0.7.1 and moved so that 0.7.1 could ship what was ready |
 | 0.8 | Approval colours | Grades work Green, Amber or Red from the gates and the two agents' findings |
 | 0.9 | Unattended delivery for low-risk work | Uses the colours; starts with Green work only |
 

@@ -39,8 +39,10 @@ so sessions before and after an edit can be told apart.
    - `helped`, `no observed effect` or `hurt`: the measure the edit named moved the right way, did not move, or moved
      the wrong way.
 3. `hurt`, or `no observed effect` in two windows, proposes reverting the edit.
-4. Write the verdict beside the edit, in `memory/dev/` where the team keeps its list of process edits (edit, date,
-   the measure it should move and by how much, verdict, cohort sizes), in a later session than the one that made it.
+4. Write the verdict beside the edit, in `memory/dev/improvements.md` where the team keeps its list of process edits, a
+   table with the columns `edit | date | measure | by how much | verdict | cohorts` (the verdict one of `too-early`,
+   `confounded`, `helped`, `no observed effect`, `hurt`; the cohorts the session counts before and after), in a later
+   session than the one that made it. The health check names a row that lacks any of them.
 
 ## 3. One bounded edit
 
@@ -62,7 +64,9 @@ is a session like any other: open one with `--kind review --subject review-<date
 2. **The numbers come from a command.** Run `EV stats --ws . --since <first day of the window>`. Its first line is the
    totals line: how many sessions ended and how, how many of those stopped at least once, how many are still open, and
    how many named people wrote them. It counts sessions, never ledger lines. A team of five whose line says one person
-   is a review of one copy: say so in the file.
+   is a review of one copy: say so in the file. Its second line, `measures:`, gives the share of critical and high
+   findings that got a verdict within 1 day and within 7 days, with the counts, and the fixes in the wrong place the
+   review agent counted (a finding met again in a later run after the change was updated). Quote it beside the totals line.
 3. Every number in the review is copied from that output. Write "6 of 13 sessions stopped", never a count of lines.
 4. Write `retros/<date>.md` with the totals line quoted word for word, and two sections under exactly these headings:
    - `## Repeated causes`: each failure class `EV stats` lists under repeats, with its sessions and what would stop it

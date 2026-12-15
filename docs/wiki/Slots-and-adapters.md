@@ -22,7 +22,7 @@ flowchart LR
 
 | Slot | What it is for | Verbs |
 | --- | --- | --- |
-| `tracker` | where the team's work items live | `list`, `read`, `search`, `claim`, `assign`, `move`, `comment`, `create` |
+| `tracker` | where the team's work items live | `list`, `read`, `search`, `claim`, `assign`, `move`, `comment`, `create`, `attachments`, `fetch`, `attach` |
 | `ask` | how a person who is not at the keyboard is asked, answers, and is told things | `ask`, `poll`, `withdraw`, `notify` |
 | `code-host` | where the team's code is reviewed and built | `list`, `status`, `findings`, `open-review`, `describe`, `comment`, `resolve`, and optionally `deploys` and `diff` |
 | `monitoring` | where alarms, logs and metrics are read. Read-only | `alarms`, `alarm`, `checks`, `query` |

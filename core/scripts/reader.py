@@ -99,5 +99,5 @@ def refusal(said):
     words less every sentence about settings, since loading the person's own is what a read worker must never do."""
     for words, step in FIXES:
         if words in said:
-            return f'"{words}": do step {step}, in docs/agents.md, "Four one-time steps before a worker can start"'
+            return f'"{words}": do step {step}, in the agents guide, "Four one-time steps before a worker can start"'
     return ' '.join(s for s in re.split(r'(?<=[.!?])\s+', said.strip()) if 'setting' not in s.lower())

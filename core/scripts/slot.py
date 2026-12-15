@@ -10,6 +10,7 @@ slots/<slot>.yaml, read as the team agreed it. Exit: the slot's own status, 3 wh
 it did not answer in time, 2 when the call itself is refused, 1 when what the findings slot answered, or a code host's
 diff, cannot be used.
 """
+import hashlib
 import json
 import os
 import re
@@ -32,9 +33,12 @@ STUB = ('#!/bin/sh\n# Stub. The team replaces this file with its own program for
 NOT_FILLED, TIMED_OUT = 3, 124
 TIMEOUT = 60
 # the tracker verbs that change an item that exists; under an agent's name each waits for the ownership re-read
-ITEM_WRITES = ('claim', 'assign', 'move', 'comment')
+ITEM_WRITES = ('claim', 'assign', 'move', 'comment', 'attach')
 # a verb a team leaves out when its own flow has no answer to it: it exits 3, and what reads it keeps its behaviour from before
-OPTIONAL = {('code-host', 'deploys'): 'the release monitor opens each window at the tick that first sees an item done',
+OPTIONAL = {('tracker', 'attachments'): "a session reads the item's own text and nothing it carries",
+            ('tracker', 'fetch'): 'a person hands a session the file an item carries',
+            ('tracker', 'attach'): 'a person attaches the file to the item',
+            ('code-host', 'deploys'): 'the release monitor opens each window at the tick that first sees an item done',
             ('findings', 'settle'): 'a person settles a finding in its source',
             ('findings', 'recheck'): 'each source is read again on its own schedule',
             ('findings', 'at'): 'the review of a change to a dependency manifest is not a pass, as its findings at head '
@@ -62,6 +66,7 @@ LINK = re.compile(r'[a-z][a-z0-9+.-]{0,15}://[^\s"\'<>`\\]{1,280}', re.ASCII)
 SETTLE_DAYS = 90
 VERSION = ('version', 'published')
 VERSIONS_CHARS = 256 * 1024
+ATTACH_DIR, ATTACH_MAX = '.trampo/attachments', 25 * 1024 * 1024
 SETTLE = ('the finding id', 'the rule id', 'the approver', 'the expiry date')
 
 
@@ -375,6 +380,55 @@ def at_refusal(args):
     return 'at needs one commit id of at most 80 letters, digits and _#.:-, never an option or a path'
 
 
+def fetch_refusal(ws, args):
+    """Why `fetch <item> <attachment>` must not run, or None: two checked ids, a destination built from them alone that
+    does not exist yet and that git ignores."""
+    if len(args) != 2 or not all(FINDING_ID.fullmatch(a) for a in args):
+        return ('fetch needs one item id and one attachment id, each of at most 80 letters, digits and _#.:-, never an option or '
+                'a path: one attachment per call')
+    rel = f'{ATTACH_DIR}/{args[0]}/{args[1]}'
+    why = common.path_problem(ws, rel)
+    if why:
+        return why
+    if os.path.lexists(Path(ws) / rel):
+        return f'{rel} already exists: fetch never writes over a file'
+    if (Path(ws) / '.git').exists() and not common.git(ws, 'check-ignore', '-q', rel)[0]:
+        return f'git would take {rel}: add {ATTACH_DIR}/ to .gitignore first, so a fetched file never reaches history'
+    return None
+
+
+def fetched_row(ws, args):
+    """(row, None) of the file a fetch left, or (None, why); a file that is not a plain one within the limit is removed."""
+    rel = f'{ATTACH_DIR}/{args[0]}/{args[1]}'
+    f = Path(ws) / rel
+    if f.is_symlink() or not f.is_file():
+        f.unlink(missing_ok=True)
+        return None, f'the tracker slot did not leave a file at {rel}'
+    if f.stat().st_size > ATTACH_MAX:
+        f.unlink()
+        return None, f'the attachment is over 25 MB, so it was not kept'
+    data = f.read_bytes()
+    return {'path': rel, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}, None
+
+
+def attach_refusal(ws, args):
+    """Why `attach <item> <file>` must not run, or (None, the file's full path): a plain file of the workspace, never a
+    link, never named like a credential."""
+    if len(args) != 2 or not FINDING_ID.fullmatch(args[0]):
+        return 'attach needs one item id and one file', None
+    base = Path(ws).absolute()
+    rel = os.path.relpath(Path(args[1]) if Path(args[1]).is_absolute() else base / args[1], base)
+    why = common.path_problem(ws, rel)
+    if why:
+        return why, None
+    import hooks
+    if hooks.credential_file(rel):
+        return f'{rel} is named like a credential, so it is not attached: a credential never leaves the machine', None
+    if not (base / rel).is_file():
+        return f'{rel} is not a file of the workspace', None
+    return None, str(base / rel)
+
+
 def not_agents(ws, name, call):
     """Why this call, made under an agent's name, must not run: a write to a tracker item the agent no longer holds in an
     agent state, or a notice or question longer than one line. None in a person's clone."""
@@ -431,6 +485,12 @@ def main(argv=None):
         why = at_refusal(call[1:])
     if name == 'packages' and call[0] == 'versions':
         why = versions_refusal(call[1:])
+    fetching, to_run = name == 'tracker' and call[0] == 'fetch', list(call)
+    if fetching:
+        why = fetch_refusal(ws, call[1:])
+    if name == 'tracker' and call[0] == 'attach':
+        why, full = attach_refusal(ws, call[1:])
+        to_run = [*call[:2], full]
     if why:
         print(why, file=sys.stderr)
         return 2
@@ -452,8 +512,12 @@ def main(argv=None):
     if why:
         print(why, file=sys.stderr)
         return 2
+    if fetching:
+        landing = Path(ws) / ATTACH_DIR / call[1] / call[2]
+        landing.parent.mkdir(parents=True, exist_ok=True)
+        to_run.append(str(landing))
     try:
-        r = subprocess.run([str(Path(ws) / rel), *call], cwd=ws, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        r = subprocess.run([str(Path(ws) / rel), *to_run], cwd=ws, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         print(f'the {name} slot did not answer in {timeout} seconds and was stopped. Nothing it may have done is known: check '
               'before running it again', file=sys.stderr)
@@ -462,6 +526,14 @@ def main(argv=None):
         print(f'the {name} slot could not be run ({e}): {rel} must be a program the machine can start', file=sys.stderr)
         return 2
     said, unranked = r.stdout, set()
+    if fetching:
+        row, why = fetched_row(ws, call[1:]) if r.returncode == 0 else (None, None)
+        if r.returncode != 0:
+            (Path(ws) / ATTACH_DIR / call[1] / call[2]).unlink(missing_ok=True)
+        if why:
+            print(why, file=sys.stderr)
+            return 1
+        said = json.dumps(row) + '\n' if row else ''
     if name == 'findings' and r.returncode == 0 and call[0] in FINDING_FIELDS:
         rows, why = finding_rows(call[0], r.stdout, datetime.now(timezone.utc).timestamp(), severity.table(ws), unranked)
         if why:

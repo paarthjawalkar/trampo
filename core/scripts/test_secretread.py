@@ -16,6 +16,8 @@ import hooks  # noqa: E402
 
 REFUSED = (
     ('Bash', {'command': 'cat .env'}),
+    ('Bash', {'command': 'cat .ENV'}),
+    ('Bash', {'command': "python3 -c \"print(open('.Env').read())\""}),
     ('Bash', {'command': 'cat app/.env.local'}),
     ('Bash', {'command': 'grep PORT .env.production'}),
     ('Bash', {'command': "python3 -c \"print(open('.env').read())\""}),
@@ -35,6 +37,8 @@ REFUSED = (
     ('Bash', {'command': 'echo $CLOUD_CREDENTIALS'}),
     ('Read', {'file_path': 'WS/.env'}),
     ('Read', {'file_path': '~/.claude/settings.json'}),
+    ('Read', {'file_path': '~/.Claude/Settings.json'}),
+    ('Read', {'file_path': 'WS/.Env.local'}),
     ('read', {'path': '.env.staging'}),
     ('Grep', {'pattern': 'PORT', 'path': 'WS/.env', 'output_mode': 'content'}),
     ('Grep', {'pattern': 'x', 'glob': '.env*', 'output_mode': 'content'}),
@@ -44,6 +48,7 @@ PASSED = (
     ('Bash', {'command': '[ -n "$GITHUB_TOKEN" ] && echo set'}),
     ('Bash', {'command': 'test -z "$API_KEY" || echo present'}),
     ('Bash', {'command': 'cat .env.example'}),
+    ('Bash', {'command': 'cat .ENV.Example'}),
     ('Bash', {'command': 'cp .env.sample .env'}),
     ('Bash', {'command': 'grep -rn token core/'}),
     ('Bash', {'command': 'cat .env | python3 -B MASK'}),
@@ -181,6 +186,22 @@ class SecretRead(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout
         self.assertNotIn('Zq8vT3kLmN0pQ7rS2uW5xY9a', out)
         self.assertIn('<secret>', out)
+
+
+class CredentialNames(unittest.TestCase):
+    def test_a_path_is_compared_without_case_whole_so_a_differently_spelled_one_is_still_a_credential(self):
+        for path in ('.ENV', '.Env.local', 'app/.ENV.production', '.SSH/id_rsa', '.Aws/credentials', '.GnuPG/pubring.kbx',
+                     '.Claude/settings.json', '.CLAUDE/Settings.Local.JSON', 'Prod.Settings.JSON', 'Secrets.TXT', 'Server.PEM',
+                     'ID_RSA', 'SLOTS/tracker.cfg', 'Api_Token.txt'):
+            self.assertTrue(hooks.credential_file(path), path)
+        for path in ('.ENV', '.Env.local', 'app/.ENV.production', '.Claude/settings.json', '.CLAUDE/Settings.Local.JSON',
+                     '.PI/Settings.json', 'Prod.Settings.JSON'):
+            self.assertTrue(hooks.secret_path(path), path)
+
+    def test_the_examples_stay_allowed_in_any_case(self):
+        for path in ('.env.example', '.ENV.EXAMPLE', '.Env.Sample', 'app/.ENV.sample', 'notes.txt', 'Report.CSV', 'Settings.json'):
+            self.assertFalse(hooks.credential_file(path), path)
+            self.assertFalse(hooks.secret_path(path), path)
 
 
 if __name__ == '__main__':

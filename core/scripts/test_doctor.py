@@ -147,6 +147,40 @@ class Reviews(Case):
         self.assertFalse(any('2026-01-05' in f for f in fails), fails)
 
 
+class Improvements(Case):
+    HEAD = '| edit | date | measure | by how much | verdict | cohorts |\n| --- | --- | --- | --- | --- | --- |\n'
+    GOOD = '| shorter close note | 2026-01-05 | blocks per session | 20% fewer | helped | 24 before, 31 after |\n'
+
+    def table(self, *rows):
+        self.put('memory/dev/improvements.md', self.HEAD + ''.join(rows))
+        return [f for f in self.check()[0] if 'improvements' in f]
+
+    def test_a_complete_row_passes(self):
+        self.assertEqual(self.table(self.GOOD), [])
+
+    def test_a_row_with_no_cohort_sizes_is_named(self):
+        got = self.table('| shorter close note | 2026-01-05 | blocks per session | 20% fewer | helped |  |\n')
+        self.assertEqual(len(got), 1)
+        self.assertIn('"shorter close note"', got[0])
+        self.assertIn('the cohort sizes', got[0])
+
+    def test_a_row_with_one_cohort_size_is_still_named(self):
+        self.assertIn('the cohort sizes', self.table('| a | 2026-01-05 | m | 1% | hurt | 24 |\n')[0])
+
+    def test_a_row_lacking_its_date_measure_amount_or_verdict_says_each(self):
+        got = self.table('| a |  |  |  |  | 3 and 4 |\n')[0]
+        for lack in ('its date', 'the measure it should move', 'by how much', 'a verdict'):
+            self.assertIn(lack, got)
+
+    def test_a_verdict_outside_the_five_is_not_a_verdict(self):
+        self.assertIn('a verdict', self.table('| a | 2026-01-05 | m | 1% | probably fine | 3 and 4 |\n')[0])
+
+    def test_each_bad_row_is_named_and_the_good_one_is_not(self):
+        got = self.table(self.GOOD, '| bad one | 2026-01-05 | m | 1% | helped |  |\n')
+        self.assertEqual(len(got), 1)
+        self.assertIn('bad one', got[0])
+
+
 class Findings(Case):
     SETUP = ('sources:\n  in: web-app\n  out: sandbox\nranks:\n  - critical\nguards:\n  - no-production\nproof: reproduction\n'
              'output: item\ninterval: 60\ncap: 5\n')

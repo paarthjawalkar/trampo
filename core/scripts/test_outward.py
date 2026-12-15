@@ -62,6 +62,9 @@ def hand(ws, item, commit=None, proof=None, ask=None):
             (d / name).write_text(text)
 
 
+from test_asks import GOOD  # noqa: E402
+
+
 class Dispatch(test_run.Case):
     def setUp(self):
         super().setUp()
@@ -94,7 +97,7 @@ class Dispatch(test_run.Case):
 class Classified(unittest.TestCase):
     def test_every_slot_verb_that_writes_is_denied_to_a_worker_and_every_read_is_left_to_it(self):
         text = (HERE.parent / 'protocols/slots.md').read_text()
-        reads = {'tracker': {'list', 'read', 'search'}, 'ask': {'poll'}, 'code-host': {'list', 'status', 'findings', 'deploys', 'diff'}}
+        reads = {'tracker': {'list', 'read', 'search', 'attachments', 'fetch'}, 'ask': {'poll'}, 'code-host': {'list', 'status', 'findings', 'deploys', 'diff'}}
         for slot, verbs in reads.items():
             table = text.split(f'## {slot}\n')[1].split('\n## ')[0]
             self.assertEqual(set(re.findall(rf'^\| `{slot} ([\w-]+)', table, re.M)) - verbs, set(outward.WRITES[slot]), slot)
@@ -185,7 +188,7 @@ class Card(test_agent.World):
         self.hand(first, 'aaa1111')
         self.tick()
         self.assertEqual([l['item'] for l in outward.locks(self.bot)], [first])
-        self.hand(first, 'aaa1111', ask='Which format?\n a) csv\n b) json\n')
+        self.hand(first, 'aaa1111', ask=GOOD)
         self.tick()
         key = agent.load(self.bot, 'card-agent', 'waits')[first]
         self.assertIn(key, [a['key'] for a in run.slot_rows(self.lead, 'ask', 'sim-open')])
@@ -193,6 +196,16 @@ class Card(test_agent.World):
         run.slot_rows(self.lead, 'ask', 'sim-answer', key, 'a')
         self.tick()
         self.assertEqual(self.sent().count(first), 3)
+
+    def test_a_question_out_of_shape_is_not_asked_and_the_item_keeps_going(self):
+        first = self.items[0]
+        self.tick()
+        self.hand(first, 'aaa1111')
+        self.tick()
+        self.hand(first, 'aaa1111', ask='Which format?\n a) csv\n b) json\n')
+        self.tick()
+        self.assertEqual(run.slot_rows(self.lead, 'ask', 'sim-open'), [])
+        self.assertNotIn(first, agent.load(self.bot, 'card-agent', 'waits'))
 
     def test_a_takeover_releases_the_lock(self):
         first = self.items[0]
@@ -209,7 +222,7 @@ class Card(test_agent.World):
         self.tick()
         self.hand(first, 'aaa1111')
         self.tick()
-        self.hand(first, 'aaa1111', ask='Which format?\n a) csv\n b) json\n')
+        self.hand(first, 'aaa1111', ask=GOOD)
         self.tick()
         self.hand(second, 'bbb2222')
         self.tick()

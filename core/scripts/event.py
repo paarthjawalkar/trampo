@@ -27,6 +27,7 @@ import re
 import stat
 import statistics
 import sys
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -169,13 +170,15 @@ def emit_args(**given):
 
 
 def waiting(ws):
-    """Every block nobody has cleared, oldest first. A clear or an end settles the blocks of its session."""
+    """Every block nobody has cleared, oldest first. An end, or a clear with no note, settles the blocks of its session; a clear with a note settles the blocks with that note."""
     open_now, subject = {}, {}
     for e in load_events(ws)[0]:
         if e.get('ev') == 'start':
             subject[e.get('sid')] = e.get('subject')
         if e.get('ev') == 'block':
             open_now.setdefault(e.get('sid'), []).append(e)
+        elif e.get('ev') == 'clear' and e.get('note'):
+            open_now[e.get('sid')] = [b for b in open_now.get(e.get('sid'), []) if b.get('note') != e.get('note')]
         elif e.get('ev') in ('clear', 'end'):
             open_now.pop(e.get('sid'), None)
     now = datetime.now(timezone.utc)
@@ -384,7 +387,8 @@ def promote_runbooks(ws, item):
                       if not target.is_file() else None)
         if why:
             refused.append(f'{rel} {why}')
-            told_once(ws, f'runbook refusal: {rel} {why}', f'{item}: a runbook fact was not promoted. {rel} {why}. It stays there for a person to judge.')
+            told_once(ws, f'runbook refusal: {rel} {why}', f'{item}: a runbook fact was not promoted, as it {"changes a runbook\'s front matter" if "front matter" in why else "names a system runbook that does not exist"}. '
+                      'It stays staged for a person to judge.', f'{rel} {why}')
             continue
         day = datetime.now(timezone.utc).strftime('%Y-%m-%d')
         new = target.read_text(encoding='utf-8').rstrip('\n') + f'\n\n## From {item} ({day})\n\n{text.strip()}\n'
@@ -397,7 +401,7 @@ def promote_runbooks(ws, item):
     return promoted, refused
 
 
-def told_once(ws, key, text):
+def told_once(ws, key, text, research=''):
     """Tell a person through the ask slot, once per key, from where agents keep their state so no worker can silence it. A
     store that cannot be read tells again rather than stay silent; a worker's own close cannot write there, and leaves the
     telling to the tick or the controller."""
@@ -410,7 +414,7 @@ def told_once(ws, key, text):
     if not isinstance(told, dict) or key in told:
         return
     try:
-        sent = notify(ws, 'runbooks', text)
+        sent = notify(ws, 'runbooks', text, research)
     except OSError:
         return
     if sent:
@@ -460,6 +464,51 @@ def failure_classes(events):
         if dated:
             seen.setdefault(dated.group(1).casefold(), set()).add(e.get('sid'))
     return seen
+
+
+SNAPSHOTS = Path('sessions') / 'agents' / 'snapshots'
+QUICK = (1, 7)
+
+
+def epoch(text):
+    try:
+        return datetime.strptime(str(text), common.TS).replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def measures(ws, events, since='', asof=''):
+    """The line the weekly review quotes after the totals line: of the critical and high findings the findings agent's daily
+    snapshots first saw in the window, the share that got a verdict within 1 day and within 7 days, counting only those old
+    enough to have had that long; and the fixes in the wrong place the review agent's ledgers count, a finding met again in a
+    later run after the change was updated. A medium or low finding is in neither share."""
+    end = epoch(asof) if asof else time.time()
+    first = {}
+    for f in sorted((Path(ws) / SNAPSHOTS).glob('*.json')):
+        try:
+            snap = json.loads(f.read_text(encoding='utf-8'))
+            at = epoch(snap['at'])
+            rows = [r for r in snap['findings'] if r['rank'] in severity.RANKS[:2]]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        for r in rows:
+            first.setdefault(str(r['id']), at)
+    first = {i: at for i, at in first.items() if at is not None and str(datetime.fromtimestamp(at, timezone.utc))[:10] >= since}
+    got, wrong = {}, 0
+    for e in events:
+        u = e.get('usage') if e.get('ev') == 'usage' and isinstance(e.get('usage'), dict) else {}
+        at = epoch(e.get('ts'))
+        if u.get('measure') == 'wrong-place' and isinstance(u.get('count'), int) and str(e.get('ts', ''))[:10] >= since:
+            wrong += u['count']
+        if u.get('verdict') and at is not None:
+            for ref in e.get('refs') or []:
+                got[str(ref)] = min(got.get(str(ref), at), at)
+    shares = []
+    for days in QUICK:
+        cohort = [i for i, at in first.items() if end - at >= days * 86400]
+        hit = sum(1 for i in cohort if i in got and got[i] - first[i] <= days * 86400)
+        shares.append(f"within {days} day{'s' * (days != 1)}: {hit} of {len(cohort)} ({round(100 * hit / len(cohort)) if cohort else 0}%)")
+    return f"measures: critical and high findings with a verdict {', '.join(shares)}; fixes in the wrong place: {wrong}"
 
 
 def report(ws, since=None, until=None):
@@ -651,7 +700,9 @@ def main(argv=None):
         if said:
             print(said)
     elif a.cmd == 'stats':
-        print('\n'.join(stats_lines(load_events(a.ws)[0], a.since or '') + report(a.ws, a.since)))
+        events = load_events(a.ws)[0]
+        totals = stats_lines(events, a.since or '')
+        print('\n'.join(totals + [measures(a.ws, events, a.since or '')] + report(a.ws, a.since)))
     elif a.cmd == 'report':
         print('\n'.join(report(a.ws, a.since, a.until)))
     elif a.cmd == 'waiting':

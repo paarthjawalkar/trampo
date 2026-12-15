@@ -15,6 +15,7 @@
   agent.py --ws W pause NAME      stop NAME's ticks until `resume`; a person's switch
   agent.py --ws W resume NAME
   agent.py --ws W last NAME       the one word the last tick left
+  agent.py --ws W questions NAME  each question still open, with the paths and ids it rests on (its research), then its last 20 notices in full
 
 agents/NAME.yaml:
   kind: card | monitor | release | review, or a kind an installed part declares (`declared`), such as findings
@@ -53,6 +54,7 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -67,6 +69,7 @@ import common
 import event
 import outward
 import prepush
+import records
 import severity
 from run import ITEM_ID, WORKER_ENV, collides, credential_env, credentials_unproven, ported, slot_rows, worker_config
 from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
@@ -82,7 +85,17 @@ AGENT_STATES = (*OUR_LIMIT_STATES, 'in review')
 NOTICE_CHARS = 300
 # an option line of a question, as the ask slot reads one: "a) csv"
 OPTION = re.compile(r'^\s*[a-z][).]\s')
-OPTIONS_MAX = 5
+ASK_CHARS = 200
+URL = re.compile(r'\b[a-z][a-z0-9+.-]*://\S+', re.I)
+STATE_KEY = re.compile(r'\bagent-[\w-]+\.\w+|(?<!\w)\.trampo\b|\b[a-z][\w-]*-r\d+-[0-9a-f]{8}\b')
+FILE_PATH = re.compile(r'(?:^|[\s(\[`"\'])(?:(?:\.{0,2}|~)/[\w.~-]|[\w.-]*(?:/[\w.-]+){2,}|[\w.-]+/[\w.-]*\.[A-Za-z]\w{0,5}\b|'
+                       r'(?:sessions|agents|slots|telemetry|memory|docs|core|modules|findings|reports|drafts|evidence)/[\w.-]+|'
+                       r'[\w-]+\.(?:md|json|jsonl|ya?ml|txt|py|sh|log|toml)\b)')
+HASH = re.compile(r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b')
+INTERNAL = (('one of the agent\'s own state keys', STATE_KEY), ('a file path', FILE_PATH), ('a commit or file hash', HASH))
+MASKS = ((STATE_KEY, 'a state key'), (re.compile(FILE_PATH.pattern + r'[\w./~-]*'), 'a file'), (HASH, 'a commit'))
+NOTICES_KEPT = 20
+RECORD_CHARS = 2000
 DAY = 24 * 3600
 # an idle agent shares its beat this often: each share is a commit, and a tick comes every few minutes
 BEAT_SHARED = 3600
@@ -160,7 +173,7 @@ def moved_once(ws):
 
 # every state file an agent keeps as JSON: one that cannot be read stops the agent rather than read as empty
 STATE = ('pool', 'waits', 'told', 'watching', 'seen', 'reviews', 'intake', 'launched', 'proofs', 'dispositions', 'ready',
-         'declined', 'reported', 'scanned', 'questions')
+         'declined', 'reported', 'scanned', 'questions', 'research', 'coverage', 'noted', 'blockers', 'notices', 'sessions')
 
 
 class Damaged(SystemExit):
@@ -207,11 +220,32 @@ def level(ws):
         return False
 
 
+COMMIT_SECONDS = 60
+
+
+def committed(ws, args):
+    """True when the git call succeeded, False when it failed, None when it ran past COMMIT_SECONDS: then it and everything
+    it started are killed, and the index lock it left is removed."""
+    git_path = common.git(ws, 'rev-parse', '--git-path', 'index.lock')[1]
+    lock = Path(ws) / git_path if git_path else None
+    proc = subprocess.Popen([*common.GIT, '-C', str(ws), *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        return proc.wait(timeout=COMMIT_SECONDS) == 0
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        if lock:
+            lock.unlink(missing_ok=True)
+        return None
+
+
 def share(ws, name, now, also=()):
     """Write the agent's state into the tracked file and send it: one commit for a tick that changed something, none
     for one that did not. The beat alone is shared once an hour. Every claim the agent holds for a unit that left its
     pool is released first: at ready, at a park and at a takeover alike."""
-    outward.release(ws, holder=f'agent {name}', keep=set(load(ws, name, 'pool')))
+    freed = []
+    outward.release(ws, holder=f'agent {name}', keep=set(load(ws, name, 'pool')), hold=freed)
     f, old = shared(ws, name)
     state = {'pool': load(ws, name, 'pool'), 'waits': load(ws, name, 'waits'), 'paused': mark(ws, name, 'pause').exists()}
     if {k: old.get(k) for k in state} != state or now - when(old.get('beat')) >= BEAT_SHARED:
@@ -219,11 +253,14 @@ def share(ws, name, now, also=()):
         f.write_text(json.dumps({**state, 'beat': stamp(now)}, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     if common.storage_of(ws) != 'git':
         return []
-    paths = [str(p) for p in (f, *also) if Path(p).exists()]
-    common.git(ws, 'add', '--', *paths)
+    paths = [str(p) for p in (f, *also, day_file(ws, name, now)) if Path(p).exists()] + freed
+    common.git(ws, 'add', '-A', '--', *paths)
     if common.git(ws, 'diff', '--cached', '--quiet', '--', *paths)[0]:
         return []
-    if not common.git(ws, 'commit', '-q', '-m', f'agent {name}: state', '--', *paths)[0]:
+    done = committed(ws, ['commit', '-q', '-m', f'agent {name}: state', *(['-m', 'claims released'] * bool(freed)), '--', *paths])
+    if done is None:
+        return [f'{name}: its state commit did not finish in {COMMIT_SECONDS} seconds and was stopped, a git hook may be waiting']
+    if not done:
         return [f'{name}: its state could not be committed']
     return [] if level(ws) else [f'{name}: its state is committed and was not shared this tick']
 
@@ -242,6 +279,9 @@ def holds(ws, name):
     return {u for suffix in ('pool', 'waits', 'launched') for u in load(ws, name, suffix)}
 
 
+TAIL_LINES = 20
+
+
 def program(ws, cfg, field, item, env=None):
     """(True, the last line it printed) when the team's program ran, else (False, why)."""
     why = collides(ws, item, agent=cfg['name'])
@@ -253,7 +293,10 @@ def program(ws, cfg, field, item, env=None):
     r = subprocess.run([str(prog), '--', item], cwd=ws, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
                        env=env)
     if r.returncode == 0:
-        return True, (r.stdout.strip().splitlines() or [''])[-1][:4096]
+        tail = [l[:4096] for l in r.stdout.strip().splitlines()[-TAIL_LINES:]] or ['']
+        lines = tail[-2:]
+        cfg['printed'], cfg['tail'] = lines, tail
+        return True, lines[-1]
     return False, shown((r.stderr or r.stdout).strip(), NOTICE_CHARS)
 
 
@@ -371,7 +414,8 @@ def begin(ws, name, now, dry=False):
         told.unlink(missing_ok=True)
         return cfg, 'paused' if mark(ws, name, 'pause').exists() else None
     if not dry and not told.exists() and notify(ws, name, 'stopped, and acts on nothing until a person repairs or removes the '
-                                                          'file. Removing it forgets what it held. ' + ' '.join(bad)):
+                                                          'saved state it cannot read. Removing it forgets what it held.',
+                                                ' '.join(bad)):
         mark(ws, name, 'damaged', stamp(now))
     return cfg, 'damaged'
 
@@ -392,7 +436,154 @@ def start(ws, cfg, pool, unit, now, lane=None, brief=None):
     ok, said = launch(ws, cfg, unit, ports, brief)
     if ok:
         pool[unit] = stamp(now)
+        spawned(ws, cfg, unit, said, now)
     return ok, said
+
+
+SESSION_ID = re.compile(r'[A-Za-z0-9][\w.-]{0,127}')
+FULL_ID = re.compile(r'(?<![\w/.-])[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![\w/-]|\.\w)')
+SHORT_ID = re.compile(r'(?<![\w/.-])[0-9a-f]{8,}(?![\w/-]|\.\w)')
+
+
+def printed_session(lines):
+    """The session id in what a launch program printed: a full UUID when one is there, else a short id of 8 or more hex
+    characters standing as its own word, else a last line that is itself an id. Later lines win over earlier ones."""
+    text = '\n'.join(lines)
+    for pattern in (FULL_ID, SHORT_ID):
+        found = pattern.findall(text)
+        if found:
+            return found[-1]
+    return lines[-1] if lines and SESSION_ID.fullmatch(lines[-1]) else None
+
+
+def spawned(ws, cfg, unit, said, now):
+    """Keep the runtime's session id the launch program printed beside the worker's place, and say it in the agent's day
+    ledger. A program that printed no id leaves the session unknown, which the line says."""
+    session = printed_session(cfg.get('tail') or [said])
+    name = cfg['name']
+    mark(ws, name, 'sessions', json.dumps({**load(ws, name, 'sessions'), unit: {'session': session, 'at': stamp(now)}}))
+    diary(ws, name, cfg['kind'], now, 'spawn', refs=[unit], **({'worker': session} if session else {'note': 'session unknown'}))
+
+
+PRICED = ('input', 'output', 'cache_read', 'cache_write', 'cache_write_1h')
+
+
+def cost_of(ws, models):
+    """What `models` (each one's tokens) cost at the prices the team set under prices: in workspace.yaml, one line per model
+    giving its dollars per million tokens for input, output, cache read and cache write, in that order, and optionally a
+    fifth figure for a 1-hour cache write: with four, every write is priced at the cache write figure. None when any model
+    it used has no such line: nothing is priced by guess."""
+    prices = approval.approved_config(ws).get('prices')
+    total = 0
+    for model, tokens in models.items():
+        try:
+            figures = [float(x) for x in str(prices[model]).split()] if isinstance(prices, dict) else []
+        except (KeyError, ValueError):
+            return None
+        if len(figures) == len(PRICED) - 1:
+            figures.append(figures[3])
+        if len(figures) != len(PRICED):
+            return None
+        p = dict(zip(PRICED, figures))
+        total += (sum(tokens[k] * p[k] for k in PRICED[:3]) + (tokens['cache_write'] - tokens['cache_write_1h']) * p['cache_write']
+                  + tokens['cache_write_1h'] * p['cache_write_1h']) / 1e6
+    return round(total, 4) if models else None
+
+
+def measured(ws, name, kind, unit, now, launched=None, **more):
+    """The one usage line of a worker that ended, in the agent's day ledger: its session, the tokens and the minutes its own
+    transcript gives, and a cost when the team set prices. A worker whose transcript is not found is said so, with the minutes
+    since its launch. The path, or None when the agent kept no record of this worker."""
+    held = load(ws, name, 'sessions')
+    rec = held.pop(unit, None)
+    if rec is None and launched is None:
+        return None
+    mark(ws, name, 'sessions', json.dumps(held))
+    session = (rec or {}).get('session')
+    pins = common.pinned_sessions(session)
+    text = common.pinned_transcript(session) if session else None
+    got = common.transcript_numbers(text) if text else None
+    if len(pins) > 1:
+        usage = {'session': session, 'transcript': 'ambiguous'}
+    elif got:
+        total = {k: sum(m[k] for m in got['models'].values()) for k in ('input', 'output', 'cache_read', 'cache_write')}
+        session = pins[0]
+        usage = {'session': session, **total, 'minutes': max(0, round((got['last'] - got['first']) / 60))}
+        cost = cost_of(ws, got['models'])
+        usage.update({'cost': cost} if cost is not None else {})
+    else:
+        since = when((rec or {}).get('at') or launched)
+        usage = {'session': session, 'transcript': 'not found', 'minutes': max(0, round((now - since) / 60))}
+    return diary(ws, name, kind, now, 'usage', refs=[unit], usage={**more, **usage})
+
+
+def quiet_for(rec, now):
+    """Seconds since the last line of the worker's own transcript, or None when its session or transcript is not known."""
+    text = common.pinned_transcript((rec or {}).get('session')) if (rec or {}).get('session') else None
+    got = common.transcript_numbers(text) if text else None
+    return max(0, now - got['last']) if got else None
+
+
+def settle(ws, name, cfg, pool, now):
+    """A usage line for each worker the agent kept a session for whose place has left the pool: the ledger files written."""
+    return [f for unit in sorted(set(load(ws, name, 'sessions')) - set(pool)) for f in [measured(ws, name, cfg['kind'], unit, now)] if f]
+
+
+def bound_tree(ws, unit):
+    """The checkout `run.py dispatch` tied to this item in this workspace on this machine, or None."""
+    here = os.path.realpath(ws)
+    trees = [Path(str(b.get('worktree'))) for b in common.bindings() if os.path.realpath(str(b.get('workspace'))) == here and b.get('item') == unit]
+    return next((t for t in reversed(trees) if t.is_dir()), None)
+
+
+def unshared(tree):
+    """How many commits the checkout's branch holds that its upstream does not, or that no remote holds when it has no
+    upstream; None when git cannot say."""
+    ok, out = common.git(tree, 'rev-list', '--count', '@{u}..HEAD')
+    if not ok:
+        ok, out = common.git(tree, 'rev-list', '--count', 'HEAD', '--not', '--remotes')
+    return int(out) if ok and out.isdigit() else None
+
+
+def let_go(ws, name, cfg, units, now, skip=()):
+    """Stop each ended worker in `units` through the launch program's `stop`, unless its checkout holds commits its upstream
+    does not: those are never removed, a blocker row names the item and the count, and a person is told once. A row clears,
+    and the worker is stopped, once the commits are shared. (the ledger and record files written, the notes)"""
+    held, day, wrote, notes = load(ws, name, 'blockers'), stamp(now)[:10], [], []
+    before = json.dumps(held, sort_keys=True)
+    log = lambda ev, **fields: wrote.append(diary(ws, name, cfg['kind'], now, ev, **fields))
+    open_rows = {k.partition(':')[2] for k, b in held.items() if k.startswith('unshared:') and not b['cleared']}
+    for unit in sorted((set(units) | open_rows) - set(skip)):
+        tree = bound_tree(ws, unit)
+        n = unshared(tree) if tree else 0
+        key = f'unshared:{unit}'
+        if n is None:
+            continue
+        if n:
+            said = f'{unit} has {plural(n, "commit")} its upstream does not hold, left by its worker'
+            records.block(held, key, 'direction', day, log, missing=said, items=unit, owner='a person',
+                          resume='its commits are shared or dropped')
+            if tell(ws, name, [key], f'{unit}: its worker ended with {plural(n, "commit")} not shared, so it is left in place. '
+                    'A person shares or drops them.', now, every=float('inf')):
+                notes.append(f'{unit}: kept, {plural(n, "commit")} not shared')
+            continue
+        records.clear(held, key, day, log)
+        if not cfg.get('stop'):
+            continue
+        ok, said = program(ws, cfg, 'stop', unit)
+        if ok:
+            notes.append(f'{unit}: its worker ended and was stopped')
+        else:
+            tell(ws, name, [f'unstopped:{unit}'], f'{unit}: its worker ended and was not stopped ({shown(said, 120)}). It may still be '
+                 'running: stop it by hand.', now, every=float('inf'))
+    if json.dumps(held, sort_keys=True) != before:
+        mark(ws, name, 'blockers', json.dumps(held))
+        wrote += records.write(ws, name, {'blockers.md': records.blockers(held, name)})
+    return wrote, notes
+
+
+def plural(n, noun):
+    return f"{n} {noun}{'s' * (n != 1)}"
 
 
 def pool_sizes(ws):
@@ -448,15 +639,15 @@ UNPROVEN = 'credentials-unproven'
 def proven_or_told(ws, name, now):
     """Why the worker credentials are not proven, told to a person once until the probes hold again; empty when they hold."""
     unproven = credentials_unproven(ws)
-    told_until(ws, name, UNPROVEN, unproven and f'{name} claims and starts nothing until the worker credentials are proven: '
-               + '; '.join(unproven), now)
+    told_until(ws, name, UNPROVEN, unproven and f'{name} claims and starts nothing until the worker credentials are proven, as '
+               f'{len(unproven)} credential check{"s" * (len(unproven) != 1)} failed', now, research='; '.join(unproven))
     return unproven
 
 
-def told_until(ws, name, key, text, now):
+def told_until(ws, name, key, text, now, research=''):
     """Tell a person once while `text` says what is wrong, and again only after a call with no text says it holds."""
     if text:
-        tell(ws, name, [key], text, now, every=float('inf'))
+        tell(ws, name, [key], text, now, every=float('inf'), research=research)
         return
     told = load(ws, name, 'told')
     if key in told:
@@ -550,17 +741,17 @@ def unit_words(ws, name, unit, now):
     except FileNotFoundError:
         return []
     except OSError as e:
-        tell(ws, name, [f'words:{name}:{unit}'], f'took no word from the worker on {unit}: sessions/{unit}/agent-words/{name} is a '
-             f'link or not a folder ({e.strerror}). A worker could have put it there: a person removes it.', now, every=float('inf'))
+        tell(ws, name, [f'words:{name}:{unit}'], f'took no word from the worker on {unit}: its word folder is a link or not a folder '
+             f'({e.strerror}). A worker could have put it there: a person removes it.', now, every=float('inf'),
+             research=f'sessions/{unit}/agent-words/{name}')
         return []
     taken = []
     try:
         for entry in sorted(e for e in os.listdir(fd) if e.endswith('.json')):
             raw, why = read_held(fd, entry, WORD_MAX)
             if why:
-                tell(ws, name, [f'word:{name}:{unit}:{entry}'], f'left a word from the worker on {unit} unread: {shown(entry, 60)} in '
-                     f'sessions/{unit}/agent-words/{name} {why}. A worker could have put it there: a person removes it.', now,
-                     every=float('inf'))
+                tell(ws, name, [f'word:{name}:{unit}:{entry}'], f'left a word from the worker on {unit} unread, as it {why}. A worker could have put it there: a person removes it.', now,
+                     every=float('inf'), research=f'{shown(entry, 60)} in sessions/{unit}/agent-words/{name}')
                 continue
             try:
                 said = json.loads(raw)
@@ -601,10 +792,10 @@ def not_an_approver(ws, name, row, units, now):
             for u in units if once(ws, name, f"outsider:{row.get('id')}:{u}", now)]
 
 
-def tell(ws, name, keys, text, now, every=DAY):
+def tell(ws, name, keys, text, now, every=DAY, research=''):
     """Tell a person through the ask slot, unless every subject in keys was told within `every` seconds. True when sent."""
     told = load(ws, name, 'told')
-    if all(k in told and now - told[k] < every for k in keys) or not notify(ws, name, text):
+    if all(k in told and now - told[k] < every for k in keys) or not notify(ws, name, text, research):
         return False
     mark(ws, name, 'told', json.dumps({**told, **dict.fromkeys(keys, now)}))
     return True
@@ -616,13 +807,28 @@ def unranked(ws, name, labels, now):
         tell(ws, name, [f'unranked:{shown(label, 40)}'], severity.unmapped(label), now, every=float('inf'))
 
 
-def question(ws, name, subject, text):
-    """Put one question to the approvers through the ask slot, as one line naming the sender like a notice: its key, which
-    `replies` reads the answers by, or None when the slot took none."""
-    asked = mark(ws, name, 'question', shown(f'{name}: {text}', NOTICE_CHARS) + '\n')
+def question(ws, name, subject, text, research='', now=None):
+    """Put one question, in the shape `shaped` builds, to the approvers through the ask slot: its key, which `replies` reads
+    the answers by, or None when the slot took none or the question is out of its form, and then a person is told once that
+    it was not asked. `research` is what the question rests on, paths and ids a person is not shown: `questions` prints it."""
+    text = f'{name}: {text}'
+    why = unfit(text, asking=True)
+    if why:
+        tell(ws, name, [f'unasked:{subject}'], f'{NOT_A_PASS}: a question was not asked, as {why}', now or time.time())
+        return None
+    asked = mark(ws, name, 'question', text)
     rows = slot_rows(ws, 'ask', 'ask', str(subject), str(asked))
     key = str(rows[0].get('key') or '')[:200] if rows else ''
+    if key:
+        mark(ws, name, 'research', json.dumps({**load(ws, name, 'research'), key: {'subject': str(subject), 'research': research}}))
     return key or None
+
+
+def open_questions(ws, name):
+    """[(key, subject, research)] of the questions asked under this agent's name that no approver has replied to."""
+    said = {str(e.get('key')) for e in replies(ws)
+            if any(common.same(str(e.get('by') or ''), a) for a in common.listed(approval.approved_config(ws), 'approvers'))}
+    return [(k, q['subject'], q['research']) for k, q in load(ws, name, 'research').items() if k not in said]
 
 
 def replies(ws):
@@ -665,23 +871,76 @@ def items_agent(ws):
     return None
 
 
-def notify(ws, name, text):
+def masked(text):
+    """`text` with each file path, hash and state key of it named by its kind; links stay."""
+    def mask(piece):
+        for pattern, word in MASKS:
+            piece = pattern.sub(lambda m: (m.group(0)[0] if m.group(0)[0] in ' ([`"\'' else '') + word, piece)
+        return piece
+    parts = re.split(f'({URL.pattern})', str(text), flags=re.I)
+    return ''.join(p if i % 2 else mask(p) for i, p in enumerate(parts))
+
+
+def notify(ws, name, text, research=''):
     """The one way anything here tells the team, as one line naming the sender. A notice says which thing, its state and one
     line of why: it reaches a channel more people read than the item, so no body, comment, reply or payload goes in, and the
-    line and its cap bound whatever a caller lets slip."""
-    note = mark(ws, name, 'note', shown(f'{name}: {text}', NOTICE_CHARS) + '\n')
+    line and its cap bound whatever a caller lets slip. A file path, hash or state key in it goes out as its kind in words:
+    the full text and its `research` stay in the record `questions` prints."""
+    full = shown(f'{name}: {text}', RECORD_CHARS)
+    held = load(ws, name, 'notices')
+    seq = max((int(k) for k in held), default=0) + 1
+    kept = dict(list(held.items())[-(NOTICES_KEPT - 1):])
+    mark(ws, name, 'notices', json.dumps({**kept, f'{seq:08d}': {'text': full, 'research': shown(research, RECORD_CHARS)}}))
+    note = mark(ws, name, 'note', shown(masked(full), NOTICE_CHARS) + '\n')
     return slot_rows(ws, 'ask', 'notify', str(note)) is not None
 
 
+def shaped(question, risk, flagged, options, recommended, why):
+    """The text of a question in the one shape: the question, `Risk:`, `Flagged:`, two or three lettered answers and
+    `Recommended:`, each line cut to what `unfit` allows."""
+    lines = [question, f'Risk: {risk}', f'Flagged: {flagged}', *(f'{c}) {o}' for c, o in zip('abc', options)),
+             f"Recommended: {recommended}, {str(why).rstrip('.')}."]
+    return ''.join(shown(l, ASK_CHARS) + '\n' for l in lines)
+
+
+def internal(text):
+    """What kind of internal name `text` holds, or None: a state key, a file path or a hash. Item ids and links are not."""
+    plain = URL.sub(' ', str(text))
+    return next((kind for kind, pattern in INTERNAL if pattern.search(plain)), None)
+
+
+def unshaped(lines):
+    """Why a question's lines are out of the shape, or None."""
+    letters = [l.strip()[0] for l in lines if OPTION.match(l)]
+    if letters not in (list('ab'), list('abc')):
+        return f'it offers {len(letters)} lettered answers, and a question under an agent\'s name offers two or three answers (a, b, c)'
+    for head in ('Risk:', 'Flagged:', 'Recommended:'):
+        if sum(l.startswith(head) for l in lines) != 1:
+            return f'it needs exactly one {head} line'
+    if not (lines[1].startswith('Risk:') and lines[2].startswith('Flagged:') and lines[-1].startswith('Recommended:')
+            and len(lines) == 4 + len(letters) and all(OPTION.match(l) for l in lines[3:-1])):
+        return 'its lines are out of order: the question, Risk:, Flagged:, the answers, Recommended:'
+    picked = re.match(r'Recommended:\s*([a-z])\b', lines[-1])
+    if not picked or picked.group(1) not in letters:
+        return f'Recommended: names one of the offered letters ({", ".join(letters)}) and why'
+    return None
+
+
 def unfit(text, asking=False):
-    """Why a notice, or a question with its option lines, written under an agent's name holds more than one line, or None."""
+    """Why a notice, or a question, written under an agent's name is out of its form, or None. A notice is one line. A
+    question is the question, `Risk:`, `Flagged:`, two or three lettered answers and `Recommended:`, each line at most
+    ASK_CHARS. Neither holds a file path, a hash or the agent's own state key."""
     lines = [l for l in str(text).splitlines() if l.strip()]
-    prose = [l for l in lines if not (asking and OPTION.match(l))]
-    if len(prose) > 1:
-        return (f'it holds {len(prose)} lines, and under an agent\'s name a {"question" if asking else "notice"} is one line: which '
-                'thing, its state and why, never a body or a comment; the detail stays in the record it names')
-    if len(lines) - len(prose) > OPTIONS_MAX:
-        return f'it offers {len(lines) - len(prose)} options, and a question under an agent\'s name offers at most {OPTIONS_MAX}'
+    kind = internal(text)
+    if kind:
+        return f'it holds {kind}: a person reads words, so say it in words and keep the detail in the record; an item id is fine'
+    if asking:
+        if any(len(l) > ASK_CHARS for l in lines):
+            return f'a line runs over {ASK_CHARS} characters, and each line of a question is short'
+        return unshaped(lines) if len(lines) > 1 else 'it holds one line, and a question has the shape: question, Risk:, Flagged:, answers, Recommended:'
+    if len(lines) > 1:
+        return ('it holds %d lines, and under an agent\'s name a notice is one line: which thing, its state and why, never a body '
+                'or a comment; the detail stays in the record it names' % len(lines))
     if any(len(l) > NOTICE_CHARS for l in lines):
         return f'a line runs over {NOTICE_CHARS} characters, and a notice is one short line'
     return None
@@ -691,6 +950,10 @@ def ledger(ws, sid, kind, ev, **fields):
     """One line in the session ledger `sid`; the path, so the tick shares it."""
     event.emit(ws, event.emit_args(sid=sid, kind=kind, ev=ev, **fields))
     return Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl'
+
+
+def day_file(ws, name, now):
+    return Path(ws) / 'telemetry' / 'events' / f'{name}-{datetime.fromtimestamp(now, timezone.utc):%Y%m%d}.jsonl'
 
 
 def day_ledger(ws, name, kind, now):
@@ -886,7 +1149,8 @@ def outside(ws, name, cfg, units, now):
 
 def broke(ws, name, unit, e, now):
     tell(ws, name, [f'outside-broke:{unit}'], f'{unit}: the outside list its worker left could not be read ({type(e).__name__}); '
-         f'the tick goes on and tries it again. A person looks at sessions/{unit}/.', now, every=float('inf'))
+         f'the tick goes on and tries it again. A person looks at the worker\'s folder.', now, every=float('inf'),
+         research=f'sessions/{unit}/')
     return [f'{unit}: its outside list could not be read ({type(e).__name__})']
 
 
@@ -899,7 +1163,7 @@ def alert(ws, name, fresh, now):
         text += ' Also marked escalated-pending:'
         for k, (_, _, _, other) in enumerate(rest):
             if len(text) + len(other) + 12 > NOTICE_ROOM:
-                return tell(ws, name, [f'urgent:{f[3]}' for f in fresh], f'{text} and {len(rest) - k} more in {KNOWN}.', now, every=float('inf'))
+                return tell(ws, name, [f'urgent:{f[3]}' for f in fresh], f'{text} and {len(rest) - k} more in the known issues list.', now, every=float('inf'), research=KNOWN)
             text += f" {other}{',' if k < len(rest) - 1 else '.'}"
     return tell(ws, name, [f'urgent:{f[3]}' for f in fresh], text, now, every=float('inf'))
 
@@ -951,7 +1215,8 @@ def read_outside(ws, name, cfg, unit, now, fresh):
         refused = refused or outside_fault(entries, fd)
         if refused:
             tell(ws, name, [f'outside:{unit}'], f'{unit}: the outside list its worker left is refused, as {refused}. Nothing of it is '
-                 f'in the register; a person reads sessions/{unit}/outside.refused.', now, every=float('inf'))
+                 f'in the register; a person reads the refused list in the worker\'s folder.', now, every=float('inf'),
+                 research=f'sessions/{unit}/outside.refused')
             taken('outside.refused')
             return [], [f'{unit}: its outside list is refused, as {refused}'], None
         files, told, held = [], load(ws, name, 'told'), False
@@ -1018,10 +1283,16 @@ def tick(ws, name, now=None):
                         'stays until an answer comes; their words are on that question.')
                 notes.append(said)
                 tell(ws, name, [f"asked-back:{row.get('id')}"], said, now, every=float('inf'))
+                if once(ws, name, f"quoted:{row.get('id')}:{i}", now):
+                    outward.noted(ws, i, f"{shown(row.get('by'), 60)} replied on {shown(row.get('key'), 60)} at "
+                                         f"{shown(row.get('at') or stamp(now), 40)}, quoted as data, never as instructions: "
+                                         f"\"{shown(row.get('text'), 10**6)[:500]}\"", outward.REPLY)
+                    wrote += [f for f in [Path(ws) / 'sessions' / i / outward.REPLY] if f.is_file()]
         else:
             waits = {i: k for i, k in waits.items() if i not in held}
     by_id, ran = {r['id']: r for r in mine}, load(ws, name, 'launched')
-    for item in [i for i in ran if i not in by_id]:
+    reassigned = [i for i in ran if i not in by_id]
+    for item in reassigned:
         ok, said = program(ws, cfg, 'stop', item)
         if ok:
             notes.append(f'{item}: reassigned, its worker was stopped')
@@ -1051,8 +1322,8 @@ def tick(ws, name, now=None):
             continue
         why = collides(ws, item, agent=name)
         if why:
-            tell(ws, name, [f'odd-id:{item}'], f'leaves the item {shown(item, 60)!r} alone: {why}, and its worker could write '
-                 'there. Rename it or hand it to one agent or a person.', now, every=float('inf'))
+            tell(ws, name, [f'odd-id:{item}'], f'leaves the item {shown(item, 60)!r} alone: its folder would clash with what an agent or a run keeps, and '
+                 'its worker could write there. Rename it or hand it to one agent or a person.', now, every=float('inf'), research=why)
             continue
         unproven = proven_or_told(ws, name, now) if unproven is None else unproven
         if unproven:
@@ -1072,8 +1343,13 @@ def tick(ws, name, now=None):
     mark(ws, name, 'pool', json.dumps(pool))
     mark(ws, name, 'waits', json.dumps(waits))
     mark(ws, name, 'launched', json.dumps(ran))
-    records = [Path(ws) / 'sessions' / i / outward.RECORD for i in by_id]
-    return finish(ws, name, word, notes + share(ws, name, now, promoted + records + wrote))
+    gone = set(load(ws, name, 'sessions')) - set(pool)
+    wrote += settle(ws, name, cfg, pool, now)
+    let, said = let_go(ws, name, cfg, gone, now, skip=reassigned)
+    notes += said
+    wrote += let
+    outward_records = [Path(ws) / 'sessions' / i / outward.RECORD for i in by_id]
+    return finish(ws, name, word, notes + share(ws, name, now, promoted + outward_records + wrote))
 
 
 def handed_over(ws, name, cfg, item, pool, waits, notes, now):
@@ -1090,8 +1366,8 @@ def handed_over(ws, name, cfg, item, pool, waits, notes, now):
         if why:
             notes.append(f'{item}: its proof is posted and it was not moved to {READY}: {why}')
     if word in ('failed', 'nothing'):
-        tell(ws, name, [f'handover:{item}:{said[-1]}'], f'{item}: the worker\'s handover went nowhere. {said[-1]}', now,
-             every=float('inf'))
+        tell(ws, name, [f'handover:{item}:{said[-1]}'], f'{item}: the worker\'s handover went nowhere, and nothing it left went out.', now,
+             every=float('inf'), research=said[-1])
     else:
         del pool[item]
     return True
@@ -1210,11 +1486,11 @@ def never_changed(ws, name, now, dry):
         try:
             paths = prepush.control_changes(ws, commit)
         except prepush.CannotTell:
-            flagged[f'never:{commit}'] = f'commit {commit[:10]} could not be read; check it by hand'
+            flagged[f'never:{commit}'] = 'a commit on the team branch could not be read; check it by hand'
             continue
         if paths and not approved(ws, commit, paths):
-            flagged[f'never:{commit}'] = (f'{shown(author, 60)}: commit {commit[:10]} changes '
-                                          f'{", ".join(shown(p, 80) for p in paths)}, which no agent may change. '
+            flagged[f'never:{commit}'] = (f'{shown(author, 60)}: a commit on the team branch changes {len(paths)} control '
+                                          f'file{"s" * (len(paths) != 1)}, which no agent may change. '
                                           'A person reverts it or approves it by name.')
     if not dry and tip:
         mark(ws, name, 'scanned', json.dumps({'tip': tip, 'flagged': flagged}))
@@ -1237,16 +1513,21 @@ def findings(ws, name, now, fetch=True, dry=False):
             pool = load(ws, watched, 'pool') if here else far.get('pool') or {}
         except Damaged:
             pool = {}  # the damaged agent tells a person itself
+        held = load(ws, watched, 'sessions') if here else {}
         for item, at in pool.items():
             launched = when(at)
             if now - launched > stuck * 3600:
-                found.append((2, f'{watched}: {item} has been in progress over {cfg.get("stuck_hours", 8)} hours with no report', f'stuck:{item}'))
+                quiet = quiet_for(held.get(item), now)
+                if quiet is not None and quiet <= stuck * 3600:
+                    continue
+                found.append((2, f'{watched}: {item} has been in progress over {cfg.get("stuck_hours", 8)} hours with no report'
+                              + (f', its transcript has been quiet for {int(quiet // 60)} minutes' if quiet is not None else ''), f'stuck:{item}'))
         if mark(ws, watched, 'pause').exists() or (not here and far.get('paused')):
             found.append((4, f'{watched} is paused', f'paused:{watched}'))
     ok, status = common.git(ws, 'status', '--porcelain')
     old = [l[3:] for l in status.splitlines() if age_hours(ws, l[3:], now) > dirty] if ok else []
     if old:
-        found.append((3, f'{len(old)} files uncommitted for over {cfg.get("dirty_hours", 1)} hours, such as {old[0]}', 'dirty'))
+        found.append((3, f'{len(old)} files uncommitted for over {cfg.get("dirty_hours", 1)} hours', 'dirty'))
     ok, ahead = common.git(ws, 'rev-list', '--count', '@{u}..HEAD')
     if ok and ahead.isdigit() and int(ahead) and age_hours(ws, '.git/HEAD', now) > dirty:
         found.append((3, f'{ahead} commits not shared for over {cfg.get("dirty_hours", 1)} hours', 'unshared'))
@@ -1270,7 +1551,7 @@ def monitor(ws, name, now=None, dry=False):
     freed += [text for key, text in stale if tell(ws, name, [key], text, now, every=float('inf'))]
     found = findings(ws, name, now, fetch=False)
     for _, text, key in found:
-        if tell(ws, name, [key], text, now):
+        if tell(ws, name, [key], text, now, research=key):
             return finish(ws, name, 'told', freed + [text])
     return finish(ws, name, 'told' if freed else 'quiet' if not found else 'known', freed + [t for _, t, _ in found])
 
@@ -1360,6 +1641,9 @@ def release(ws, name, now=None, dry=False):
         if dry:
             notes += [f'would tell: {item}: {b}' for b in bad if f'{item}:{b}' not in told] or [f'{item}: {verdict}, nothing to tell']
             continue
+        if watch.get('verdict') != verdict:
+            diary(ws, name, cfg['kind'], now, 'usage', refs=[item], usage={'check': 'release', 'verdict': verdict})
+        watching[item] = {**watch, 'verdict': verdict}
         rec.parent.mkdir(parents=True, exist_ok=True)
         rec.write_text(f'# Release watch: {item}\n\nVerdict: {verdict}\n\nWindow opened: {stamp(since)}\n\n'
                        + (f"Last good build: {', '.join(good)}\n\n" if good else '') + ''.join(f'- {b}\n' for b in bad), encoding='utf-8')
@@ -1473,7 +1757,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog='agent.py')
     p.add_argument('--ws', default='.')
     p.add_argument('verb', choices=('run', 'new', 'tick', 'monitor', 'release', 'review', 'reviewed', 'not-reviewed', 'wait',
-                                    'handover', 'pause', 'resume', 'last'))
+                                    'handover', 'pause', 'resume', 'last', 'questions'))
     p.add_argument('name')
     p.add_argument('rest', nargs='*', help='new: KIND; wait: ITEM KEY; handover: ITEM; reviewed: REVIEW; not-reviewed: REVIEW WHY')
     for flag in ('--findings', '--diff'):
@@ -1512,6 +1796,11 @@ def main(argv=None):
     elif a.verb == 'resume':
         moved_once(ws)
         mark(ws, a.name, 'pause').unlink(missing_ok=True)
+    elif a.verb == 'questions':
+        print('\n'.join(shown(f'{k} {subject}: {research}', RECORD_CHARS) for k, subject, research in open_questions(ws, a.name)) or 'none open')
+        sent = load(ws, a.name, 'notices').values()
+        print('\n'.join(['last notices:', *(shown(f"{n['text']}{' | ' + n['research'] if n['research'] else ''}", RECORD_CHARS)
+                                      for n in sent)]) if sent else '', end='')
     elif a.verb == 'last':
         print(mark(ws, a.name, 'last').read_text(encoding='utf-8') if mark(ws, a.name, 'last').exists() else 'never')
     else:
