@@ -30,6 +30,16 @@ class Live(unittest.TestCase):
         self.assertIn('deliver.sh', sr.live('echo ok; ./deliver.sh'))
 
 
+    def test_a_note_fed_to_cat_after_a_directory_change_is_not_run(self):
+        ran = lambda c: '\n'.join(text for text, _ in sr.run(c))
+        for cmd in ("cd notes && cat >> state.md <<'EOF'\nrun deliver.sh --to client\nEOF",
+                    "mkdir -p n; cat > n/plan.md <<'EOF'\nrun deliver.sh --to client\nEOF"):
+            self.assertNotIn('deliver.sh', ran(cmd), cmd)
+            self.assertIn('state.md' if 'state' in cmd else 'plan.md', ran(cmd), cmd)
+        for cmd in ("cd n && cat <<'EOF' | sh\n./deliver.sh\nEOF", "./deliver.sh && cat > x <<'EOF'\nok\nEOF"):
+            self.assertIn('deliver.sh', ran(cmd), cmd)
+
+
 class Writes(unittest.TestCase):
     def w(self, cmd):
         return sr.shell_write(cmd, NAMES)

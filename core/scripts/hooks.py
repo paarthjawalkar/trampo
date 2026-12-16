@@ -346,7 +346,9 @@ def store_write(ws, cwd, cmd, path):
             (rel := within(p, s)) is not None and STORE_FILE.fullmatch(rel.as_posix()) for s in stores)
     if path:
         return kept(str(path))
-    return shellread.shell_write(cmd, [REF_WORDS, *(re.escape(t) for t in PATH_WORD.findall(cmd) if kept(t))], raw=True)
+    # a part that only reads, such as a grep filtering a commit's output, names a ref file as a pattern, not a target
+    runs = '\n'.join(text for text, _ in shellread.run(cmd))
+    return shellread.shell_write(runs, [REF_WORDS, *(re.escape(t) for t in PATH_WORD.findall(runs) if kept(t))], raw=True)
 
 
 def team_copy_why(ws, data, cmd, path, cwd):
