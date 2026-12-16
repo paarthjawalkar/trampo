@@ -623,7 +623,7 @@ def settings_why(value, ws, cwd, cmd=''):
     if folder != 'workers' or item == name or not tree:
         return wrote
     import run
-    if have != run.settings(top, item, tree, bound.get('hosts') or [], bound.get('ports') or []):
+    if have != run.settings(top, item, tree, bound.get('hosts') or [], bound.get('ports') or [], bound.get('controller')):
         return f'settings that are the ones dispatch wrote: {value} differs from what dispatch writes for {item}'
     # ponytail: a command-reading check; the file can still change between this read and the runtime's own
     if shellread.shell_write(cmd, [name]) or re.search(rf'(?<![\w-])(?:rm|touch|chmod|unlink)\b[^;&|\n]*{re.escape(name)}', cmd):
