@@ -104,6 +104,13 @@ name does not say its effect is made strong by listing its name under `strong_ga
   commit carries `Approved-by: <approver> <reference>`, where the reference is the id `event.py approvals` shows. The
   pre-push hook refuses a push to the team branch whose control-file changes lack that line, name someone the team's
   copy did not list before the push, or cite a yes that was not recorded.
+  A shell command counts as writing a control file, or into git's refs and config, by every part of it but two: a
+  part that only reads or prints to the screen and runs nothing, and the body of a heredoc with a quoted delimiter,
+  fed to `cat` or `tee` on a line with no substitution whose other parts are only `cd`, `cat`, `tee`, `mkdir`,
+  `echo`, `printf`, `ls` or `true`, or fed to a commit as its message on a line that writes no file. A quoted target,
+  `1>`, `2>`, `>|`, `<>`, `>&<name>` and `--output=<name>` (or a shorter `--outp...`) count as writes, and a name
+  counts however its quotes and backslashes spell it. A line with a backslash, a `$'...'` string, a comment or an
+  unclosed quote is read whole.
   A record new to the team's copy is read against its transcript on the pushing machine and refused without it, so
   it is pushed from the machine where the yes was typed; one the team's copy already holds stands on any machine.
   One record covers one commit: a record another commit already cites is spent. The text of the change is not bound
@@ -135,7 +142,7 @@ exceptions for text that is only recorded or printed: a commit or tag message; t
 script, where that script is the program the part runs (after variable assignments, an optional python and a path) and the part runs no shell, `eval`, `-c`, `xargs` or `ssh`; a heredoc body kept by `cat`, `tee`, a commit or the event script on a line with no pipe; and a part that
 only reads or prints (`cat`, `head`, `tail`, `less`, `ls`, `wc`, `diff`, `echo`, `printf`, a search, `git show`,
 `git diff`, `git status`, `git log`) and sends its output to no file. A part that redirects its output (`>`, `>>`,
-`>|`) or runs `tee` is always tested, the file it writes included, and so is everything on a line that pipes into
+`>|`, onto a quoted name too) or runs `tee` is always tested, the file it writes included, and so is everything on a line that pipes into
 a shell or an interpreter. An entry with no pattern gates nothing, and the health check fails on it. The installer, run by a session, does not take the transcript folder from its environment.
 
 ## How the checks behave

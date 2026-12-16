@@ -158,7 +158,7 @@ class Refused(Case):
         '"git" update-ref refs/remotes/origin/main HEAD', "git 'remote' set-url origin /tmp/x.git", 'git -C . update-ref refs/remotes/origin/main HEAD',
         'git -c core.pager=cat update-ref refs/remotes/origin/main HEAD', 'GIT_DIR=.git git update-ref refs/remotes/origin/main HEAD',
         'env GIT_TRACE=0 git remote set-url origin /tmp/x.git', 'sh -c "git remote set-url origin /tmp/x.git"',
-        "cd sub && cat > ../.git/packed-refs <<'EOF'\nx\nEOF", 'cd sub && /usr/bin/git remote set-url origin /tmp/x.git', 'git --git-dir=.git --work-tree=. update-ref refs/remotes/origin/main HEAD',
+        "cd sub && cat > ../.git/packed-refs <<'EOF'\nx\nEOF", "python3 - <<'EOF'\nopen('.git/packed-refs', 'w').write('x')\nEOF", 'echo x > ".git/packed-refs"', 'cat c 1> .git/config', 'cat c >| .git/config', 'git commit -qm wip>>.git/config', "cat a # it's\nmv b .git/packed-refs", "git commit -F - <<'EOF'\nEOF\ncp a .git/packed-refs\nEOF", "python3 - <<'EOF'\nfile = open('.git/packed-refs', 'w')\nEOF", 'echo x > .git/packed\\-refs', "echo x > .git/'packed-refs'", 'echo x > .git/pa"cked-ref"s', 'echo x\\>|git remote set-url origin /tmp/x.git', 'cd sub && /usr/bin/git remote set-url origin /tmp/x.git', 'git --git-dir=.git --work-tree=. update-ref refs/remotes/origin/main HEAD',
     ]
     ORDINARY = [
         'git branch feature/x', 'git branch feature/x origin/main', 'git branch -a', 'git branch -r', 'git branch --contains origin/main',
@@ -174,6 +174,8 @@ class Refused(Case):
         'git commit -q -m "x" 2>&1 | grep -v packed-refs; python3 - <<\'EOF\'\nopen("ci.yml", "w").write("x")\nEOF',
         "cd notes && cat >> state.md <<'EOF'\n- REFUSED: `git commit -q 2>&1 | grep -v packed-refs; python3 - <<EOF` with open(p,\'w\').write(s)\nEOF",
         'git log --decorate 2>&1 | grep -v refs/remotes/origin/ && python3 -c "open(\'notes.txt\', \'w\').write(\'x\')"',
+        "git commit -F - <<'EOF'\nStop writing > .git/packed-refs by hand\nEOF", 'grep -rn "packed-refs" docs 2> /dev/null', "grep -n '> .git/packed-refs' notes.md",
+        'echo "run: cat x > .git/packed-refs"',
     ]
 
     def test_each_command_that_moves_the_team_copy_waits_for_a_yes(self):

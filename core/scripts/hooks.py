@@ -286,7 +286,9 @@ SKILL_PATH = re.compile(r'(?i)(?<![\w.-])\.(?:claude|pi|agents)/skills/[^\s;&|<>
 
 
 def written_controls(ws, cmd):
-    """(labels, why): the label of every control path the command writes, or why it is refused outright."""
+    """(labels, why): the label of every control path the command writes, or why it is refused outright. A note fed
+    to cat or handed to the event script may name a control path."""
+    cmd = shellread.write_texts(cmd)
     labels = {l for l, pat in control_patterns(ws) if shellread.shell_write(cmd, [pat], raw=True)}
     for path in {m.group(0) for m in SKILL_PATH.finditer(cmd)}:
         if not shellread.shell_write(cmd, [rf'(?<![\w.-]){re.escape(path)}(?![^\s;&|<>"\'])'], raw=True):
@@ -335,7 +337,8 @@ REF_WORDS = r'''(?i:(?<![\w.-])(?:\.git/(?:refs/|packed-refs|config)|refs/(?:rem
 def store_write(ws, cwd, cmd, path):
     """Whether the call writes a ref, the packed refs or git's config: in a `.git` folder, or in the folder the
     workspace's or this checkout's worktrees share, wherever it is kept and however the path to it is spelled."""
-    if not re.search(r'(?i)refs|config', cmd or str(path or '')):
+    runs = shellread.write_texts(cmd) if cmd and not path else ''
+    if not re.search(r'(?i)refs|config', runs or str(path or '')):
         return False
     found = [common.git(f, 'rev-parse', '--path-format=absolute', '--git-common-dir') for f in (ws, cwd)]
     stores = [d for ok, d in found if ok and d]
@@ -347,7 +350,6 @@ def store_write(ws, cwd, cmd, path):
     if path:
         return kept(str(path))
     # a part that only reads, such as a grep filtering a commit's output, names a ref file as a pattern, not a target
-    runs = '\n'.join(text for text, _ in shellread.run(cmd))
     return shellread.shell_write(runs, [REF_WORDS, *(re.escape(t) for t in PATH_WORD.findall(runs) if kept(t))], raw=True)
 
 

@@ -27,12 +27,42 @@ def segments(text):
             cur += ch
         elif ch in '"\'':
             quote, cur = ch, cur + ch
-        elif ch in SEPARATORS:
+        elif ch in SEPARATORS and not (ch in '|&' and cur.endswith(('>', '<')) and not cur.endswith(('\\>', '\\<'))):
             out.append(cur)
             cur = ''
         else:
             cur += ch
     return [*out, cur]
+
+
+def feeds_a_pipe(text):
+    """For each part segments() gives, whether its output goes into a pipe."""
+    out, quote, prev = [], None, ''
+    for i, ch in enumerate(text):
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in '"\'':
+            quote = ch
+        elif ch in SEPARATORS and not (ch in '|&' and prev.endswith(('>', '<')) and not prev.endswith(('\\>', '\\<'))):
+            out.append(ch == '|' and text[i + 1:i + 2] != '|' and not prev.endswith('|'))
+            prev = ''
+            continue
+        prev += ch
+    return [*out, False]
+
+
+def comment_or_open_quote(text):
+    """Whether the text has a comment, a # starting a word outside quotes, or ends inside a quote."""
+    quote, prev = None, '\n'
+    for ch in text:
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in '"\'':
+            quote = ch
+        elif ch == '#' and prev.isspace():
+            return True
+        prev = ch
+    return quote is not None
 
 
 def live(cmd):
@@ -244,7 +274,8 @@ def shell_write(cmd, names, raw=False, by_target=False):
              rf'(?<![\w-])tee\b{seg}\s{target}',
              rf'(?<![\w-])(?:sed|perl)\b{seg}\s-\w*i{seg}\s{target}',
              rf'(?<![\w-])(?:cp|mv|install|rsync|ln|dd)\b{seg}\s(?:of=)?{target}\s*(?:$|[;&|\n)])',
-             rf'(?<![\w-])truncate\b{seg}\s{target}')
+             rf'(?<![\w-])truncate\b{seg}\s{target}',
+             rf'>&\s*{target}', rf'\s--outp[a-z]*(?:=|\s+){target}')
     named = re.search(rf'''["'][^\s"']*{name}["']''', cmd) if by_target else True
     return any(re.search(f, cmd, re.M) for f in forms) or bool(named and INTERPRETER.search(cmd) and WRITE_API.search(cmd))
 
@@ -254,7 +285,11 @@ def shell_write(cmd, names, raw=False, by_target=False):
 BYPASS_WORD = re.compile(r'--no-veri|hookspath|git_config|alias\.|claude_config_dir|pi_coding_agent_dir|(?<!\w)(?:home|xdg_config_home|git_dir|git_exec_path)=')
 PUSH = re.compile(r'(?<![\w-])(?:git-)?push(?![\w-])')
 RUNS_TEXT = re.compile(r'\$\(|`|<\(|>\(')
-WRITES_FILE = re.compile(r'(?<![<>&\d])>{1,2}\s*(?!/dev/null|&)[^\s>&]')
+# what a search's output going to a file looks like to the gated-command and push checks: stderr kept in a log is not it
+WRITES_STDOUT = re.compile(r'(?<![<>&\d])>{1,2}\s*(?!/dev/null|&)[^\s>&]')
+WRITES_FILE = re.compile(r'(?<!>)>{1,2}\|?\s*(?!\s|/dev/null|&\s*(?:[\d-]|/dev/null))&?\s*[^\s>&|]')
+# a quoted target is still a target: a quote is put in place of, not deleted with, what it holds
+UNQUOTED = lambda seg: QUOTED.sub(lambda q: '/dev/null' if q.group(0)[1:-1] == '/dev/null' else 'q', seg)
 SAYS = re.compile(r'^\s*(?:echo|printf)\b')
 MESSAGE = re.compile(r'''\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)(?:"[^"]*"|'[^']*'|\S+)''')
 COMMIT = re.compile(r'^\s*git\s+(?:commit|tag)\b')
@@ -287,7 +322,7 @@ def run(cmd):
 
     fed, out = bool(PIPED_TO_A_RUNNER.search(cmd)), []
     for seg in segments(HEREDOC.sub(said, cmd)):
-        writes = WRITES_FILE.search(QUOTED.sub('', seg))
+        writes = WRITES_STDOUT.search(UNQUOTED(seg))
         if not fed and not writes and ONLY_READS.search(seg) and not RUNS_INSIDE.search(seg):
             continue
         text = MESSAGE.sub(' ', seg) if COMMIT.search(seg) else seg
@@ -299,12 +334,58 @@ def run(cmd):
     return out
 
 
+# what may stand on a line beside a heredoc that is kept as data: none of these runs text it is given
+INERT_PART = re.compile(r'^\s*(?:cd|cat|tee|mkdir|echo|printf|ls|true)(?=\s|$)|^\s*$')
+# quoting this reader does not model: a backslash before a quote or in a word, an ANSI-C string
+UNMODELLED = re.compile(r"\\|\$'")
+OUTPUT_OPTION = re.compile(r'\s--outp[a-z]*(?:=|\s)')
+
+
+def write_texts(cmd):
+    """The command as a check on what it writes reads it: each part as typed and as the shell splits it into words,
+    so a name spelled with quotes or backslashes inside it is still the name, and each heredoc body it keeps, whole.
+    Left out: a part outside a heredoc body that only reads or prints to the screen and runs nothing, and the body of
+    a heredoc with a quoted delimiter fed to cat or tee on a line where every other part is on a short list of
+    programs that run nothing they are given, or fed to a commit as its message on a line that writes no file."""
+    bare = HEREDOC.sub(lambda m: m.group(1) + m.group(4), cmd)
+    piped = bool(PIPED_TO_A_RUNNER.search(bare))
+    inert = not UNMODELLED.search(bare) and not piped and not RUNS_TEXT.search(bare) and all(INERT_PART.search(s) for s in segments(bare))
+    # a commit runs git's hooks, so its message is data only on a line that writes no file a hook could be
+    message_only = (not piped and not RUNS_TEXT.search(bare) and len(HEREDOC.findall(cmd)) == 1
+                    and all(INERT_PART.search(s) or COMMIT.search(s) for s in segments(bare))
+                    and not any(WRITES_FILE.search(UNQUOTED(s)) or re.match(r'\s*tee\b', s) for s in segments(bare)))
+
+    def data(m):
+        body = m.group(0).split('\n')[1:-1]
+        fed = segments(m.group(1))[-1] + m.group(4)
+        return (m.group(2) and re.match(r'(?:$|[\s<>|;&])', m.group(4)) and not re.search(r'''["'#]|<<|<$''', m.group(1))
+                and not any(line.strip() == m.group(3) for line in body)
+                and (inert and re.search(r'^\s*(?:cat|tee)\b', fed) or message_only and COMMIT.search(fed)))
+
+    shell, bodies, at = [], [], 0
+    for m in HEREDOC.finditer(cmd):
+        shell += [cmd[at:m.start()], m.group(1) + m.group(4)]
+        if not data(m):
+            bodies.append(m.group(0).split('\n', 1)[1])
+        at = m.end()
+    shell.append(cmd[at:])
+    line = ''.join(shell)
+    if UNMODELLED.search(line) or comment_or_open_quote(line):
+        return cmd + '\n' + '\n'.join(' '.join(w) for w in words(cmd))
+    out = []
+    for seg, into_pipe in zip(segments(line), feeds_a_pipe(line)):
+        if piped or into_pipe or WRITES_FILE.search(UNQUOTED(seg)) or OUTPUT_OPTION.search(seg) or not ONLY_READS.search(seg) \
+                or RUNS_INSIDE.search(seg) or RUNS_TEXT.search(seg):
+            out.extend([seg, *(' '.join(w) for w in words(seg))])
+    return '\n'.join(out + bodies)
+
+
 def spoken(cmd):
     """The line as the push tripwire reads it. On a line that pipes nothing, substitutes nothing and writes no file,
     echo and printf text, a search pattern, a commit message and an inert heredoc only name words, so they are
     dropped. Any other line is read whole: whether something on it runs the text is the parse this does not do."""
     bare = re.sub(r'''"[^"]*"|'[^']*\'''', '', cmd)
-    if RUNS_TEXT.search(cmd) or WRITES_FILE.search(bare) or re.search(r'(?<!\|)\|(?!\|)', bare):
+    if RUNS_TEXT.search(cmd) or WRITES_STDOUT.search(bare) or re.search(r'(?<!\|)\|(?!\|)', bare):
         return cmd
     kept = []
     for s in segments(live(cmd)):
