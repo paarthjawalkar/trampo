@@ -363,19 +363,29 @@ def worker_seen(run, item, row):
     a prompt nobody saw, so only a session opened for the item says one is there."""
     opened = any(e.get('ev') == 'start' and e.get('subject') == item for e in common.load_events(run.ws)[0])
     if row.get('worker') or opened:
-        return f" (worker {row.get('worker') or 'session open'}, {gates_seen(run.ws, item)})"
+        return f" (worker {row.get('worker') or 'session open'}, {gates_seen(run.ws, item, row.get('worker'))})"
     if (run.dir / 'workers' / f'{item}.goal').is_file():
         return ' (start command printed, no worker session has opened for it: look at the runtime\'s own list of background sessions)'
     return ''
 
 
-def gates_seen(ws, item):
-    """Whether the gate hook has run in a session that filed under this item: the one sign a worker loaded the gates."""
+WORKER_ID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f-]*)?')
+
+
+def gates_seen(ws, item, worker=None):
+    """Whether the gate hook has run in the item's worker session: the one sign a worker loaded the gates. Found by a
+    record the worker filed under the item, or by the session id the ledger names for its worker, since a worker may
+    never open a record of its own."""
+    seen, unseen = 'gate hook seen in its session', 'gate hook not seen in its session'
     sids = {e.get('sid') for e in common.load_events(ws)[0] if e.get('ev') == 'start' and e.get('subject') == item}
     for f in common.state_dir(ws).glob('filed.*'):
         if sids & set(f.read_text(encoding='utf-8').split()):
-            return 'gate hook seen in its session'
-    return 'gate hook not seen in its session'
+            return seen
+    worker = str(worker or '').strip().lower()
+    if WORKER_ID.fullmatch(worker) and any(f.name.removeprefix('gated.').startswith(worker)
+                                           for f in common.state_dir(ws).glob('gated.*')):
+        return seen
+    return unseen
 
 
 def bind(worktree, ws, run, item, hosts=(), ports=()):
@@ -499,10 +509,35 @@ def sandbox(ws, item, tree, hosts=()):
     # A worker opens its own session and files under it: the ledger and the sitting's state, never the records a yes is read
     # from, and never the runbooks every later session reads (its close-out stages facts in its session for promotion)
     state = common.state_dir(ws)
-    return {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
-            'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state)],
-                           'denyWrite': ['~/.ssh', str(state / 'ask'), *keys], 'denyRead': keys},
-            'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
+    cfg = worker_config(ws)
+    box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
+           'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state),
+                                         *writable_dirs(cfg, keys)],
+                          'denyWrite': ['~/.ssh', str(state / 'ask'), *keys], 'denyRead': keys},
+           'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
+    sockets = [os.path.expanduser(s) for s in common.listed(cfg, 'unix_sockets')]
+    if sockets:
+        box['network']['allowUnixSockets'] = sockets
+    # on macOS, Go programs (container engines, cloud CLIs) verify TLS through the system trust service the sandbox blocks
+    if str(cfg.get('tls_trust_service')).lower() == 'true':
+        box['enableWeakerNetworkIsolation'] = True
+    return box
+
+
+def writable_dirs(cfg, keys):
+    """The extra folders the team opens to every worker's writes, refused when one is the home folder, holds it, or
+    overlaps a credential folder: a worker that may write there could read or plant a person's keys."""
+    home = Path(os.path.realpath(Path.home()))
+    creds = [Path(os.path.realpath(os.path.expanduser(k))) for k in keys]
+    out = []
+    for d in common.listed(cfg, 'writable_dirs'):
+        real = Path(os.path.realpath(os.path.expanduser(d)))
+        if real == home or real in home.parents or real == Path(real.anchor):
+            raise Refused(f'run: writable_dirs lists {d}, the home folder or one that holds it: name the one folder a tool writes')
+        if any(real == c or c in real.parents or real in c.parents for c in creds):
+            raise Refused(f'run: writable_dirs lists {d}, which overlaps a folder under run: credential_dirs')
+        out.append(str(real))
+    return out
 
 
 # set by the worker's own settings, which nothing it runs can change, so a person's session never carries it
@@ -605,7 +640,9 @@ def dispatch(run, item, brief, worktree):
     goal = (f'/goal Read {Path(brief).resolve()} as a file and do what it says. Done when the end state under "Done when" in '
             'that file is stated in this conversation with its evidence, or a clean park is stated: what is missing, who owns '
             'it, and the observable condition that resumes it. A refused command is a park: name the exact command, and never reach '
-            'its effect another way.')
+            'its effect another way. First open this item\'s record through the session skill (kind card, subject '
+            f'{item}), or carry on the one a worker before you opened for it. Close it through the same skill as you end: '
+            '--outcome done --goal-met with how the goal was checked, or a park.')
     (work / f'{item}.goal').write_text(goal + '\n', encoding='utf-8')
     # a start typed inside a session inherits the mark of a child session, and a worker so marked saves no transcript
     return ('env -u CLAUDE_CODE_CHILD_SESSION claude --bg "$(cat ' + str(work / f'{item}.goal') + ')" --permission-mode bypassPermissions --disallowed-tools '

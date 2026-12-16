@@ -1137,6 +1137,7 @@ def gate_why(data):
     if not ws:
         return unreadable or runtime()
     filed(ws, data.get('session_id'))
+    gated(ws, data.get('session_id'))
     cfg = approval.approved_config(ws)
     PENDING[:] = [(ws, data, cmd, cwd)]
     try:
@@ -1254,6 +1255,19 @@ def filed(ws, session):
         store.parent.mkdir(parents=True, exist_ok=True)
         store.write_text('\n'.join(sids), encoding='utf-8')
     return sids
+
+
+def gated(ws, session):
+    """Marks that the gate ran in this session, so the controller can tell a worker loaded the gates even when the
+    worker never opened a record of its own."""
+    name = re.sub(r'[^\w-]', '', str(session or ''))
+    store = common.state_dir(ws) / f'gated.{name}'
+    if name and not store.exists():
+        try:
+            store.parent.mkdir(parents=True, exist_ok=True)
+            store.touch()
+        except OSError:
+            pass
 
 
 def ledger_news(ws, rel):
