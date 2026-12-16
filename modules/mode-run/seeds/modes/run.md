@@ -48,6 +48,8 @@ over. Read the items from the tracker. Sweep the open review requests in a helpe
 
 `run.py confirm <item>` reads the item's own records: a session ended done with how its goal was checked, a last QA verdict of PASS in `sessions/<item>/qa-report.md` (or a recorded skip with an approver's yes to closing the item that way), a report with a commit id and no NOT PROVEN, checks passed and no open findings on its review request. It is not re-run by hand. Workers commit and report; you share with the sync script.
 
+The worker's rows in `sessions/<item>/review-findings.md`, and a row for each finding of the review after the push, are copied into `memory/review/findings.md` at close-out, with whether the self review caught each.
+
 ## Production reads and shared test environments
 
 Production reads (rule in `AGENTS.md`) run only in this session or its read-only helper through the redacting monitoring slot, never inside a worker's sandbox. Only `run.py publish` deploys to a test environment, under its lock. A change to a test environment that more than

@@ -7,6 +7,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Added
+- Before every push, the implementer reviews its own base-to-head diff with the runtime's code review and checks it against `memory/review/` (card mode step 3, and the run brief template). Every finding, from that self review or the review after the push, gets a row in the new seed `memory/review/findings.md` with its class and whether the self review caught it; a worker writes its rows to `sessions/<item>/review-findings.md` and the controller copies them at close-out. The run brief now reads `memory/review/standards.md`. A workspace made before this keeps its own `modes/card.md`: copy step 3 into it.
 - `run: unix_sockets`, `run: writable_dirs` and `run: tls_trust_service` in `workspace.yaml` open a worker's sandbox to the socket files, extra folders and macOS trust service its tools need, such as a container engine building an image. Dispatch refuses a writable folder that is the home folder, holds it, or overlaps `run: credential_dirs`.
 
 ### Fixed
