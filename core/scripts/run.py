@@ -707,7 +707,8 @@ def confirm(run, item):
         if rows is None:
             lacks.append(f"the code-host slot could not read {row['review']}: ask a person for its build and review state")
         elif rows:
-            bad = [n for n, s in (rows[0].get('checks') or {}).items() if s != 'passed']
+            bad = [f'{n} is {s}' + ('' if s in ('failed', 'pending') else ' (the slot gives passed, failed or pending: its '
+                                    'adapter maps the host\'s own words)') for n, s in (rows[0].get('checks') or {}).items() if s != 'passed']
             lacks += [f"checks not passed on {row['review']}: {', '.join(bad)}"] if bad else []
             lacks += [f"{rows[0].get('open_findings')} findings still open on {row['review']}"] if rows[0].get('open_findings') else []
     else:

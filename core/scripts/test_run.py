@@ -567,7 +567,9 @@ class Confirm(Case):
         with contextlib.redirect_stdout(io.StringIO()):
             event.main(['open', '--ws', str(self.ws), '--kind', 'card', '--subject', 'W-1', '--session', 'w1'])
             event.main(['close', '--ws', str(self.ws), '--session', 'w1', '--outcome', 'done', '--goal-met', 'the CSV downloads on the test site'])
-        self.assertIn(f'checks not passed on {ref}: build', self.cmd('confirm', 'W-1', status=1))
+        self.assertIn(f'checks not passed on {ref}: build is failed', self.cmd('confirm', 'W-1', status=1))
+        self.slot('code-host', 'sim-check', ref, 'build', 'success')
+        self.assertIn('build is success (the slot gives passed, failed or pending', self.cmd('confirm', 'W-1', status=1))
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
         self.assertIn('every row', self.cmd('confirm', 'W-1'))
         with (self.ws / 'sessions/W-1/qa-report.md').open('a') as f:
