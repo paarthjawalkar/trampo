@@ -282,7 +282,8 @@ def run(cmd):
     keeps. A part that redirects its output is tested whole, the file it writes included."""
     def said(m):
         opener = m.group(1) + m.group(4)
-        return opener if KEEPS_ITS_INPUT.search(opener) and not re.search(r'\||\$\(|`', opener) and not HANDS_ON.search(opener) else m.group(0)
+        fed = segments(m.group(1))[-1] + m.group(4)
+        return opener if KEEPS_ITS_INPUT.search(fed) and not re.search(r'\||\$\(|`', opener) and not HANDS_ON.search(opener) else m.group(0)
 
     fed, out = bool(PIPED_TO_A_RUNNER.search(cmd)), []
     for seg in segments(HEREDOC.sub(said, cmd)):

@@ -158,7 +158,7 @@ class Refused(Case):
         '"git" update-ref refs/remotes/origin/main HEAD', "git 'remote' set-url origin /tmp/x.git", 'git -C . update-ref refs/remotes/origin/main HEAD',
         'git -c core.pager=cat update-ref refs/remotes/origin/main HEAD', 'GIT_DIR=.git git update-ref refs/remotes/origin/main HEAD',
         'env GIT_TRACE=0 git remote set-url origin /tmp/x.git', 'sh -c "git remote set-url origin /tmp/x.git"',
-        'cd sub && /usr/bin/git remote set-url origin /tmp/x.git', 'git --git-dir=.git --work-tree=. update-ref refs/remotes/origin/main HEAD',
+        "cd sub && cat > ../.git/packed-refs <<'EOF'\nx\nEOF", 'cd sub && /usr/bin/git remote set-url origin /tmp/x.git', 'git --git-dir=.git --work-tree=. update-ref refs/remotes/origin/main HEAD',
     ]
     ORDINARY = [
         'git branch feature/x', 'git branch feature/x origin/main', 'git branch -a', 'git branch -r', 'git branch --contains origin/main',
@@ -172,6 +172,7 @@ class Refused(Case):
         'git symbolic-ref refs/remotes/origin/HEAD', 'git update-ref refs/heads/feature/x HEAD', 'git commit -m "git remote set-url origin x"',
         'cat .git/refs/remotes/origin/main', 'grep -r url .git/config', 'git pack-refs --all', 'echo git branch origin/x is refused',
         'git commit -q -m "x" 2>&1 | grep -v packed-refs; python3 - <<\'EOF\'\nopen("ci.yml", "w").write("x")\nEOF',
+        "cd notes && cat >> state.md <<'EOF'\n- REFUSED: `git commit -q 2>&1 | grep -v packed-refs; python3 - <<EOF` with open(p,\'w\').write(s)\nEOF",
         'git log --decorate 2>&1 | grep -v refs/remotes/origin/ && python3 -c "open(\'notes.txt\', \'w\').write(\'x\')"',
     ]
 
