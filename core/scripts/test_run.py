@@ -249,6 +249,11 @@ class Dispatch(DispatchWorld):
         self.assertIn(f'--plugin-dir {HERE.parent}', command)
         self.assertIn('/goal Read', (self.ws / 'sessions/export/workers/W-1.goal').read_text())
         self.assertIn('A refused command is a park: name the exact command', (self.ws / 'sessions/export/workers/W-1.goal').read_text())
+        goal = (self.ws / 'sessions/export/workers/W-1.goal').read_text()
+        self.assertIn('kind card, subject W-1', goal)
+        self.assertIn('--outcome done --goal-met', goal)
+        template = (HERE.parent.parent / 'modules/mode-run/templates/brief.md').read_text()
+        self.assertIn('kind card', template)
         gate = lambda c: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': c}, 'cwd': str(self.ws), 'session_id': 'c1'})
         self.assertIsNone(gate(command))
         self.assertIn('without', gate('claude --bg "do the item" --permission-mode bypassPermissions'))
@@ -313,6 +318,26 @@ class Dispatch2(DispatchWorld):
         self.assertIn('~/.cloud-keys', box['denyRead'])
         self.assertIn('~/.cloud-keys', box['denyWrite'])
         self.assertIn('~/.ssh', box['denyWrite'])
+
+    def test_a_team_opens_the_sockets_folders_and_trust_service_a_workers_tools_need_and_nothing_more(self):
+        plain = run.sandbox(self.ws, 'W-1', self.ws / 'tree')
+        self.assertNotIn('allowUnixSockets', plain['network'])
+        self.assertNotIn('enableWeakerNetworkIsolation', plain)
+        self.team('run:\n  unix_sockets:\n    - ~/.engine/run/engine.sock\n  writable_dirs:\n    - ~/.engine/build\n'
+                  '  tls_trust_service: true\n')
+        box = run.sandbox(self.ws, 'W-1', self.ws / 'tree')
+        self.assertEqual(box['network']['allowUnixSockets'], [str(Path.home() / '.engine/run/engine.sock')])
+        self.assertIn(str(Path.home() / '.engine/build'), box['filesystem']['allowWrite'])
+        self.assertIs(box['enableWeakerNetworkIsolation'], True)
+
+    def test_a_writable_folder_never_opens_the_home_folder_or_a_credential_folder(self):
+        for folder in ('~', '/', '~/.cloud-keys', '~/.cloud-keys/sub', '~/..'):
+            self.team('run:\n  credential_dirs:\n    - ~/.cloud-keys\n' f'  writable_dirs:\n    - {folder}\n')
+            with self.assertRaises(run.Refused, msg=folder) as said:
+                run.sandbox(self.ws, 'W-1', self.ws / 'tree')
+            self.assertIn('writable_dirs', str(said.exception))
+            cfg = self.ws / 'workspace.yaml'
+            cfg.write_text(cfg.read_text().split('run:\n')[0])
 
     def test_a_worker_starts_with_the_test_only_credential_environment_the_spawn_check_compares(self):
         self.ready()
@@ -478,6 +503,18 @@ class Dispatch3(DispatchWorld):
         with contextlib.redirect_stdout(io.StringIO()):
             event.main(['open', '--ws', str(self.ws), '--kind', 'card', '--subject', 'W-1', '--session', 'w1'])
         self.assertIn('(worker session open, gate hook', self.cmd('state'))
+
+    def test_a_worker_that_opened_no_record_is_still_seen_under_the_gates_by_its_session_id(self):
+        self.ready()
+        self.go()
+        ledger = self.ws / 'sessions/export/run-ledger.md'
+        ledger.write_text(re.sub(r'(\| W-1 \|[^|]*\|[^|]*\|)\s*[^|]*\|', r'\1 cea107cc |', ledger.read_text()))
+        self.assertIn('W-1: Open (worker cea107cc, gate hook not seen', self.cmd('state'))
+        call = lambda sid: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'cwd': str(self.tree), 'session_id': sid})
+        call('0ther000-1223-43e3-b11f-b6bdddb0c06e')
+        self.assertIn('gate hook not seen', self.cmd('state'))
+        call('cea107cc-1223-43e3-b11f-b6bdddb0c06e')
+        self.assertIn('W-1: Open (worker cea107cc, gate hook seen', self.cmd('state'))
 
 
 class Confirm(Case):

@@ -27,6 +27,9 @@ The files to read before anything else: the item's session record, `modes/card.m
 - Never delete recursively on a path that starts with a variable, and never stop processes by pattern: name the
   path, and the process id you started.
 - Fetch before reading. Delegate wide reads to a helper and keep only its digest.
+- Before anything else, open this item's record through the `session` skill, kind card, subject `<item id>`, or carry on
+  the one a worker before you opened. Close it as you end: done with how the goal was checked, or parked. The
+  controller's close-out reads that record, and an item with none cannot close.
 - Write state down in `sessions/<item>/` as you go: a compaction drops what is only in your head.
 - Before you call anything done, send a helper to try to falsify it. Its pass is appended to `sessions/<item>/qa-report.md` and ends with one line: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. The close refuses done unless the last verdict is PASS; anything else is fixed and checked again, or parked. If there is no way to check it now, write `Verdict: SKIPPED: no way to check it now, <reason>` and park: you cannot ask a person, and only an approver's yes lets a skipped card close as done.
 

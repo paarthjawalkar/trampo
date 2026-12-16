@@ -6,6 +6,13 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+- `run: unix_sockets`, `run: writable_dirs` and `run: tls_trust_service` in `workspace.yaml` open a worker's sandbox to the socket files, extra folders and macOS trust service its tools need, such as a container engine building an image. Dispatch refuses a writable folder that is the home folder, holds it, or overlaps `run: credential_dirs`.
+
+### Fixed
+- `run.py state` said "gate hook not seen" for a worker that ran under the gates but opened no record of its own. The gate now marks each session it runs in, and state finds the worker by the session id in the ledger's worker column.
+- A dispatched worker was never told to open its item's record, so `run.py confirm` could not find a session ended done and the item could not close. The dispatch goal and the brief template now tell the worker to open the record (kind card, subject the item) or carry on an earlier worker's, and to close it done with how the goal was checked, or parked.
+
 ## [0.9.0] - 2026-12-16
 
 ### Added
