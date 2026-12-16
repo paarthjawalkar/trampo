@@ -398,6 +398,17 @@ class HardenedSeeds(unittest.TestCase):
         for words in ('sign-in-gated flow', 'normal sign-in path', 'stores that path depends on', 'logged'):
             self.assertIn(words, text)
 
+    def test_the_implementer_reviews_its_own_diff_before_a_push_and_every_finding_is_registered(self):
+        card = self.text('modules/mode-card/seeds/modes/card.md')
+        for words in ('reviews its own base-to-head diff', '/code-review', 'memory/review/findings.md', 'caught by the self review'):
+            self.assertIn(words, card)
+        brief = self.text('modules/mode-run/templates/brief.md')
+        for words in ('memory/review/standards.md', 'reviews its own base-to-head diff', 'sessions/<item>/review-findings.md'):
+            self.assertIn(words, brief)
+        self.assertIn('review-findings.md', self.text('modules/mode-run/seeds/modes/run.md'))
+        self.assertIn('| Class |', self.text('core/seeds/memory/review/findings.md'))
+        self.assertIn('`memory/review/findings.md`', self.text('core/seeds/memory/review/review.md'))
+
     def test_the_qa_skip_is_worded_for_any_kind_of_work_wherever_it_is_taught(self):
         wiki = {f.relative_to(ROOT).as_posix(): f.read_text() for f in (ROOT / 'docs/wiki').glob('*.md')}
         texts = {rel: ' '.join(text.split()) for rel, text in {**product_text(), **wiki}.items()}

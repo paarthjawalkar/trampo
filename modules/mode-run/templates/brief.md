@@ -7,7 +7,7 @@ One sentence: the end state, in the item's own words.
 The observable end state, each point checkable. Nothing here says "to confirm".
 
 ## Reads
-The files to read before anything else: the item's session record, `modes/card.md`, `sessions/<run>/readiness.md`, the run rules.
+The files to read before anything else: the item's session record, `modes/card.md`, `sessions/<run>/readiness.md`, the run rules, `memory/review/standards.md` and the rest of `memory/review/`.
 
 ## Rails
 - You cannot ask a person. Every answer you need is in the files above or it is a park.
@@ -30,6 +30,10 @@ The files to read before anything else: the item's session record, `modes/card.m
 - Before anything else, open this item's record through the `session` skill, kind card, subject `<item id>`, or carry on
   the one a worker before you opened. Close it as you end: done with how the goal was checked, or parked. The
   controller's close-out reads that record, and an item with none cannot close.
+- Before you hand over a commit, the implementer reviews its own base-to-head diff with the runtime's code review
+  (`/code-review` on Claude Code) and checks it against `memory/review/`. Write every finding as a row in
+  `sessions/<item>/review-findings.md` (the columns of `memory/review/findings.md`): its class, and whether the self
+  review caught it.
 - Write state down in `sessions/<item>/` as you go: a compaction drops what is only in your head.
 - Before you call anything done, send a helper to try to falsify it. Its pass is appended to `sessions/<item>/qa-report.md` and ends with one line: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. The close refuses done unless the last verdict is PASS; anything else is fixed and checked again, or parked. If there is no way to check it now, write `Verdict: SKIPPED: no way to check it now, <reason>` and park: you cannot ask a person, and only an approver's yes lets a skipped card close as done.
 

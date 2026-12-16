@@ -124,8 +124,12 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
 2. **A finding that names a reachable trigger is fixed, or refuted with evidence** (a trace, a test, a reproduction),
    before the push. "Theoretical" is not a refutation. Write each finding's verdict beside it: `fixed <commit>`,
    `refuted (<evidence>)` or `asked`. A fix that would change behaviour outside the card goes to the owner as an ask.
-3. **Check the diff against `memory/review/`** (the team's standards, lessons and classes of defect fixed before) and
-   record one line per item that applies: pass, not applicable with why, or fixed.
+3. **Before every push, the implementer reviews its own base-to-head diff** with the runtime's code review
+   (`/code-review` on Claude Code) and **checks it against `memory/review/`** (the team's standards, lessons and classes
+   of defect fixed before), recording one line per item that applies: pass, not applicable with why, or fixed. Every
+   finding, from this self review or from the review after the push (step 6), gets a row in
+   `memory/review/findings.md`: its class, and whether it was caught by the self review. As a worker, write the rows to
+   `sessions/<item>/review-findings.md` instead; the controller or the tick copies them over.
 4. **One review round is one push.** Before fixing a finding, ask whether it is one symptom of a shared cause: search
    the other callers of what it flags, and fix it once where they all route through, not only on the flagged line.
    Fix or refute every finding, ask "what does this fix break?" of the fix alone, then commit once and push. A finding
