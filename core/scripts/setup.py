@@ -52,6 +52,8 @@ AGREE = 'Yes, go ahead with the setup.'
 # named repositories go into this person's areas so their own code edits do not.
 LITE_ASKS = ('setup', 'team', 'approvers', 'repositories', 'your_name', 'telemetry')
 LITE_PARTS = ('trampo-mode-card', 'trampo-runbooks')
+# Seeded in lite when installed, not required: the session skill routes any work that is not a card to modes/adhoc.md
+LITE_EXTRAS = ('trampo-mode-adhoc',)
 
 
 class Refused(Exception):
@@ -381,7 +383,8 @@ def write_control_files(ws, a):
     const = (CORE / 'seeds' / 'constitution.md').read_text(encoding='utf-8').replace('<team name>', str(a['team']))
     (ws / 'constitution.md').write_text(const + rules, encoding='utf-8')
     agents = ws / 'AGENTS.md'
-    agents.write_text(agents.read_text(encoding='utf-8').replace('<team name>', str(a['team'])), encoding='utf-8')
+    agents.write_text(agents.read_text(encoding='utf-8').replace('<team name>', str(a['team'])).replace('<core>', str(CORE)),
+                      encoding='utf-8')
     gates = (CORE / 'seeds' / 'memory' / 'shared' / 'approval-gates.md').read_text(encoding='utf-8').rstrip('\n') + '\n'
     for g in a['gated_commands']:
         stop = a['backstops'].get(g) or 'nothing yet; the health check warns until one is named'
@@ -389,7 +392,7 @@ def write_control_files(ws, a):
                   f'**How to apply:** draft it, show the exact command, and wait for an approver to agree to "{g}".\n')
     (ws / 'memory' / 'shared' / 'approval-gates.md').write_text(gates, encoding='utf-8')
     if a.get('setup') == 'lite':
-        for part in LITE_PARTS:
+        for part in (*LITE_PARTS, *(p for p in LITE_EXTRAS if p in installed_parts())):
             top = installed_parts()[part]
             for rel in common.listed(common.parse_yaml((top / 'module.md').read_text(encoding='utf-8').split('---')[1]), 'seeds'):
                 dst = ws / Path(rel).relative_to('seeds')

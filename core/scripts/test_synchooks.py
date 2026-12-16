@@ -139,6 +139,16 @@ class StopGate(Case):
         self.assertIn('notes/plan.md (written by a shell command)', found['block'])
         self.assertNotIn('other.md', found['block'])
 
+    def test_a_script_that_writes_prose_naming_another_file_has_not_written_that_file(self):
+        (self.ws / 'notes').mkdir()
+        (self.ws / 'notes/brief.md').write_text('x\n')
+        (self.ws / 'notes/report.md').write_text('a worker writes this\n')
+        edit = ("python3 - <<'EOF'\nfrom pathlib import Path\np = Path('notes/brief.md')\n"
+                "p.write_text('When done, the worker writes notes/report.md.')\nEOF")
+        found = self.stop(self.ran(edit))
+        self.assertIn('notes/brief.md (written by a shell command)', found['block'])
+        self.assertNotIn('notes/report.md', found['block'])
+
     def test_a_shared_folder_has_no_commit_to_wait_for(self):
         files = testenv.workspace(Path(self.tmp.name) / 'files', 'files')
         (files / 'a.md').write_text('x\n')

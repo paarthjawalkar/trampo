@@ -227,5 +227,52 @@ class TimeZone(Case):
         self.assertEqual(self.zone('Europe/Paris'), [])
 
 
+
+class Unshared(Case):
+    """A git workspace whose team branch never reached origin: the doctor says so, and names control-file commits the
+    first push would let through unread."""
+
+    def commit(self, message):
+        testenv.sh(self.ws, 'git', 'add', '-A')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', message)
+
+    def test_a_workspace_with_no_origin_and_no_commits_stays_clean(self):
+        self.assertEqual(self.check(), ([], []))
+
+    def test_an_origin_without_the_team_branch_warns(self):
+        self.commit('Founding setup')
+        bare = Path(self.tmp.name) / 'team.git'
+        testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', str(bare))
+        testenv.sh(self.ws, 'git', 'remote', 'add', 'origin', str(bare))
+        self.assertIn_any('origin has no main branch', self.check()[1])
+
+    def test_an_unapproved_control_file_commit_is_named_before_the_first_share(self):
+        self.commit('Founding setup')
+        self.put('workspace.yaml', (self.ws / 'workspace.yaml').read_text() + 'modes:\n  - card\n')
+        self.commit('Turn on a mode')
+        self.assertIn_any('not shared yet, and the push will not catch it', self.check()[1])
+        self.assertIn_any('workspace.yaml', self.check()[1])
+
+
+class StalePaths(Case):
+    """Records name files by full path: a moved workspace leaves them pointing at a folder that is gone."""
+
+    def test_paths_under_a_moved_folder_are_grouped_by_the_folder_that_is_gone(self):
+        home = Path(self.tmp.name) / 'home'
+        (home / 'Projects' / 'new-name').mkdir(parents=True)
+        old = home / 'Projects' / 'old-name'
+        self.put('sessions/a/session.md', f'Read `{old}/slots/tracker` and {old}/runbooks/flows/x.md.\n')
+        self.put('drafts/b.md', f'See {old}/sessions/a/session.md\n')
+        self.put('sessions/c/session.md', f'Kept at {home}/Projects/new-name and in /usr/lib/x.\n')
+        self.put('sessions/d/brief.md', f'Write {self.ws}/sessions/d/report.md when done.\n')
+        said = doctor.check_stale_paths(self.ws, doctor.walk(self.ws)[0], home=home)
+        self.assertEqual(len(said), 1, said)
+        self.assertIn('2 record files', said[0])
+        self.assertIn(str(old), said[0])
+
+    def test_a_workspace_with_no_full_paths_is_clean(self):
+        self.assertEqual(doctor.check_stale_paths(self.ws, doctor.walk(self.ws)[0], home=self.tmp.name), [])
+
+
 if __name__ == '__main__':
     unittest.main()

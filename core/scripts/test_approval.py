@@ -908,5 +908,29 @@ class Tripwire(Case):
             self.assertIsNone(hooks.main(['gate']))
 
 
+
+class CheckCommand(unittest.TestCase):
+    """approval.py check: how the gate reads a line before a person is asked to type it."""
+
+    def test_an_explanation_with_a_refusal_word_reads_as_no_and_the_plain_line_as_yes(self):
+        explained = 'Approved slots/ (yes unlocks writing slots/tracker; no leaves slots/ untouched)'
+        self.assertEqual(approval.check('slots/', explained)[0], 1)
+        self.assertTrue(approval.check('slots/', explained)[1].startswith('no:'))
+        self.assertIn('Approved slots/', approval.check('slots/', explained)[1])
+        self.assertEqual(approval.check('slots/', approval.shortest_yes('slots/')), (0, 'yes: the gate reads this as agreeing to slots/'))
+
+    def test_a_yes_that_names_nothing_reads_as_none(self):
+        for text in ('Approved', '1. Approved 2. Approved'):
+            with self.subTest(text):
+                code, said = approval.check('slots/', text)
+                self.assertEqual(code, 1)
+                self.assertTrue(said.startswith('none:'))
+
+    def test_the_shortest_yes_opens_every_control_label(self):
+        for key in ('workspace.yaml', 'constitution.md', 'slots/', 'memory/shared/grants.md'):
+            with self.subTest(key):
+                self.assertEqual(approval.verdict(approval.shortest_yes(key), key), 'yes')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -46,6 +46,19 @@ class Writes(unittest.TestCase):
                     'tail -3 state/approvals.jsonl | python3 -m json.tool', 'echo x > other.jsonl'):
             self.assertFalse(self.w(cmd), cmd)
 
+    def test_by_target_a_script_counts_a_path_it_holds_as_a_string_and_not_one_its_text_only_mentions(self):
+        rel = 'sessions/w-2/report.md'
+        mentions = ("python3 - <<'EOF'\nfrom pathlib import Path\np = Path('sessions/w-2/brief.md')\n"
+                    "p.write_text('The worker writes sessions/w-2/report.md when it is done.')\nEOF")
+        holds = "python3 - <<'EOF'\nfrom pathlib import Path\np = Path('sessions/w-2/report.md')\np.write_text('done')\nEOF"
+        self.assertFalse(sr.shell_write(mentions, [rel], by_target=True))
+        self.assertTrue(sr.shell_write(mentions, [rel]), 'a gate still reads every mention')
+        self.assertTrue(sr.shell_write(holds, [rel], by_target=True))
+        self.assertTrue(sr.shell_write(f"python3 -c \"open('{self.ws_rel(rel)}','a').write('x')\"", [rel], by_target=True))
+
+    def ws_rel(self, rel):
+        return f'/work/space/{rel}'
+
 
 class Push(unittest.TestCase):
     def test_a_push_that_names_a_hook_skipping_word_is_seen(self):

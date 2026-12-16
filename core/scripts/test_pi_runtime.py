@@ -683,6 +683,25 @@ class Extension(PiCase):
         self.assertEqual([g['action'] for g in got['out']], ['handled'] * 3)
         self.assertIn('outside the package', got['notes'][0]['msg'])
 
+    def test_the_stop_gate_does_not_send_a_failed_turn_back_to_the_provider(self):
+        shim = Path(self.tmp.name) / 'shim'
+        shim.mkdir()
+        block = json.dumps({'decision': 'block', 'reason': 'Files this session wrote are not committed'})
+        (shim / 'python3').write_text(f"#!/bin/sh\ncase \"$*\" in *sync-gate*) cat >/dev/null; echo '{block}'; exit 0;; esac\n"
+                                      f'exec {sys.executable} "$@"\n')
+        (shim / 'python3').chmod(0o755)
+
+        def settle(stop):
+            return {'event': 'agent_before_settle', 'payload': {'entries': [], 'context': [
+                {'role': 'user', 'content': [{'type': 'text', 'text': 'go on'}]},
+                {'role': 'assistant', 'content': [], 'stopReason': stop}]}}
+        got = self.run_ext([settle('error'), settle('aborted'), settle('stop')],
+                           env={'PATH': f'{shim}{os.pathsep}{os.environ["PATH"]}'})['out']
+        self.assertIsNone(got[0])
+        self.assertIsNone(got[1])
+        self.assertEqual(got[2]['entries'][0]['customType'], 'trampo-stop-gate')
+        self.assertTrue(got[2]['continue'])
+
     def test_the_git_hooks_are_in_place_before_the_first_turn_runs(self):
         (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + 'hooks:\n  session-sync: off\n')
         shim = Path(self.tmp.name) / 'shim'

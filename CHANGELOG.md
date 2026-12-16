@@ -6,6 +6,19 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+- `approval.py check <subject> "<text>"` says how the gate reads a line (yes, no or none) and gives the shortest yes. A control-file refusal now names that line, `Approved <file>`, and says an explanation on the same line with a refusal word turns it into a no.
+- `slot.py ... --rows` keeps standard output to the slot's own rows, with the data mark on standard error, so a script can read what a slot answered.
+- The health check warns when origin has no team branch (nothing is shared, control files are read from this copy, and the first push is not checked), and names each local commit that changes a control file with no `Approved-by:` line.
+- The health check warns when records name full paths under the home folder that lead nowhere, grouped by the folder that is gone, as after the workspace was moved or renamed.
+- The seeded `AGENTS.md` has a section for runtimes without the hooks, with the full path of the installed core: open the ledger first, check an approval line, and commit, share and run the health check before stopping.
+- Readiness proves that a background worker can start: the runtime trusts the workspace, each code repository and the worktree folder, so a run does not stop at its first dispatch on a trust prompt.
+
+### Fixed
+- Pi: the stop gate no longer runs after a turn the model provider ended with an error or an abort. It used to send the same request back to the failing provider and leave the person to type something to restart the session.
+- The stop hook no longer counts a file as written by the session when an inline script only mentions its path in the text it writes elsewhere. In a script, a path counts when it stands as a whole string of its own, such as `Path('notes/report.md')`. The gates still read every mention.
+- Lite setup seeds `modes/adhoc.md` when the ad-hoc mode is installed. The session skill sends every non-card piece of work there, and the first ad-hoc session after a lite setup read a missing file.
+
 ## [0.7.2] - 2026-12-15
 
 ### Added

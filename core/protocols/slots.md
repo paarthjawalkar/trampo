@@ -17,7 +17,7 @@ counts every core slot as needed. A part that calls a verb it does not declare f
 - **What the framework calls.** A mode's instructions run `python3 -B <core>/scripts/slot.py <workspace> <slot> <verb>
   [arguments]`. The runner starts the team's program at `<workspace>/slots/<slot>` with the verb and the arguments as
   its own arguments, in the workspace folder, with no input, and stops it after 60 seconds (`--timeout <seconds>` to
-  change that). A session that runs a program in `slots/` itself is refused: only the runner reads a call as the
+  change that). What the slot answers is printed under a line that marks it as data; a script that reads the answer passes `--rows`, which sends that line to standard error and leaves standard output to the answer's own lines, one JSON row each for the verbs that answer rows. A session that runs a program in `slots/` itself is refused: only the runner reads a call as the
   shell expanded it, so only the runner's call meets its gate whatever the quoting.
 - **Where the team's implementation lives.** `slots/<slot>` in the workspace: one executable file per slot, in any
   language. It holds or finds its own credentials; the framework never sees them. It never puts a credential in a

@@ -1782,3 +1782,35 @@ A workspace sets `core_version: 0.6.1`.
 | Attachments are fetched one at a time into an ignored folder under names built from checked ids; attach refuses credential files | T20, owner yes 2026-12-14 | The reporter's files are read first, and a fetched file never reaches history or carries a credential out. The runner, never the adapter, builds the path and checks the 25 MB cap, overwrite, links and the ignore rule, so no adapter can skip them; the contract check covers the adapter's own refusals. Credential names are compared without case because the common file systems ignore it |
 | A worker's session id is read from anywhere in its launch output, and an ambiguous id gives no numbers | T84b, owner yes 2026-12-15 | The 0.7.2 live run showed `claude --bg` prints a short id that is not its last line, so every worker was unmeasured while the stand-ins passed. A short id that begins two transcripts is never resolved by a guess. A repository hook that calls a machine-wide hook marks the call so a chain back runs once, and a state commit is bounded so a stuck hook cannot leave a lock. A 1-hour cache write has its own optional price. An empty `impact` on a non-major verdict is by design |
 | 0.7.2 waited for the fixes its own live run found | owner decision 2026-12-15 | The first live run on 0.7.2 showed workers were not measured on the real runtime and a state commit could hang on a chaining machine hook. The release waited for those fixes and a second live run that confirmed them, rather than shipping measures that measured nothing. A worker's `urgent` written as text, which refuses its outside list, was seen in both runs and moved to 0.8 |
+
+## Field report fixes (unreleased)
+
+One solo lite workspace, a week of planning and an epic run's start, driven from Pi and from a runtime without the
+hooks. What it met, and why each change is the smallest one that removes it:
+
+- **Stop gate after a failed turn (Pi).** All seven stop-gate holds in that week followed a turn the provider had
+  ended with an error. The hold resent the request to the same provider, which failed again. The gate now waits for the
+  next normal end of a turn, where it holds exactly as before. Nothing it protects is lost: the files are still
+  uncommitted at the next settle.
+- **Approval phrasing.** The agent's own suggested approval line carried an explanation with the word "no" in it, and
+  `verdict` read it, correctly by its rule, as a refusal. The rule stays. The agent now gets the passing line in the
+  refusal and a command to check a line before asking, so it never invents one.
+- **Unshared workspace.** With no team branch on origin, `approved_text` reads the working copy and the first push
+  checks nothing, both on purpose for a workspace kept on one machine. The doctor now says when that is the state
+  while an origin exists, and names control-file commits with no `Approved-by:` line, so the gap is seen before the
+  first share rather than never.
+- **Moved workspace.** Records name files by full path (the answer-shape rule), so a rename leaves them all pointing
+  at the old folder, tracker items and worker briefs included. The doctor names the missing folder once with a count,
+  and only for paths outside the workspace: a path inside it that is not there yet is usually one a step will write.
+- **Slot output for scripts.** The data mark on standard output is the guard for a reading assistant and stays the
+  default. `--rows` is opt-in for a script, and the mark still reaches the person on standard error.
+- **Lite and ad-hoc.** The session skill routes any non-card work to `modes/adhoc.md`. Lite now seeds it when the part
+  is installed; it is not made a requirement of lite, so a machine without it still sets up.
+- **Runtimes without hooks.** The README already says they get none of the hooks. The seeded `AGENTS.md` now says what
+  to do by hand and where the core is, since an agent there had to search the disk for it.
+- **Stop hook and script prose.** A session edited a worker brief with an inline Python script; the new text named
+  the report the worker would write, and the stop hook then held every stop on that report as the session's own. When
+  it says who wrote a file, the hook now counts a script only where the path is a whole quoted string. The gates keep
+  reading every mention: there a false hold is the safe side, and a script can build a path no reader sees anyway.
+- **Readiness and runtime trust.** `docs/agents.md` lists the one-time trust steps; readiness did not check them, so a
+  run reported ready and stopped at its first dispatch. It is now a capability row.

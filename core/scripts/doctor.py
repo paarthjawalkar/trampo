@@ -283,6 +283,67 @@ def part_checks(ws):
     return fails, warns, names
 
 
+RECORD_FOLDERS = ('sessions', 'memory', 'drafts', 'proposals', 'runbooks', 'incidents')
+PATH_END = r'[^\s`\'"()<>\[\],;|*]+'
+
+
+def check_stale_paths(ws, files, home=None):
+    """Warnings for absolute paths in the records that start in the home folder, outside this workspace, and lead
+    nowhere, grouped by the first folder on the way that is gone. Records name files by their full path, so moving or renaming the workspace or a
+    repository leaves every one of them pointing at the old place. Only existence is looked at, never content."""
+    home = str(Path(home or Path.home()))
+    pattern = re.compile(rf'(?<![\w.~/-]){re.escape(home)}/{PATH_END}')
+    gone = {}
+    for f in files:
+        rel = f.relative_to(ws)
+        if rel.parts[0] not in RECORD_FOLDERS or f.suffix != '.md':
+            continue
+        for found in set(pattern.findall(f.read_text(encoding='utf-8', errors='ignore'))):
+            path = Path(found.rstrip('.:'))
+            if path.exists() or path == Path(ws) or Path(ws) in path.parents:
+                continue  # a path in this workspace that is not there yet is usually one a step will write
+            missing = path
+            while missing.parent != missing and not missing.parent.exists():
+                missing = missing.parent
+            if missing.parent.exists() and str(missing.parent) != '/':
+                gone.setdefault(str(missing), set()).add(rel.as_posix())
+    return [f'{len(names)} record file{"s" if len(names) > 1 else ""} name paths under {shown(root, 120)}, which does not exist '
+            f'(first: {shown(sorted(names)[0], 80)}). If the folder moved, a person rewrites the paths in one commit'
+            for root, names in sorted(gone.items())]
+
+
+def check_unshared(ws):
+    """Warnings for a git workspace whose team branch is not on origin yet. Until it is, control files are read from this
+    copy, the stop hook has nothing to compare a push with, and the first push of the branch is not checked, so a
+    control-file change committed here with no recorded yes reaches the team unread. Read-only: it fetches nothing."""
+    branch = common.branch_of(ws)
+    if common.git(ws, 'rev-parse', '--verify', '-q', common.team_ref(ws))[0]:
+        return []
+    out = []
+    has_origin = common.git(ws, 'remote', 'get-url', 'origin')[0]
+    if has_origin:
+        out.append(f"origin has no {branch} branch as this checkout last fetched it: nothing this workspace holds is shared, control "
+                   'files are read from this copy, and the first push of the branch is not checked. Run sync.py to share it, or '
+                   'fetch if it was shared from another machine')
+    ok, roots = common.git(ws, 'rev-list', '--max-parents=0', 'HEAD')
+    if not ok or len(roots.split()) != 1:
+        return out
+    import approval
+    import prepush  # here, not at the top: prepush imports this file
+    root = roots.split()[0]
+    try:
+        said = prepush.problems(ws, root, 'HEAD')
+    except Exception:
+        # The typed yeses cannot be read here (no transcript folder): name the commits that carry no yes at all
+        said = []
+        for commit in common.git(ws, 'rev-list', '--reverse', f'{root}..HEAD')[1].split():
+            paths = prepush.control_changes(ws, commit)
+            if paths and not approval.TRAILER.search(common.git(ws, 'log', '-1', '--format=%B', commit)[1]):
+                said.append(f'commit {commit[:10]} changes {", ".join(shown(p, 80) for p in paths)}, a control file, and carries no '
+                            '"Approved-by:" line')
+    return out + [f'not shared yet, and the push will not catch it: {line}' for line in said]
+
+
 def check(ws, rebuild=False):
     ws = Path(ws).resolve()
     fails, warns = [], []
@@ -348,7 +409,9 @@ def check(ws, rebuild=False):
     secrets = check_sensitive(ws, files, SECRET_PATTERNS)
     (fails if storage == 'files' else warns).extend(secrets)
     warns += check_sensitive(ws, files, PERSONAL_PATTERNS)
+    warns += check_stale_paths(ws, files)
     if storage == 'git':
+        warns += check_unshared(ws)
         warns += check_file_types(ws)
         try:
             import prepush  # here, not at the top: prepush imports this file

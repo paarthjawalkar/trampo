@@ -159,6 +159,17 @@ function extractLastAssistantText(contextEntries: readonly unknown[]): string {
   return "";
 }
 
+// A turn the model provider ended (an outage, a refusal, a quota) wrote nothing to settle. Gating it sends the same
+// request back to the provider that just failed, and the person types something only to get the session moving.
+function lastTurnFailed(contextEntries: readonly unknown[]): boolean {
+  for (let i = contextEntries.length - 1; i >= 0; i--) {
+    const m = contextEntries[i] as { role?: string; stopReason?: string };
+    if (m?.role !== "assistant") continue;
+    return m.stopReason === "error" || m.stopReason === "aborted";
+  }
+  return false;
+}
+
 async function evaluateGate(
   toolName: string,
   input: Record<string, unknown>,
@@ -368,6 +379,7 @@ export default function trampoExtension(pi: ExtensionAPI) {
   });
 
   pi.on("agent_before_settle", async (event, ctx) => {
+    if (lastTurnFailed(event.context ?? [])) return;
     const { sessionId, transcriptPath } = syncSessionEnv(ctx);
     const res = await runPython(
       HOOKS_PY,

@@ -9,6 +9,9 @@ one working copy opens nothing until it has been approved and shared.
 
 The typed-yes test is loose on purpose and is not a parse of the decision: verdict() reads the sentence that names
 the subject and the sentences beside it, and the latest message with a verdict decides.
+
+  approval.py check SUBJECT TEXT   how the gate reads TEXT as a typed answer about SUBJECT: yes, no or none, and the
+                                   shortest yes. Run it on any approval line before asking a person to type it.
 """
 import hashlib
 import json
@@ -618,3 +621,31 @@ def unapproved_control_writes(ws, events):
             'the file or approves a proposal for it'
             for e in events if e.get('ev') in ('write', 'remove') and is_control(str(e.get('path', '')))
             and (e.get('approval'), e.get('approval_sha')) not in said]
+
+
+def shortest_yes(key):
+    """The plainest line that opens the gate on this subject. Shown to the person on its own line: an explanation on
+    the same line, with a refusal or condition word in it, reads as a no."""
+    return f'Approved {key}'
+
+
+def check(key, text):
+    """(exit status, what to print) for `approval.py check`: 0 yes, 1 no or none."""
+    said = verdict(text, key)
+    tail = f'. The shortest yes: "{shortest_yes(key)}", typed on its own line with nothing after it.'
+    if said == 'yes':
+        return 0, f'yes: the gate reads this as agreeing to {key}'
+    if said == 'no':
+        return 1, (f'no: the gate reads this as a refusal or a condition on {key}, because a sentence naming it, or the one '
+                   f'after it on its line, holds a refusal or condition word{tail}')
+    return 1, f'none: nothing in this text names {key}, so it opens nothing{tail}'
+
+
+if __name__ == '__main__':
+    import sys
+    if len(sys.argv) != 4 or sys.argv[1] != 'check':
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    code, said = check(sys.argv[2], sys.argv[3])
+    print(said)
+    sys.exit(code)

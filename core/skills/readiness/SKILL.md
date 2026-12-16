@@ -29,6 +29,7 @@ Then prove each capability the work needs with a check that reads and never writ
 | Every principal can take every action the work takes | permissions simulated as the runtime principal, one action at a time, with any organisation-wide policy read |
 | A resource, a repository or a host exists and answers | the read, list or describe call for it, or its status code |
 | The tracker | whose identity it acts as, and which moves the item allows |
+| A background worker can start (a run, an agent) | the runtime has trusted the workspace folder, each code repository and the folder new worktrees are made in, and accepted the permission-mode notice (`docs/agents.md`, the one-time steps); a missing one is a question now, with the command the person runs, not a blocker at the first dispatch |
 | A worker's cloud or service credentials | the probes under `run: probe_must_pass` exit 0 and those under `run: probe_must_fail` exit non-zero, run with `run: credential_env`; dispatch runs them again before every start |
 | The hosts each item's work dials | each is listed under `run: allowed_domains` in `workspace.yaml`, and the health check names no wildcard and no host on `run: forbidden_domains` |
 

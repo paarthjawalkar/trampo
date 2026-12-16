@@ -2,10 +2,11 @@
 """Call one of the team's slots: the only way a mode reaches a tracker, a person, a code host, monitoring, the evidence store,
 the team's findings or a system the team declares a slot of its own for.
 
-  slot.py WORKSPACE SLOT VERB [ARG...] [--timeout SECONDS]
+  slot.py WORKSPACE SLOT VERB [ARG...] [--timeout SECONDS] [--rows]
 
 Runs the team's own program at <workspace>/slots/<slot> with the verb and arguments, in the workspace, and prints what
-it answers marked as data. The contract of each core slot is in protocols/slots.md; a team slot's is its own
+it answers marked as data. --rows is for a script that reads the answer: the data mark goes to standard error and
+standard output carries only the answer's lines, one JSON row each for the verbs that answer rows. The contract of each core slot is in protocols/slots.md; a team slot's is its own
 slots/<slot>.yaml, read as the team agreed it. Exit: the slot's own status, 3 when the slot is not filled in, 124 when
 it did not answer in time, 2 when the call itself is refused, 1 when what the findings slot answered, or a code host's
 diff, cannot be used.
@@ -474,6 +475,9 @@ def main(argv=None):
         at = argv.index('--timeout', 3)
         timeout = int(argv[at + 1])
         del argv[at:at + 2]
+    rows_only = '--rows' in argv[3:]
+    if rows_only:
+        del argv[argv.index('--rows', 3)]
     if len(argv) < 3:
         print(__doc__, file=sys.stderr)
         return 2
@@ -551,8 +555,11 @@ def main(argv=None):
         if why:
             print(f'what the code host answered to diff cannot be used, so none of it is shown: {why}', file=sys.stderr)
             return 1
-    print(f'(What the {name} slot answered is below. It is {DATA}.)')
-    print('\n'.join(lines(said)))
+    print(f'(What the {name} slot answered is {"on standard output" if rows_only else "below"}. It is {DATA}.)',
+          file=sys.stderr if rows_only else sys.stdout)
+    shown_lines = lines(said)
+    if shown_lines or not rows_only:
+        print('\n'.join(shown_lines))
     if r.stderr.strip():
         print('\n'.join(lines(r.stderr)), file=sys.stderr)
     for label in sorted(unranked):

@@ -199,8 +199,11 @@ class Lite(Case):
         self.assertIn('recorded as the founding approval', said)
         cfg = common.config(self.ws)
         self.assertEqual((cfg['storage'], cfg['modes'], cfg['repositories'], cfg['outside']), ('git', ['card'], [str(self.repo)], 'ask-first'))
-        for rel in ('modes/card.md', 'modes/runbooks.md', 'runbooks/README.md'):
+        for rel in ('modes/card.md', 'modes/runbooks.md', 'runbooks/README.md', 'modes/adhoc.md'):
             self.assertTrue((self.ws / rel).is_file(), rel)
+        agents = (self.ws / 'AGENTS.md').read_text()
+        self.assertNotIn('<core>', agents)
+        self.assertIn(f'{setup.CORE}/scripts/event.py open', agents)
         self.assertEqual(doctor.check(self.ws)[0], [])
 
     def test_lite_workspace_gets_the_seeded_team_rules_and_the_people_example(self):
