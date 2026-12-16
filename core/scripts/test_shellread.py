@@ -78,7 +78,8 @@ class Push(unittest.TestCase):
 
     def test_a_plain_push_and_words_that_only_name_it_pass(self):
         for cmd in ('git push origin HEAD:main', 'git commit -m "never push with --no-verify"', 'echo "git push --no-verify"',
-                    "grep -rn 'push --no-verify' docs/", 'git commit --no-verify -m wip'):
+                    "grep -rn 'push --no-verify' docs/", 'git commit --no-verify -m wip', 'grep -rn "push --no-verify" docs 2> /dev/null',
+                    'grep -rn "push --no-verify" docs >& /dev/null', "grep -rn 'push --no-verify' docs 2>errors.log"):
             self.assertFalse(sr.push_bypass(cmd), cmd)
 
     def test_words_that_only_name_it_are_read_whole_once_the_line_could_run_them(self):
@@ -100,11 +101,23 @@ class PipedPush(unittest.TestCase):
             self.assertFalse(sr.piped_push(cmd), cmd)
 
 
+class SearchesWithALog(unittest.TestCase):
+    def test_a_search_that_keeps_its_errors_in_a_log_only_reads(self):
+        self.assertEqual(sr.run('grep -rn deploy docs 2>/tmp/err'), [])
+        self.assertEqual(sr.run('grep -rn "deploy" docs > "/dev/null"'), [])
+
+
 class Ceilings(unittest.TestCase):
     """Ways around a reader of typed text. Each is listed in docs/decisions.md; none is closed here."""
 
     def test_a_script_file_hides_the_command(self):
         self.assertNotIn('deliver.sh', sr.live('sh ./wrapper.sh'))
+
+    def test_a_script_saved_as_a_note_and_run_in_the_next_call_hides_the_write(self):
+        self.assertFalse(sr.shell_write(sr.write_texts("cat > /tmp/x.sh <<'EOF'\necho x > workspace.yaml\nEOF"), ['workspace.yaml']))
+
+    def test_a_quoted_path_with_a_space_in_it_hides_the_file(self):
+        self.assertFalse(sr.shell_write(sr.write_texts('cat a >> "/tmp/a b/workspace.yaml"'), ['workspace.yaml']))
 
     def test_a_name_built_at_run_time_hides_the_file(self):
         self.assertFalse(sr.shell_write('d=state; n=approvals; echo x > $d/$n.jsonl', NAMES))

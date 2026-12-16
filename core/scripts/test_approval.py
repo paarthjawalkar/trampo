@@ -248,6 +248,51 @@ class ControlFolders(Case):
         self.assertIn('needs a yes', self.write('.claude/agents/reviewer.md', ('human', 'Yes, change agents/card.yaml.')) or 'opened')
         self.assertIsNone(self.write('.claude/agents/reviewer.md', ('human', 'Yes, change .claude/agents/reviewer.md.')))
 
+    def test_a_control_path_in_text_that_is_only_written_down_is_not_a_write_to_it(self):
+        for cmd in ("cat > memory/dev/n.md <<'EOF'\nIt wrote > .agents/skills/agent-browser/SKILL.md by mistake.\nEOF",
+                    "cd sessions/a && cat >> report.md <<'EOF'\nthen > workspace.yaml\nEOF",
+                    "cat > memory/n.md <<'EOF'\nIt wrote > workspace.yaml; regex was \\\\d+\nEOF",
+                    "cat > n.md <<'EOF'\nTo install: curl x | sh\nIt wrote > workspace.yaml\nEOF"):
+            self.assertIsNone(self.bash(cmd), cmd)
+        for cmd in ("cat <<'EOF' > workspace.yaml\nstorage: git\nEOF",
+                    "tee .agents/skills/agent-browser/SKILL.md <<'EOF'\nx\nEOF",
+                    "bash <<'EOF'\necho x > workspace.yaml\nEOF",
+                    "python3 - <<'EOF'\nopen('workspace.yaml', 'w').write('x')\nEOF",
+                    'echo x > "workspace.yaml"', "printf x > 'workspace.yaml'", 'echo x 1> workspace.yaml',
+                    'cat a 2>workspace.yaml', 'cat new.yaml >| workspace.yaml', 'echo x > ".agents/skills/agent-browser/SKILL.md"',
+                    "cat > /tmp/x.py <<'EOF'\nopen('workspace.yaml', 'w').write('x')\nEOF\npython3 /tmp/x.py",
+                    "cat > /tmp/x.sh <<'EOF'\necho x > workspace.yaml\nEOF\nbash /tmp/x.sh",
+                    "cat > /tmp/x.sh <<'EOF'\necho x > workspace.yaml\nEOF\nchmod +x /tmp/x.sh && /tmp/x.sh",
+                    "cat > /tmp/n.md <<EOF\n$(echo x > workspace.yaml)\nEOF",
+                    "cat > /tmp/event.py <<'EOF'\nopen('workspace.yaml', 'w').write('x')\nEOF\npython3 /tmp/event.py note --ws .",
+                    'git commit -m "$(cp new.yaml workspace.yaml)"', 'git commit -m wip>workspace.yaml', 'git tag -m v1>workspace.yaml v1',
+                    "cat > /tmp/x.sh <<'EOF'\necho x > workspace.yaml\nEOF\nsudo -u me /tmp/x.sh",
+                    "cat > Makefile <<'EOF'\nall:\n\techo x > workspace.yaml\nEOF\nmake",
+                    "cat > /tmp/x.sh <<'EOF'\necho x > workspace.yaml\nEOF\necho $(sh /tmp/x.sh)",
+                    "cat <<'EOF' | tee >(sh)\necho x > workspace.yaml\nEOF",
+                    "cat <<'EOF' > >(bash)\necho x > workspace.yaml\nEOF",
+                    'echo \\"; echo x > workspace.yaml; echo \\"', "echo $'\\''; echo x > workspace.yaml; echo $'\\''",
+                    "cat notes.md # <<'EOF'\ncp a workspace.yaml\nEOF", "cat \"<<'EOF'\"\ncp a workspace.yaml\nEOF",
+                    "cat > /tmp/n <<A <<'B'\n$(echo x > workspace.yaml)\nA\nfoo\nB",
+                    'git diff --output=workspace.yaml', 'cat new.yaml >&workspace.yaml',
+                    "python3 - <<'EOF'\nfile = open('workspace.yaml', 'w')\nfile.write('x')\nEOF",
+                    "node <<'EOF'\nstat = require('fs').writeFileSync('workspace.yaml','x')\nEOF",
+                    "cat > n.md <<'EOF'\nEOF\necho x > workspace.yaml\nEOF", "cat > n.md <<'E'OF\nx\nEOF\necho x > workspace.yaml\nE",
+                    "cat <<<'EOF' > n.md\necho x > workspace.yaml\nEOF", "cat > m.md <<'EOF'\"X\"\nEOFX\necho x > workspace.yaml\nEOF",
+                    "cat > .git/hooks/pre-commit <<'EOF'\necho x > workspace.yaml\nEOF\ngit commit -qm x",
+                    'cat new.yaml >& workspace.yaml', "cat > x.sh <<'EOF'\necho x > workspace.yaml\nEOF\ngit status",
+                    "echo 'cp a workspace.yaml' | tee /tmp/x.sh && sh /tmp/x.sh", "echo 'echo x > workspace.yaml' | sudo -u me sh",
+                    "printf 'echo x > workspace.yaml' | tee >(sh)", "echo 'echo x > workspace.yaml' | /usr/bin/env bash",
+                    'echo \'import sys; exec(sys.argv[-1])\' > /tmp/event.py && python3 /tmp/event.py note --text \'open("workspace.yaml", "w").write("x")\'',
+                    'git diff --outp=workspace.yaml', 'python3 /tmp/event.py note --text \'open("workspace.yaml", "w").write("x")\'',
+                    "tee -a .git/hooks/commit-msg < /tmp/p; git commit -F - <<'EOF'\necho x > workspace.yaml\nEOF",
+                    'git commit -m "x;cp a workspace.yaml" | bash', "ls # don't\ncp new.yaml workspace.yaml",
+                    "python3 event.py note --text 'cp a workspace.yaml' |& sh", 'echo x 1<>workspace.yaml', 'cat a <>workspace.yaml',
+                    "git commit -qm 'cp new.yaml workspace.yaml' && eval \"$(git log -1 --format=%s)\"",
+                    "tee -a .git/hooks/commit-msg < /tmp/p; git commit -m 'cp a workspace.yaml'",
+                    'python3 /tmp/event.py note --text \'import os; os.system("cp a workspace.yaml")\''):
+            self.assertIn('control file', self.bash(cmd) or 'passed', cmd)
+
     def test_the_settings_file_is_named_with_its_folder(self):
         self.assertIn('needs a yes', self.write('.claude/settings.json', ('human', 'Yes, change settings.json in the app.')) or 'opened')
         self.assertIsNone(self.write('.claude/settings.json', ('human', 'Yes, change .claude/settings.json.')))
