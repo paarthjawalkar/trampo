@@ -461,6 +461,14 @@ def share(ws, a):
     done, said = git(ws, 'push', '-q', '-u', 'origin', branch, timeout=120)
     if done:
         return True, f'The workspace is shared at {origin}. Each other person gets their own copy from that address.'
+    if 'hash algorithm' in said:
+        mine = git(ws, 'rev-parse', '--show-object-format')[1] or 'sha1'
+        theirs = 'sha256' if mine == 'sha1' else 'sha1'
+        return False, (f'The workspace is built and saved on this machine, and the first share to {origin} did not go through: '
+                       f'this workspace\'s git names its objects with {mine}, and the shared repository uses {theirs}. The two must '
+                       f'match. What a person arranges: an empty shared repository made with {mine}, or, where the code host offers '
+                       f'only {theirs}, a word to the assistant to build the workspace again with {theirs}. Then ask the assistant to '
+                       'share again.')
     return False, (f'The workspace is built and saved on this machine, and the first share to {origin} did not go through. What a '
                    'person arranges: that the address is right, that the repository exists and is empty, and that this machine is '
                    f'allowed to write to it. Then ask the assistant to share again. What the code host said: {shown(said, 300)}')

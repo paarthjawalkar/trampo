@@ -432,6 +432,16 @@ class TheFirstShare(Case):
         self.assertIn('What a person arranges', said)
         self.assertNotIn('git push', said)
 
+    def test_a_shared_repository_with_another_hash_format_is_named_as_the_cause(self):
+        other = Path(self.tmp.name) / 'sha256.git'
+        testenv.sh(Path(self.tmp.name), 'git', 'init', '-q', '--bare', '--object-format=sha256', str(other))
+        self.put_answers(remote=other)
+        said = self.built()
+        self.assertIn('the first share', said)
+        self.assertIn('sha1', said)
+        self.assertIn('sha256', said)
+        self.assertNotIn('that the address is right', said)
+
     def test_a_shared_repository_that_already_holds_a_workspace_is_never_built_over(self):
         self.built()
         second = Path(self.tmp.name) / 'second'
