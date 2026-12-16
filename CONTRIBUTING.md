@@ -12,5 +12,5 @@ repository.
 3. **Keep the core small, and say what is new.** The product carries one team's proven practice. A change that adds
    to it is listed as new in `docs/decisions.md`, with the reason the proven way could not be carried over.
    Update `CHANGELOG.md` in the same change: one plain line on what changes for a team.
-4. **Test first, and run every suite** from `core/scripts`: `python3 -B -m unittest discover -p 'test_*.py'`.
+4. **Test first, and run every suite** from `core/scripts`: `python3 -B -m unittest discover -p 'test_*.py'`. `scripts/test.py` runs the same suites in parallel and is much faster.
 5. Contributions are under the Apache License 2.0.

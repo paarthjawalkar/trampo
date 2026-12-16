@@ -7,6 +7,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Added
+- `scripts/test.py` runs every suite in parallel, one process per test class, and prints the slowest; the full run takes minutes instead of about 40 on an 8-core machine. `discover` still works as before.
 - `approval.py check <subject> "<text>"` says how the gate reads a line (yes, no or none) and gives the shortest yes. A control-file refusal now names that line, `Approved <file>`, and says an explanation on the same line with a refusal word turns it into a no.
 - `slot.py ... --rows` keeps standard output to the slot's own rows, with the data mark on standard error, so a script can read what a slot answered.
 - The health check warns when origin has no team branch (nothing is shared, control files are read from this copy, and the first push is not checked), and names each local commit that changes a control file with no `Approved-by:` line.
