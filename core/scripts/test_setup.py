@@ -19,6 +19,7 @@ import common  # noqa: E402
 import doctor  # noqa: E402
 import findings_setup  # noqa: E402
 import hooks  # noqa: E402
+import hours  # noqa: E402
 import setup  # noqa: E402
 import slot  # noqa: E402
 import sync  # noqa: E402
@@ -103,6 +104,7 @@ class FromNothing(Case):
         self.assertIn('**Writing:**', self.on_team_copy('constitution.md'))
         self.assertIn('people/example.md', testenv.sh(self.remote, 'git', 'ls-tree', '-r', '--name-only', 'main'))
         self.assertIn('## send to a client waits for an approver', self.on_team_copy('memory/shared/approval-gates.md'))
+        self.assertEqual(self.on_team_copy('.trampo/records_check.py'), (HERE / 'records_check.py').read_text().strip())
         self.assertIn('Approved-by: Robin Vale ', testenv.sh(self.remote, 'git', 'log', '-1', '--format=%B', 'main'))
         founding = [e for e in common.load_events(self.ws)[0] if e.get('ev') == 'approve']
         self.assertEqual([(e['gate'], e['by'], e['via']) for e in founding], [('founding', 'Robin Vale', 'typed')])
@@ -247,6 +249,10 @@ class Lite(Case):
         with mock.patch.object(hooks, 'temp_dirs', return_value=[]):
             self.assertIn('needs a yes', self.gate('Write', {'file_path': str(Path(self.tmp.name) / 'other' / 'x.py'), 'content': 'x'}) or 'opened')
             self.assertIsNone(self.gate('Write', {'file_path': str(self.repo / 'shop.py'), 'content': 'x'}))
+
+    def test_lite_takes_no_hours_and_uses_the_defaults(self):
+        self.put_answers(f'setup: lite\nteam: Harbour Books\napprovers:\n  - Robin Vale\nrepositories:\n  - {self.repo}\npeople_hours: always\n')
+        self.assertIn('lite takes only', self.run_setup('show', status=1))
 
     def test_lite_takes_only_its_own_answers(self):
         self.put_answers(f'setup: lite\nteam: Harbour Books\napprovers:\n  - Robin Vale\nrepositories:\n  - {self.repo}\noutside: off\n')
@@ -586,6 +592,69 @@ class TimeZone(Case):
     def test_the_summary_names_the_zone(self):
         with mock.patch.object(common, 'machine_zone', return_value='Europe/Paris'):
             self.assertIn('time zone: Europe/Paris', self.show())
+
+
+class Hours(Case):
+    def give(self, extra=''):
+        self.put_answers(ANSWERS.format(storage='git', remote=f'remote: {self.remote}\n') + extra)
+
+    def show_text(self):
+        return setup.summary(self.ws, setup.answers_of(self.answers))
+
+    def team(self):
+        self.built()
+        return common.parse_yaml(self.on_team_copy('workspace.yaml'))
+
+    def test_the_full_setup_writes_the_defaults_when_the_answers_name_no_hours(self):
+        cfg = self.team()
+        self.assertEqual({k: cfg[k] for k in hours.DEFAULTS}, hours.DEFAULTS)
+        self.assertEqual(doctor.check(self.ws)[0], [])
+
+    def test_the_summary_shows_both_settings_and_the_answers_change_them(self):
+        self.assertIn('People hours: mon,tue,wed,thu,fri 09:00 to 17:00', self.show_text())
+        self.assertIn('Agent hours: mon,tue,wed,thu,fri 09:00 to 17:00', self.show_text())
+        self.give('people_hours:\n  days: mon-sat\n  start: 08:00\n  end: 18:00\nagent_hours: always\n')
+        text = self.show_text()
+        self.assertIn('People hours: mon,tue,wed,thu,fri,sat 08:00 to 18:00', text)
+        self.assertIn('Agent hours: every hour', text)
+        cfg = self.team()
+        self.assertEqual(cfg['people_hours'], {'days': 'mon-sat', 'start': '08:00', 'end': '18:00'})
+        self.assertEqual(cfg['agent_hours'], 'always')
+        self.assertEqual(doctor.check(self.ws)[0], [])
+
+    def test_an_agent_block_of_its_own_is_written_as_a_block(self):
+        self.give('agent_hours:\n  days: mon-sun\n  start: 00:00\n  end: 23:59\n')
+        self.assertEqual(self.team()['agent_hours'], {'days': 'mon-sun', 'start': '00:00', 'end': '23:59'})
+
+    def test_hours_that_are_not_a_window_are_refused(self):
+        self.give('people_hours:\n  days: someday\n')
+        self.assertIn('people_hours', self.run_setup('show', status=1))
+        self.assertFalse((self.ws / 'workspace.yaml').exists())
+
+    def test_the_summary_shows_release_days_and_the_answers_change_them(self):
+        self.assertIn('Release days: every hour', self.show_text())
+        self.give('release_days:\n  days: mon-thu\n  start: 08:00\n  end: 17:00\n')
+        self.assertIn('Release days: mon,tue,wed,thu 08:00 to 17:00', self.show_text())
+        self.assertEqual(self.team()['release_days'], {'days': 'mon-thu', 'start': '08:00', 'end': '17:00'})
+        self.assertEqual(doctor.check(self.ws)[0], [])
+
+    def test_the_full_setup_writes_unlimited_release_days_when_the_answers_name_none(self):
+        self.assertEqual(self.team()['release_days'], 'always')
+
+    def test_release_days_that_are_not_a_window_are_refused(self):
+        self.give('release_days:\n  days: someday\n')
+        self.assertIn('release_days', self.run_setup('show', status=1))
+
+    def test_the_skill_asks_for_release_days_with_the_default_said_first_and_lite_does_not(self):
+        text = (HERE.parent / 'skills/setup/SKILL.md').read_text()
+        full = text.split('## 0. Lite or full')[1].split('\n## ')[1]
+        self.assertIn('**Release days:**', full)
+        self.assertIn('every hour', full.split('**Release days:**')[1])
+
+    def test_the_skill_asks_both_in_the_full_interview_and_lite_asks_neither(self):
+        text = (HERE.parent / 'skills/setup/SKILL.md').read_text()
+        self.assertIn('**People hours and agent hours:**', text.split('## 0. Lite or full')[1].split('\n## ')[1])
+        self.assertIn('the working week', text.split('## 0. Lite or full')[1].split('\n## ')[0])
 
 
 class TheSkill(unittest.TestCase):

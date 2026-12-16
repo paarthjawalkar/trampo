@@ -18,6 +18,8 @@ PART = ROOT / 'modules' / 'runbooks'
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(PART / 'scripts'))
 import testenv  # noqa: E402
+import common  # noqa: E402
+import event  # noqa: E402
 import doctor  # noqa: E402
 import health  # noqa: E402
 import runbooks  # noqa: E402
@@ -267,6 +269,100 @@ class Replay(Case):
         self.turn_replay_on()
         (Path(self.tmp.name) / 'replay.md').write_text(RECORD)
         self.assertIn('inside the workspace', runbooks.verify(self.ws, 'runbooks/flows/place-order.md', '../replay.md'))
+
+
+class CallPath(Case):
+    PATH = 'runbooks/flows/place-order.md'
+
+    def record(self):
+        self.put('sessions/replay-place-order/replay.md', RECORD)
+        return 'sessions/replay-place-order/replay.md'
+
+    def gate(self, flows=('place-order',), **kw):
+        return runbooks.callpath(self.ws, 'bump-lib-2', list(flows), **kw)
+
+    def verified(self):
+        self.loaded()
+        self.turn_replay_on()
+        self.assertIsNone(runbooks.verify(self.ws, self.PATH, self.record(), today='2026-01-07'))
+
+    def test_every_flow_on_the_call_path_replayed_opens_the_gate_and_the_untouched_steps_are_listed_as_not_proven(self):
+        self.verified()
+        ok, lines = self.gate(untouched=['place-order: step 3, the refund'])
+        self.assertTrue(ok)
+        self.assertIn('place-order  replayed', ' '.join(lines))
+        self.assertIn('not proven: place-order: step 3, the refund', lines)
+
+    def test_a_flow_on_the_call_path_with_no_replay_refuses_the_item(self):
+        self.loaded()
+        ok, lines = self.gate()
+        self.assertFalse(ok)
+        self.assertIn('place-order  NOT REPLAYED', ' '.join(lines))
+        self.assertIn('refused', lines[-1])
+
+    def test_a_flow_edited_after_its_replay_is_not_replayed(self):
+        self.verified()
+        f = self.ws / self.PATH
+        f.write_text(f.read_text().replace('The order page opens.', 'The order page opens with an empty basket.'))
+        self.assertFalse(self.gate()[0])
+
+    def test_one_unreplayed_flow_among_replayed_ones_refuses(self):
+        self.verified()
+        self.assertFalse(self.gate(('place-order', 'refund'))[0])
+
+    def test_a_flow_with_no_runbook_refuses_and_says_the_replay_writes_one(self):
+        self.loaded()
+        ok, lines = self.gate(('refund',))
+        self.assertFalse(ok)
+        text = ' '.join(lines)
+        self.assertIn('no runbook', text)
+        self.assertIn('the replay stages one', text)
+
+    def test_a_flow_just_created_by_a_promotion_is_not_replayed_until_a_second_replay_verifies_it(self):
+        self.loaded()
+        common.append(self.ws, 'w1', {'kind': 'card', 'ev': 'start', 'subject': 'item-12'})
+        common.append(self.ws, 'w1', {'kind': 'card', 'ev': 'end', 'outcome': 'done'})
+        self.put('sessions/item-12/runbooks/flows/refund.md', '## Steps\n\n### 1. Open the page (observed)\n\nIt opens.\n')
+        self.assertEqual(event.promote_runbooks(self.ws, 'item-12')[0], ['runbooks/flows/refund.md'])
+        ok, lines = self.gate(('refund',))
+        self.assertFalse(ok)
+        self.assertIn('refund  NOT REPLAYED: not-yet-replayed', lines)
+        self.turn_replay_on()
+        self.put('sessions/replay-refund/replay.md', RECORD.replace('place-order', 'refund'))
+        self.assertIsNone(runbooks.verify(self.ws, 'runbooks/flows/refund.md', 'sessions/replay-refund/replay.md'))
+        self.assertIn('refund  replayed', ' '.join(self.gate(('refund',))[1]))
+
+    def test_an_override_names_who_and_why_and_is_recorded(self):
+        self.loaded()
+        ok, lines = self.gate(override=('Robin Vale', 'the flow needs a card that cannot be made on the test environment'), today='2026-01-07')
+        self.assertTrue(ok)
+        record = (self.ws / 'sessions/callpath-overrides.md').read_text()
+        for word in ('2026-01-07', 'bump-lib-2', 'Robin Vale', 'cannot be made', 'place-order'):
+            self.assertIn(word, record)
+        self.assertIn('overridden', ' '.join(lines))
+
+    def test_an_override_without_who_or_why_refuses_and_records_nothing(self):
+        self.loaded()
+        for override in (('', 'a reason'), ('Robin Vale', ''), ('  ', '  ')):
+            ok, lines = self.gate(override=override)
+            self.assertFalse(ok)
+            self.assertIn('who and why', ' '.join(lines))
+        self.assertFalse((self.ws / 'sessions/callpath-overrides.md').exists())
+
+    def test_a_bump_that_names_no_flow_is_refused_and_a_flow_name_is_a_plain_name(self):
+        self.verified()
+        self.assertFalse(self.gate(())[0])
+        for bad in ('../x', 'a/b', '--all', ''):
+            self.assertFalse(self.gate((bad,))[0], bad)
+
+    def test_the_command_exits_one_on_a_refusal_and_zero_when_the_path_is_proven(self):
+        self.loaded()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(runbooks.main(['callpath', str(self.ws), 'bump-lib-2', '--flow', 'place-order']), 1)
+            self.assertEqual(runbooks.main(['callpath', str(self.ws), 'bump-lib-2', '--flow', 'place-order', '--override-by', 'Robin Vale',
+                                            '--why', 'no card']), 0)
+        self.assertIn('refused', out.getvalue())
 
 
 class FirstLoad(unittest.TestCase):

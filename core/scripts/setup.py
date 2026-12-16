@@ -21,6 +21,7 @@ ANSWERS is a file in the workspace.yaml subset:
   rules: (list, the team's own rules, in their words)
   findings: <a ready-made findings setup, one of core/findings/*.yaml: only when the chosen modes use the findings slot>
   telemetry: <the address of the team's own collector, only on the person's yes; anything else leaves it off>
+  people_hours: / agent_hours: / release_days:  see core/seeds/workspace.yaml; the working week, 09:00 to 17:00, and agents following it, when left out
   timezone: <an IANA zone, such as Europe/Paris; the machine's own when left out, and asked for when it names none>
   your_name: <the name of the person running setup, read only when the machine has no git user name>
   setup: lite                  one person, card mode with runbooks: only team, approvers (the person at the keyboard)
@@ -40,6 +41,8 @@ from pathlib import Path
 import approval
 import common
 import event
+import hours
+import records_check
 import slot
 from untrusted import shown
 
@@ -192,6 +195,9 @@ def answers_of(path):
                       'and put it in the answers as timezone:')
     if not common.known_zone(a['timezone']):
         raise Refused(f"timezone is an IANA zone, such as Europe/Paris, not {shown(a['timezone'], 40)!r}")
+    for key in hours.DEFAULTS:
+        if hours.problem(a, key):
+            raise Refused(hours.problem(a, key))
     a['findings'] = str(a.get('findings') or '').strip()
     ready = sorted(f.stem for f in READY.glob('*.yaml'))
     if a['findings'] and 'findings' not in slot.needed_by(a['modes']):
@@ -280,6 +286,7 @@ def summary(ws, a):
              'This is what the workspace\'s control files will say. Nothing is written until you agree.', '',
              f'Where the work is kept: {kept}',
              f"The team's time zone: {a['timezone']}",
+             *(f"{label}: {hours.describe({**hours.DEFAULTS, **a}, key)}" for label, key in (('People hours', 'people_hours'), ('Agent hours', 'agent_hours'), ('Release days', 'release_days'))),
              f"Who may approve an action that waits for a person: {', '.join(a['approvers'])}",
              'Actions that wait for an approver:']
     lines += [f"  - {g}" + (f" (what stops it outside the assistant: {a['backstops'][g]})" if a['backstops'].get(g) else
@@ -359,6 +366,9 @@ def write_control_files(ws, a):
         if not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+    shared = ws / records_check.SHARED
+    shared.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(Path(__file__).resolve().parent / 'records_check.py', shared)
     seed = (CORE / 'seeds' / 'workspace.yaml').read_text(encoding='utf-8')
 
     def block(key, value):
@@ -373,6 +383,9 @@ def write_control_files(ws, a):
     text = re.sub(r'(?m)^core_version:.*$', f'core_version: {common.core_version()}', text)
     for key in ('approvers', 'repositories', 'modes'):
         text = re.sub(rf'(?m)^{key}: \[\]\n', lambda m: block(key, a[key]), text)
+    for key in hours.DEFAULTS:
+        if a.get(key):
+            text = re.sub(rf'(?m)^{key}:.*\n(?:  .*\n)*', lambda m: block(key, a[key]) if isinstance(a[key], dict) else f'{key}: {a[key]}\n', text, 1)
     extra = ''.join(block(k, a[k]) for k in ('gated_commands', 'backstops') if a[k])
     extra += 'outside: ask-first\n' if a.get('outside') == 'ask-first' else ''
     if a.get('telemetry'):

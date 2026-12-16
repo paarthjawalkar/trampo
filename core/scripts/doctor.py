@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import common
+import hours
 from common import config, listed, load_events, path_problem
 from slot import team_names, team_slot, used
 from untrusted import shown, suggest
@@ -362,6 +363,7 @@ def check(ws, rebuild=False):
     if 'timezone' in cfg and not common.known_zone(cfg['timezone']):
         warns.append(f"timezone: {shown(cfg['timezone'], 60)} in workspace.yaml is not an IANA zone, such as Europe/Paris: a "
                      'person sets it, and the times people read are wrong until then')
+    fails += [p for p in dict.fromkeys(hours.problem(cfg, k) for k in ('people_hours', 'agent_hours', 'release_days')) if p]
     for key in ('gates', 'approvers'):
         if cfg.get(key) is not None and not isinstance(cfg[key], list):
             fails.append(f'{key}: in workspace.yaml must be a list, one "- item" per line; a person fixes it')

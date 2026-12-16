@@ -225,6 +225,12 @@ def tracker(verb, args):
                           'iteration': '', 'blocked': fields.get('blocked', '').lower() in ('yes', 'true'), 'attachments': [],
                           'created_by': me(), 'comments': [], 'history': [{'by': me(), 'at': now(), 'state': state}]}
             out({'id': key})
+        elif verb == 'colour':
+            key, side, colour, by, rules = need(args, 5, 'tracker colour <id> <in|out> <colour> <agent|person> <rules>')
+            if side not in ('in', 'out') or colour not in ('green', 'amber', 'red') or by not in ('agent', 'person'):
+                raise Refused('a colour is green, amber or red on the side in or out, written by an agent or a person')
+            item(key).setdefault('colours', {})[side] = {'colour': colour, 'by': by, 'rules': rules}
+            out(line(items[key]))
         elif verb == 'sim-iteration':
             need(args, 1, 'tracker sim-iteration <name>')
             db['iteration'] = ' '.join(args)

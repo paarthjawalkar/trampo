@@ -28,6 +28,17 @@ working copy that may lag it.
   Name by id anything that could not be cleaned up.
 - Never edit the flow. Do not commit: the session that briefed you does.
 - Seed your own task list from the Exit section before the first step.
+- Workers do not start servers by hand. A worker that needs one names it, and the controller starts it. Use only the
+  ports of your own block (`TRAMPO_PORTS`): nothing binds a default port.
+- Use one named browser session, the name your brief gives. List the browser sessions before the real run and check
+  that yours is the only one of that name. Close only the session you opened: closing another hangs its daemon.
+- Say what you left running, never kill what you did not start. The controller lists it with `replay.py --ws . leftovers
+  <item> --cwd <your folder>` (the listeners in your port block and working directory), names each process, and only then
+  stops it.
+- If there is no runbook for a flow on the path, write one as you replay: stage the flow's steps in
+  `sessions/<item>/runbooks/flows/<flow>.md` and the system facts in `sessions/<item>/runbooks/<system>.md`. Stage no
+  front matter: once your session has ended, the runbook promotion creates the flow as `not-yet-replayed` and appends the
+  system facts, and a second agent's replay is what verifies it.
 
 ## Exit
 

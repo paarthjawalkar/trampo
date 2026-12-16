@@ -217,6 +217,8 @@ class CardAgent(World):
         (staged / 'flows').mkdir(parents=True)
         (staged / 'billing.md').write_text('- Sign-in now asks for a code (observed)\n')
         (staged / 'flows/checkout.md').write_text('- step 3 moved\n')
+        (self.bot / 'runbooks/flows').mkdir()
+        (self.bot / 'runbooks/flows/checkout.md').write_text('---\nstatus: verified\n---\n')
         run.slot_rows(self.lead, 'tracker', 'move', item, 'ready for release')
         common.append(self.bot, 'w1', {'kind': 'card', 'ev': 'start', 'subject': item})
         self.tick()
@@ -1850,6 +1852,8 @@ class Foundation(World):
         refused = self.items[1]
         (self.bot / 'sessions' / refused / 'runbooks' / 'flows').mkdir(parents=True)
         (self.bot / 'sessions' / refused / 'runbooks' / 'flows' / 'checkout.md').write_text('- step 3 moved\n')
+        (self.bot / 'runbooks' / 'flows').mkdir(parents=True, exist_ok=True)
+        (self.bot / 'runbooks' / 'flows' / 'checkout.md').write_text('---\nstatus: verified\n---\n')
         run.slot_rows(self.lead, 'tracker', 'move', refused, 'ready for release')
         for ev in ({'kind': 'card', 'ev': 'start', 'subject': refused}, {'kind': 'card', 'ev': 'end', 'outcome': 'done'}):
             common.append(self.bot, 'w2', ev)

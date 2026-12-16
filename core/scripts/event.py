@@ -43,7 +43,7 @@ EVS = ('start', 'touch', 'block', 'clear', 'spawn', 'end', 'usage', 'wrong', 'fi
 OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", 'write': 'event.py journal', 'remove': 'event.py journal',
               'settle': 'the rule book, when an approved rule settles findings or a rule runs dry (findings_rules.py)'}
 # `untagged` is what the prompt hook writes before the close gives a touch its cause
-CAUSES = ('criteria', 'direction', 'verification', 'tooling', 'collision', 'approval-gate', 'intake', 'other', 'untagged')
+CAUSES = ('criteria', 'direction', 'verification', 'tooling', 'collision', 'approval-gate', 'prompt', 'intake', 'other', 'untagged')
 ASKS = ('grant', 'secret', 'access', 'direction', 'scope', 'environment', 'reviewer', 'ci')
 BYS = ('agent', 'review')
 # A class of work is channel plus fp, so a free-text channel would split one class in two
@@ -312,6 +312,8 @@ def runbook_line(ws, sid):
 
 
 SYSTEM_FILE = re.compile(r'\w[\w.-]*\.md')
+FLOW_FILE = re.compile(r'\w[\w.-]{0,79}\.md')
+SAFE_ITEM = re.compile(r'[\w.-]+')
 # a staged runbook fact file: anything bigger is not a card's notes
 STAGED_MAX = 64 * 1024
 
@@ -321,10 +323,32 @@ def card_sid(ws, item, events=None):
     return next((e['sid'] for e in reversed(events) if e.get('ev') == 'start' and e.get('subject') == item), f'runbooks-{item}')
 
 
+def staged_file(dfd, name):
+    """(text, why) for one entry of a staged folder, opened without following a link and checked on the descriptor."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+    except OSError as e:
+        return None, ('is a link, and only a file the card wrote is promoted' if e.errno == errno.ELOOP
+                      else f'could not be opened ({e.strerror})')
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None, 'is not a regular file'
+        if st.st_nlink != 1:
+            return None, 'has more than one name (a hard link), so it may be a file from outside the card'
+        raw = os.read(fd, STAGED_MAX + 1)
+        if len(raw) > STAGED_MAX:
+            return None, f'is larger than {STAGED_MAX} bytes'
+        return raw.decode('utf-8', errors='replace'), None
+    finally:
+        os.close(fd)
+
+
 def staged(ws, item):
-    """(name, text, why) for each entry of sessions/<item>/runbooks/. Every folder and file is opened without following a
-    link and checked on the open descriptor, so a still-running worker cannot swap in a file from outside between check
-    and read: a link, a hard link, anything but a regular file, or one over STAGED_MAX is refused and never read."""
+    """(name, text, why) for each entry of sessions/<item>/runbooks/ and of its flows/ folder, the latter named
+    flows/<flow>.md. Every folder and file is opened without following a link and checked on the open descriptor, so a
+    still-running worker cannot swap in a file from outside between check and read: a link, a hard link, anything but a
+    regular file, or one over STAGED_MAX is refused and never read."""
     if not item or '/' in item or item in ('.', '..'):
         return []
     folder = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -340,64 +364,77 @@ def staged(ws, item):
     out = []
     try:
         for name in sorted(os.listdir(fds[-1])):
-            text, why = None, None
-            if not SYSTEM_FILE.fullmatch(name):
-                why = 'is not a system file: a promotion writes system facts to runbooks/systems/ only, never a flow'
+            if name == 'flows':
+                out += staged_flows(fds[-1])
+            elif not SYSTEM_FILE.fullmatch(name):
+                out.append((name, None, 'is neither a system file nor the flows folder'))
             else:
-                try:
-                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fds[-1])
-                except OSError as e:
-                    why = ('is a link, and only a file the card wrote is promoted' if e.errno == errno.ELOOP
-                           else f'could not be opened ({e.strerror})')
-                else:
-                    try:
-                        st = os.fstat(fd)
-                        why = ('is not a regular file' if not stat.S_ISREG(st.st_mode) else
-                               'has more than one name (a hard link), so it may be a file from outside the card' if st.st_nlink != 1 else None)
-                        if not why:
-                            raw = os.read(fd, STAGED_MAX + 1)
-                            why = f'is larger than {STAGED_MAX} bytes' if len(raw) > STAGED_MAX else None
-                            text = None if why else raw.decode('utf-8', errors='replace')
-                    finally:
-                        os.close(fd)
-            out.append((name, text, why))
+                out.append((name, *staged_file(fds[-1], name)))
     finally:
         for fd in fds:
             os.close(fd)
     return out
 
 
+def staged_flows(parent):
+    try:
+        dfd = os.open('flows', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError:
+        return [('flows', None, 'is a link or not a folder, and only a folder the card wrote is promoted')]
+    try:
+        return [(f'flows/{n}', *((None, 'is not a flow file name') if not FLOW_FILE.fullmatch(n) else staged_file(dfd, n)))
+                for n in sorted(os.listdir(dfd))]
+    finally:
+        os.close(dfd)
+
+
+def new_runbook(name, item, day, text):
+    if name.startswith('flows/'):
+        return f'---\nstatus: not-yet-replayed\nwaits: none\nlast-replay: none\nfrom: {item} {day}\n---\n\n{text.strip()}\n'
+    return (f'---\nbasis: documents\n---\n\n# {name[:-3]}\n\n_Written {day} from documents at {item}@{day}; not yet replayed._\n'
+            f'\n## From {item} ({day})\n\n{text.strip()}\n')
+
+
 def promote_runbooks(ws, item):
-    """Append the system facts a card staged in sessions/<item>/runbooks/<system>.md to runbooks/systems/, from outside
-    the worker's sandbox and only once the card's session has ended: under a dated heading, once, as a journal write in
-    the ledger. (promoted paths, refusals)"""
+    """Promote what a card staged in sessions/<item>/runbooks/ from outside the worker's sandbox and only once the card's
+    session has ended, once per content, as a journal write in the ledger: a system file is appended under a dated heading,
+    or created when the system has no runbook; a flow under flows/ is created when it has none and never touched when it
+    has. The promoter writes a new file's front matter. (promoted paths, refusals)"""
     ws, promoted, refused = Path(ws), [], []
     events = load_events(ws)[0]
     sid = card_sid(ws, item, events)
     if not any(e.get('ev') == 'end' and e.get('sid') == sid for e in events):
         return promoted, refused
     done = {e.get('note') for e in events if e.get('ev') == 'write'}
+    day = datetime.now(timezone.utc).strftime('%Y-%m-%d')
     for name, text, why in staged(ws, item):
-        rel, target = f'sessions/{item}/runbooks/{name}', ws / 'runbooks' / 'systems' / name
+        rel = f'sessions/{item}/runbooks/{name}'
+        dest = f'runbooks/{"" if name.startswith("flows/") else "systems/"}{name}'
+        target = ws / dest
         if text is not None and (not text.strip() or f'runbook promotion: {rel} {sha(text)}' in done):
             continue
         # a worker may have read untrusted item text: what it stages may add facts, never steer how a runbook is trusted
-        why = why or (f"opens with front matter, and a promotion never changes a runbook's front matter" if text.lstrip().startswith('---') else
-                      f'names runbooks/systems/{name}, which does not exist, and a promotion never starts a runbook: first load writes a new one'
-                      if not target.is_file() else None)
+        why = why or ('opens with front matter, and a promotion writes the front matter itself' if text.lstrip().startswith('---') else
+                      f'names {dest}, which exists, and a promotion never changes a flow' if name.startswith('flows/') and os.path.lexists(target) else
+                      'comes from an item name that cannot head a runbook' if not os.path.lexists(target) and not SAFE_ITEM.fullmatch(item) else None)
         if why:
             refused.append(f'{rel} {why}')
-            told_once(ws, f'runbook refusal: {rel} {why}', f'{item}: a runbook fact was not promoted, as it {"changes a runbook\'s front matter" if "front matter" in why else "names a system runbook that does not exist"}. '
+            reason = ("it changes a runbook's front matter" if 'front matter' in why else
+                      'its flow already has a runbook, which a promotion never changes' if 'which exists' in why else
+                      'the staged file could not be used safely')
+            told_once(ws, f'runbook refusal: {rel} {why}', f'{item}: a runbook fact was not promoted, as {reason}. '
                       'It stays staged for a person to judge.', f'{rel} {why}')
             continue
-        day = datetime.now(timezone.utc).strftime('%Y-%m-%d')
-        new = target.read_text(encoding='utf-8').rstrip('\n') + f'\n\n## From {item} ({day})\n\n{text.strip()}\n'
         try:
-            journal_write(ws, sid, f'runbooks/systems/{name}', new, extra={'note': f'runbook promotion: {rel} {sha(text)}', 'subject': item})
+            if os.path.lexists(target):
+                new = target.read_text(encoding='utf-8').rstrip('\n') + f'\n\n## From {item} ({day})\n\n{text.strip()}\n'
+            else:
+                new = new_runbook(name, item, day, text)
+            journal_write(ws, sid, dest, new, extra={'note': f'runbook promotion: {rel} {sha(text)}', 'subject': item})
         except OSError:
             # a worker's own close runs in its sandbox, where the runbooks are not writable: the tick or the controller promotes
             break
-        promoted.append(f'runbooks/systems/{name}')
+        promoted.append(dest)
     return promoted, refused
 
 

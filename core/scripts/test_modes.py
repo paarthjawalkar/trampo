@@ -89,6 +89,15 @@ class Readiness(unittest.TestCase):
         self.assertIsNotNone(found, f'the readiness skill has no section on {head}')
         return ' '.join(found.group(1).split())
 
+    def test_each_decision_put_to_the_owner_carries_a_worked_example_and_the_ask_stays_one_list(self):
+        ask = self.section('One ask')
+        self.assertIn('worked example', ask)
+        self.assertIn('what each answer changes', ask)
+        self.assertIn('how many are asked at once', ask)
+        self.assertIn('One numbered list', ask)
+        setup = ' '.join((ROOT / 'core/skills/setup/SKILL.md').read_text().split())
+        self.assertGreaterEqual(setup.count('worked example'), 2)
+
     def test_a_capability_check_reads_and_never_writes(self):
         checks = self.section('prove')
         for rule in ('identity and scopes, never a trial write', "a secret's existence, under the runtime identity, never its value",

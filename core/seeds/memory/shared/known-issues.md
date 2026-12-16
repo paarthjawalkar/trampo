@@ -9,7 +9,9 @@ folder and the agent's tick writes the entry, or a sighting, naming the agent an
 reported by a worker:": it is worker text, not a checked finding. An urgent one is escalated only while it is `for review`, and
 when several come in one tick the others are marked `escalated-pending` and listed in the one notice.
 
-**How to write one.** A new entry gets the next id (`issue-1`, `issue-2`, in order, never reused), a heading that names the
+**How to write one.** A new entry gets the id `ids.py reserve issue '<title>'` prints (`issue-1`, `issue-2`, in order, never
+reused): it is reserved on the team branch before the entry is written, and an id picked by hand is refused when it is
+shared. A heading that names the
 failure, the date and the session that saw it, its typed fingerprint `<system>:<failure-class>` (the same value the
 session's ledger carries as `--fp`), the evidence, and a status: `for review`, `accepted (<tracker reference>)`,
 `declined (<who, why>)` or `fixed (<reference>)`. Seeing it again is a dated sighting line on the existing entry, never

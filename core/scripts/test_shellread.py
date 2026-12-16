@@ -77,6 +77,19 @@ class Push(unittest.TestCase):
         self.assertTrue(sr.push_bypass('x=$(echo push); git $x --no-verify'))
 
 
+class PipedPush(unittest.TestCase):
+    def test_a_push_or_the_check_piped_through_a_filter_is_seen(self):
+        for cmd in ('git push origin main | tail -3', 'git push origin main 2>&1 | head', 'git push |& grep -v x',
+                    'python3 core/scripts/prepush.py run . origin < refs.txt | tail', 'git -C ws push origin HEAD:main | cat && echo pushed',
+                    'git push origin main | tail; echo $?'):
+            self.assertTrue(sr.piped_push(cmd), cmd)
+
+    def test_a_plain_push_a_filter_in_front_and_a_pipefail_line_pass(self):
+        for cmd in ('git push origin main', 'git push origin main > /tmp/out.txt 2>&1', 'git log | head -3', 'git status || git push',
+                    'git commit -m "push | tail"', 'echo "git push | tail"', 'set -o pipefail; git push origin main | tail -3'):
+            self.assertFalse(sr.piped_push(cmd), cmd)
+
+
 class Ceilings(unittest.TestCase):
     """Ways around a reader of typed text. Each is listed in docs/decisions.md; none is closed here."""
 

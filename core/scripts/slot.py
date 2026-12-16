@@ -34,7 +34,7 @@ STUB = ('#!/bin/sh\n# Stub. The team replaces this file with its own program for
 NOT_FILLED, TIMED_OUT = 3, 124
 TIMEOUT = 60
 # the tracker verbs that change an item that exists; under an agent's name each waits for the ownership re-read
-ITEM_WRITES = ('claim', 'assign', 'move', 'comment', 'attach')
+ITEM_WRITES = ('claim', 'assign', 'move', 'comment', 'attach', 'colour')
 # a verb a team leaves out when its own flow has no answer to it: it exits 3, and what reads it keeps its behaviour from before
 OPTIONAL = {('tracker', 'attachments'): "a session reads the item's own text and nothing it carries",
             ('tracker', 'fetch'): 'a person hands a session the file an item carries',

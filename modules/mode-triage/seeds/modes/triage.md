@@ -4,8 +4,9 @@ Take an alarm, a notice or a report from arrival to a record the next person can
 nothing, and the mode has to be as good at recording nothing as at diagnosing something: a no-action finding that
 leaves no trace is investigated again at full cost. The team edits this file directly.
 
-**Records:** `incidents/index.md` (a row for every triage), `incidents/decisions.md` (how each decision compared with
-prior art), and for anything investigated `incidents/<YYYY-MM-DD>-<slug>/` with `README.md`, `analysis.md` and
+**Records:** `incidents/index.md` (a row for every triage; its date cell is the time the triage opened, in UTC, as
+`YYYY-MM-DDTHH:MMZ`, and one triage is one row), `incidents/decisions.md` (how each decision compared with
+prior art; one row each, no padding), and for anything investigated `incidents/<YYYY-MM-DD>-<slug>/` with `README.md`, `analysis.md` and
 `actions.md` from the mode's templates (optional `runbook.md`, `queries/`). The date is when it happened; the slug
 names the failure and carries no tracker id. **Ledger kind:** `triage`.
 

@@ -73,6 +73,32 @@ class Outside(test_agent.World):
         self.read(1_800_000_000 + 86400)
         self.assertEqual(len([n for n in self.notes() if 'export:no-size-limit' in n]), 1)
 
+    def test_urgent_written_as_the_text_true_or_false_is_read_as_that_boolean(self):
+        leave(self.bot, self.item, [entry(urgent='true')])
+        self.read()
+        self.assertIn('Status: for review, escalated (approvers, ', self.register())
+        self.assertEqual(len([n for n in self.notes() if 'export:no-size-limit' in n]), 1)
+        self.setUp()
+        leave(self.bot, self.item, [entry(urgent='false')])
+        self.read()
+        self.assertEqual(self.register().count('\nFingerprint: '), 1)
+        self.assertNotIn('escalated (approvers', self.register())
+        self.assertEqual(self.notes(), [])
+
+    def test_urgent_written_as_any_other_text_still_refuses_the_whole_list(self):
+        for word in ('True', 'FALSE', 'yes', '1', ' true', 'true ', '', 'null'):
+            with self.subTest(word):
+                self.setUp()
+                leave(self.bot, self.item, [entry(), entry('login:no-lockout', 'The login form never locks an account', '', urgent=word)])
+                self.read()
+                self.assertEqual(self.register().count('\nFingerprint: '), 0)
+                self.assertEqual(len([n for n in self.notes() if 'urgent is not true or false' in n]), 1)
+
+    def test_the_worker_instruction_says_urgent_is_written_without_quotes(self):
+        brief = ' '.join(agent.OUTSIDE_BRIEF.split())
+        self.assertIn('written without quotes', brief)
+        self.assertIn('`true` or `false`', brief)
+
     def test_an_entry_that_is_not_urgent_tells_nobody(self):
         leave(self.bot, self.item, [entry()])
         self.read()
@@ -142,6 +168,7 @@ class Outside(test_agent.World):
             'a failure that is no plain value': dict(entries=[entry(failure='A <b>tag</b> | and a pipe')]),
             'a fingerprint with a space': dict(entries=[entry(fingerprint='two words')]),
             'urgent as a word': dict(entries=[entry(urgent='yes')]),
+            'urgent as a list': dict(entries=[entry(urgent=['true'])]),
             'evidence with no file': dict(entries=[entry(evidence='0' * 64)], evidence=None),
             'evidence that is no hash': dict(entries=[entry(evidence='notes.txt')]),
             'evidence that does not hash to its file': dict(entries=[entry(evidence=SHA)], evidence='another file'),

@@ -5,9 +5,13 @@
   runbooks.py inventory-check FILE           every feature row cites file and line, or says it was inferred
   runbooks.py flows WORKSPACE [--reset]      each flow with its status; --reset returns a flow edited after its replay
   runbooks.py verify WORKSPACE FLOW RECORD   set a flow to verified from the record of a passing replay
+  runbooks.py callpath WORKSPACE BUMP --flow NAME... [--untouched TEXT]... [--override-by WHO --why TEXT]
+                                             the gate before an item exists for a dependency bump: exit 0 only when every
+                                             flow on the bump's call path was replayed, or a person overrode it
 
 Nothing here runs a system, fetches, checks out or writes outside the workspace. Standard library only.
 """
+import argparse
 import os
 import re
 import subprocess
@@ -134,6 +138,46 @@ def flow_rows(ws):
     return rows
 
 
+FLOW_NAME = re.compile(r'[\w][\w.-]{0,79}')
+OVERRIDES = 'sessions/callpath-overrides.md'
+
+
+def callpath(ws, bump, flows, untouched=(), override=None, today=None):
+    """(ok, lines): whether an item for the dependency bump `bump` may be made. Every flow named must be verified and not
+    edited since its replay; a flow with no runbook counts as not replayed. The steps the bump does not touch are always
+    listed as not proven. `override` is (who, why): with both given the gate opens and the override is appended to
+    sessions/callpath-overrides.md; with either empty it refuses."""
+    lines, missing = [], []
+    for name in flows:
+        f = Path(ws) / 'runbooks' / 'flows' / f'{name}.md'
+        if not FLOW_NAME.fullmatch(str(name)) or f.is_symlink():
+            lines.append(f'{name}  NOT REPLAYED: not a flow name')
+        elif not f.is_file():
+            lines.append(f'{name}  NOT REPLAYED: no runbook for this flow; the replay stages one, and the runbook promotion creates it as not-yet-replayed')
+        else:
+            status, problem = health.flow_state(ws, f)
+            if status == 'verified' and not problem:
+                lines.append(f'{name}  replayed')
+                continue
+            lines.append(f'{name}  NOT REPLAYED: {problem or status or "no status"}')
+        missing.append(str(name))
+    lines += [f'not proven: {u}' for u in untouched]
+    if not flows:
+        return False, lines + [f'refused: {bump} names no flow on its call path, and a bump names every flow it can reach']
+    if not missing:
+        return True, lines
+    who, why = (str(x or '').strip() for x in (override or ('', '')))
+    if override is not None and not (who and why):
+        return False, lines + ['refused: an override names who and why']
+    if not override:
+        return False, lines + [f'refused: no item for {bump} until each flow above is replayed from a clean test environment']
+    log = Path(ws) / OVERRIDES
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open('a', encoding='utf-8') as out:
+        out.write(f'- {today or time.strftime("%Y-%m-%d")} {bump}: overridden by {who}: {why}; not replayed: {", ".join(missing)}\n')
+    return True, lines + [f'overridden by {who}, recorded in {OVERRIDES}']
+
+
 def main(argv):
     if len(argv) >= 2 and argv[0] == 'pin':
         print(render_pins([pin(s) for s in argv[1:]]))
@@ -155,6 +199,17 @@ def main(argv):
         why = verify(*argv[1:])
         print(why or f'{argv[2]} is verified')
         return 1 if why else 0
+    if len(argv) >= 3 and argv[0] == 'callpath':
+        ap = argparse.ArgumentParser(prog='runbooks.py callpath')
+        ap.add_argument('--flow', action='append', default=[])
+        ap.add_argument('--untouched', action='append', default=[])
+        ap.add_argument('--override-by')
+        ap.add_argument('--why')
+        args = ap.parse_args(argv[3:])
+        asked = args.override_by is not None or args.why is not None
+        ok, lines = callpath(argv[1], argv[2], args.flow, args.untouched, (args.override_by, args.why) if asked else None)
+        print('\n'.join(lines))
+        return 0 if ok else 1
     print(__doc__)
     return 2
 

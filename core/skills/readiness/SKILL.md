@@ -60,7 +60,10 @@ First match wins.
 
 ## 4. One ask
 
-One numbered list in the answer shape of `AGENTS.md`, each line answerable on its own and carrying its default. Then
+One numbered list in the answer shape of `AGENTS.md`, each line answerable on its own and carrying its default. Each
+line puts one decision and gives a worked example: one concrete case from this item showing what each answer changes
+("a: the card ships Monday with the test data; b: it waits for the owner's own data"). Collecting every question in one
+sitting stays the rule: the example changes how a line is written, never how many are asked at once. Then
 the defaults that apply unless the owner objects, then the gates. The owner may answer tersely ("1 yes, 3 b, rest
 fine"). An unattended session never uses a blocking question tool: it posts the same text where its asks go. When the
 answers come back, walk again over what they changed; what that opens is one more ask, still before the work starts.

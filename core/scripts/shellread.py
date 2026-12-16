@@ -318,3 +318,13 @@ def push_bypass(cmd):
     that moves the runtime's transcript folder or git's own configuration and programs."""
     flat = re.sub(r'''['"\\]''', '', spoken(cmd)).lower()
     return bool(PUSH.search(flat) and BYPASS_WORD.search(flat))
+
+
+PIPED = re.compile(r'(?<![\w-])(?:git\s[^;&|\n]*?(?<![\w-])push|prepush\.py\s+run)(?![\w-])[^;&|\n]*\|(?!\|)')
+
+
+def piped_push(cmd):
+    """Whether the line pipes a push, or the pre-push check run by hand, into another program: the shell reports the last
+    program's status, so a refusal does not show. A line that sets pipefail passes."""
+    bare = re.sub(r'\|&', '|', re.sub(r'\d*>&\d*', ' ', QUOTED.sub('', spoken(cmd))))
+    return bool(PIPED.search(bare)) and 'pipefail' not in cmd

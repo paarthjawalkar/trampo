@@ -21,6 +21,12 @@ os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
 for name in ('TRAMPO_USER', 'TRAMPO_SID', 'TRAMPO_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR', 'CLAUDECODE',
              'PI_CODING_AGENT', 'PI_SESSION_ID'):
     os.environ.pop(name, None)
+STAND_IN = os.path.join(ROOT, 'bin')
+os.makedirs(STAND_IN)
+with open(os.path.join(STAND_IN, 'claude'), 'w') as f:
+    f.write('#!/bin/sh\n[ "$1" = agents ] && echo "[]" && exit 0\nexit 1\n')
+os.chmod(os.path.join(STAND_IN, 'claude'), 0o755)
+os.environ['PATH'] = STAND_IN + os.pathsep + os.environ['PATH']
 VERSION = json.loads((Path(__file__).resolve().parent.parent / '.claude-plugin' / 'plugin.json').read_text())['version']
 
 

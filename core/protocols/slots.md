@@ -74,6 +74,7 @@ items.
 | `tracker attachments <id>` | lists the files the item carries | a row per attachment: `attachment` (its id), `name`, `bytes` and `type`; no row for an item with none |
 | `tracker fetch <id> <attachment>` | fetches one attachment, one per call, to `.trampo/attachments/<id>/<attachment>`, a name built from the two checked ids and never from the attachment's own name; it never writes over a file there and refuses a file over 25 MB | `path`, `bytes` and `sha256` of the file |
 | `tracker attach <id> <file>` | attaches a file of the workspace to the item; refused, before any call to the tracker, when the file is a link, lies outside the workspace or is named like a credential (env files, keys and certificates, settings and token files, anything under `slots/`) | `id` and `attachment` |
+| `tracker colour <id> <in\|out> <colour> <agent\|person> <rules>` | optional: copies an approval colour (green, amber or red) to the tracker's own field, with who wrote it and the version of the rules; the framework's record stays the source (docs/colours.md) | the row; exit 3 for a tracker with no such field, and the record stands alone |
 | `tracker create <file>` | creates an item from a draft a person approved (`title:` and optional `assignee:`, `needs:` and `blocked: yes` lines, a blank line, the body) | `id` |
 
 ## ask

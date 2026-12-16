@@ -1018,16 +1018,47 @@ def grep_tool_leak(given, path, cwd):
     return any(glob_takes(glob, rel) for rel in envs + named)
 
 
+def pipelines(cmd):
+    """The command as a list of pipelines, each a list of stages, split only where the shell splits: outside quotes."""
+    out, stages, cur, quote, i = [], [], '', None, 0
+    while i < len(cmd):
+        ch, nxt = cmd[i], cmd[i + 1:i + 2]
+        if quote or ch in '"\'':
+            quote = None if ch == quote else quote or ch
+            cur += ch
+        elif ch == '\\':
+            cur, i = cur + cmd[i:i + 2], i + 1
+        elif ch == '|' and nxt != '|' and not cur.endswith('>'):
+            stages, cur = [*stages, cur], ''
+            i += nxt == '&'
+        elif ch in ';\n|' or ch == '&' and not (nxt == '>' or cur.endswith('>')):
+            out, stages, cur = [*out, [*stages, cur]], [], ''
+            i += ch == nxt and ch in '&|'
+        else:
+            cur += ch
+        i += 1
+    return [[s.strip() for s in p] for p in [*out, [*stages, cur]]]
+
+
+SHELL_C = re.compile(r'''(?<![\w./-])(?:ba|z|da|k)?sh\s+(?:-\w+\s+)*-c\s+(["'])(.*?)\1''', re.S)
+
+
+def shell_leak(cmd, cwd):
+    """What a command line would print that holds a secret. The pipe split cuts through quotes and substitutions, so the
+    text inside a substitution or a quoted shell program is read again as a line of its own."""
+    for stages in pipelines(cmd):
+        found = next(filter(None, (stage_leak(s, cwd) for s in stages)), None)
+        if found and not (len(stages) > 1 and safe_sink(stages[-1], cwd)):
+            return found
+    inner = [next(g for g in m.groups() if g is not None) for m in SUBSTITUTION.finditer(cmd)] + [m.group(2) for m in SHELL_C.finditer(cmd)]
+    return next(filter(None, (shell_leak(body, cwd) for body in inner if body != cmd)), None)
+
+
 def secret_what(tool, given, cwd):
     """What a call would print that holds a secret, or None. Read from the call's text, never from its output."""
     cmd = shell_text(tool, given)
     if cmd:
-        for pipeline in re.split(r'\s*(?:;|&&|\|\||\n|&(?!>))\s*', cmd):
-            stages = [s.strip() for s in re.split(r'(?<![|>])\|(?!\|)', pipeline)]
-            found = next(filter(None, (stage_leak(s, cwd) for s in stages)), None)
-            if found and not (len(stages) > 1 and safe_sink(stages[-1], cwd)):
-                return found
-        return None
+        return shell_leak(cmd, cwd)
     low = tool.lower().rsplit('__', 1)[-1]
     path = normal_path(given.get('file_path') or given.get('path'), cwd) if isinstance(given, dict) else None
     if low in ('read', 'ctx_execute_file') and path and secret_path(path):
@@ -1113,6 +1144,9 @@ def gate_why(data):
     if not why and cmd and shellread.push_bypass(cmd):
         why = ('this push skips git\'s own hooks, where the team\'s boundary check runs, or sets a variable that moves the runtime\'s or git\'s own configuration. '
                'Push plainly; if the check refuses, fix what it names or hand it to an approver')
+    if not why and cmd and shellread.piped_push(cmd):
+        why = ('this push, or the pre-push check run by hand, is piped into another program, and the shell then reports that program\'s exit status, '
+               'so a refusal does not stop the line. Redirect the output to a file and read it in a second call, or run `set -o pipefail` first')
     why = why or control_why(ws, data, cmd, path) or team_copy_why(ws, data, cmd, path, cwd) or (cmd and (journal_why(ws, data, cmd) or adopt_why(ws, data, cmd) or skip_close_why(ws, data, cmd) or gated_why(ws, cfg, data, cmd))) \
         or outside_why(ws, cfg, data, path)
     if why and mode == 'log':
@@ -1341,11 +1375,9 @@ def prompt_class(r):
     if isinstance(content, list):
         if any(isinstance(i, dict) and i.get('type') == 'tool_result' for i in content):
             return None
-        text = ' '.join(i.get('text') or '' for i in content if isinstance(i, dict) and i.get('type') == 'text')
-    elif isinstance(content, str):
-        text = content
-    else:
+    elif not isinstance(content, str):
         return None
+    text = approval.text_of(r['message'])
     if r.get('isCompactSummary'):
         return None
     kind = (r.get('origin') or {}).get('kind')

@@ -15,7 +15,7 @@ of modes: the interview in section 1). Recommend lite for one person who wants t
 
 Lite needs the card mode, the runbooks part and every part their manifests declare (planning and practices) installed;
 the build refuses without them and names the install command for each one missing. A full setup that chooses a mode is
-refused the same way while a part that mode declares is missing. Lite asks four questions, one at a time:
+refused the same way while a part that mode declares is missing. Lite asks four questions, one at a time, each with a recommended answer and a worked example:
 
 1. **Team or workspace name**, and one line on what the work is. You may suggest only what `SETUP . name`
    prints, the folder's own name, or no name at all: never from the account, email, connector, environment or anything
@@ -28,14 +28,16 @@ refused the same way while a part that mode declares is missing. Lite asks four 
 Write the answers file with only `setup: lite`, `team`, `approvers` and `repositories` (and `your_name` when asked, and
 `telemetry` on a yes),
 then go to section 2. Everything else is set by the build, and the summary shows it: storage git, branch main, the
-card mode, a change outside the workspace waits for the approver, the repositories' folders go into the person's own
+card mode, people hours and agent hours the working week (Monday to Friday, 09:00 to 17:00 in the team's zone, agents following it), a change outside the workspace waits for the approver, the repositories' folders go into the person's own
 `areas` file so edits there go ahead, no gated commands (as in the full interview's recommended answers), the slots
 stay stubs, only the seeded team rules (writing, delegation, brevity), and the seed's review and size numbers. A control-file change still asks. Copying the card mode's and the runbooks part's seeds is done by the build. To change any default, run the
 full interview instead. Once built, the runbooks part's first load (`/trampo-runbooks:first-load`) is the next step.
 
 ## 1. Interview
 
-One question at a time, with a recommended answer for each. Write down the person's words.
+One question at a time, with a recommended answer for each, and a worked example: one concrete case in the team's own
+work showing what each answer changes ("with review on, a change outside the workspace goes ahead; with it off, it waits
+for an approver"). Write down the person's words.
 
 1. **Team:** its name and one line on what it does. Run `SETUP . name` for the only name you may suggest.
    Then one question: does the team have code repositories it wants the assistant to know, and which? It has two
@@ -128,6 +130,17 @@ One question at a time, with a recommended answer for each. Write down the perso
     recommend yes. Only on a typed yes, ask for the address of the team's own collector and write it under
     `telemetry:` in the answers. A no, an empty answer, or nobody at the keyboard to answer: write nothing, and the
     build leaves `telemetry: off`.
+17. **People hours and agent hours:** two questions, each with its default said first. People hours are when asks,
+    sign-off requests and pings go to a person: outside them an ask is held and goes out with the rest when they start,
+    except an urgent escalation. Agent hours are when unattended agents pick up new work: outside them a running step
+    finishes and nothing new starts. Defaults: Monday to Friday, 09:00 to 17:00 in the team's zone, and agent hours the
+    same as people hours. Recommend the defaults; a team that wants its agents on at night and at weekends says so,
+    and the answers carry `agent_hours: always`. Write only what differs, under `people_hours:` (`days`, `start`,
+    `end`, optionally `timezone`) and `agent_hours:`, in the form `core/seeds/workspace.yaml` documents.
+18. **Release days:** one question. Release days are when a release may go out, for example Monday to Thursday. The
+    default is every hour, so nothing is limited. A signature given outside them is warned of on the item and in the
+    notice; it does not block the release in 0.8. Recommend the default; a team that forbids Friday releases says so,
+    and the answers carry `release_days:` with `days`, `start`, `end` and optionally `timezone`.
 
 The time zone is not an interview question: setup writes the machine's IANA zone. Only when `SETUP show` says the machine
 does not name one, ask once for the team's zone (such as `Europe/Paris`) and write it in the answers as `timezone:`.
@@ -141,7 +154,7 @@ builds the control files, on the person's typed agreement to a summary. `SETUP` 
 
 1. Write the interview's answers to a file in the folder (`setup-answers.yaml`), in the form the head of `setup.py`
    lists: `team`, `storage`, `branch`, `remote`, `approvers`, `modes`, `repositories`, `gated_commands`, `backstops`,
-   `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`, `findings`, `telemetry`.
+   `outside`, `slots` (`mock` or `stub`), `mock_home`, `rules`, `findings`, `telemetry`, and `people_hours`, `agent_hours` and `release_days` when they differ from the defaults.
 2. For each chosen mode, copy its plugin's `seeds/` into the folder (`modes/<mode>.md`, and for triage the
    `incidents/` files). These are working instructions, not control files.
 3. Run `SETUP . show setup-answers.yaml`. Read the whole summary to the person, word for word, and wait. Do not

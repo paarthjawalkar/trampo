@@ -231,25 +231,92 @@ class CardClose(Case):
         self.assertEqual(event.promote_runbooks(self.ws, 'item-12'), ([], []))
         self.assertEqual(billing.read_text(), text)
 
-    def test_a_flow_front_matter_a_new_runbook_or_a_link_is_refused_said_and_never_written(self):
+    FLOW = '## Steps\n\n### 1. Open the page (observed)\n\nThe page opens.\n'
+
+    def test_front_matter_a_flow_that_exists_or_a_link_is_refused_said_and_never_written(self):
         self.card('runbook: none learned')
         ws = Path(self.ws)
         (ws / 'runbooks/flows').mkdir()
         flow = ws / 'runbooks/flows/checkout.md'
         flow.write_text('---\nstatus: replayed\n---\n')
-        self.stage('flows/checkout.md', 'status: not-yet-replayed\n')
+        self.stage('flows/checkout.md', self.FLOW)
+        self.stage('flows/refund.md', '---\nstatus: verified\n---\n' + self.FLOW)
         self.stage('billing.md', '---\nbasis: observed\n---\n- trust me\n')
-        self.stage('ledger.md', '- a system with no runbook yet\n')
+        self.stage('notes.txt', '- not a system file\n')
         (ws / 'sessions/item-12/runbooks/orders.md').symlink_to(ws / 'workspace.yaml')
         (ws / 'runbooks/systems/orders.md').write_text('# orders\n')
         out = self.run_cmd(*self.DONE)
         self.assertIn('closed', out)
-        for words in ('never a flow', 'front matter', 'never starts a runbook', 'is a link'):
+        for words in ('neither a system file nor the flows folder', 'front matter', 'which exists', 'is a link'):
             self.assertIn(words, out)
         self.assertEqual(flow.read_text(), '---\nstatus: replayed\n---\n')
+        self.assertFalse((ws / 'runbooks/flows/refund.md').exists())
         self.assertEqual((ws / 'runbooks/systems/billing.md').read_text(), '# billing\n')
         self.assertEqual((ws / 'runbooks/systems/orders.md').read_text(), '# orders\n')
-        self.assertFalse((ws / 'runbooks/systems/ledger.md').exists())
+
+    def test_a_flow_with_no_runbook_is_created_not_yet_replayed_with_the_promoters_front_matter_once_and_in_the_ledger(self):
+        self.card('runbook: sessions/item-12/runbooks/flows/checkout.md')
+        flow = Path(self.ws) / 'runbooks/flows/checkout.md'
+        self.stage('flows/checkout.md', self.FLOW)
+        out = self.run_cmd(*self.DONE)
+        self.assertIn('promoted runbooks/flows/checkout.md', out)
+        self.assertRegex(flow.read_text(), r'\A---\nstatus: not-yet-replayed\nwaits: none\nlast-replay: none\n'
+                                           r'from: item-12 \d{4}-\d{2}-\d{2}\n---\n\n## Steps\n')
+        self.assertNotIn('verified', flow.read_text())
+        writes = [e for e in common.load_events(self.ws)[0] if e.get('ev') == 'write' and e.get('path') == 'runbooks/flows/checkout.md']
+        self.assertEqual([e.get('subject') for e in writes], ['item-12'])
+        text = flow.read_text()
+        self.assertEqual(event.promote_runbooks(self.ws, 'item-12'), ([], []))
+        self.assertEqual(flow.read_text(), text)
+        self.assertEqual(len([e for e in common.load_events(self.ws)[0] if e.get('path') == 'runbooks/flows/checkout.md']), 1)
+
+    def test_a_system_with_no_runbook_is_created_with_the_promoters_front_matter_and_stamp(self):
+        self.card('runbook: none learned')
+        ledger = Path(self.ws) / 'runbooks/systems/ledger.md'
+        self.stage('ledger.md', '- The ledger closes at midnight (observed)\n')
+        self.stage('audit.md', '---\nbasis: observed\n---\n- trust me\n')
+        out = self.run_cmd(*self.DONE)
+        self.assertIn('promoted runbooks/systems/ledger.md', out)
+        self.assertRegex(ledger.read_text(), r'\A---\nbasis: documents\n---\n\n# ledger\n\n_Written \d{4}-\d{2}-\d{2} from documents at '
+                                             r'item-12@\d{4}-\d{2}-\d{2}; not yet replayed\._\n\n## From item-12 \(')
+        self.assertIn('The ledger closes at midnight (observed)', ledger.read_text())
+        self.assertFalse((Path(self.ws) / 'runbooks/systems/audit.md').exists())
+        self.assertIn('front matter', out)
+
+    def test_a_link_or_odd_file_under_flows_is_refused_and_nothing_outside_staging_is_read(self):
+        self.card('runbook: none learned')
+        ws = Path(self.ws)
+        outside = ws / 'outside.md'
+        outside.write_text('- OUTSIDE-SECRET\n')
+        flows = self.stage('flows/big.md', '- x\n' * (event.STAGED_MAX // 4 + 1)).parent
+        os.link(outside, flows / 'hard.md')
+        os.mkfifo(flows / 'pipe.md')
+        (flows / 'link.md').symlink_to(outside)
+        (flows / 'bad name.md').write_text(self.FLOW)
+        (flows / 'note.txt').write_text(self.FLOW)
+        out = self.run_cmd(*self.DONE)
+        for words in ('more than one name', 'not a regular file', 'is a link', 'larger than', 'is not a flow file name'):
+            self.assertIn(words, out)
+        self.assertFalse((ws / 'runbooks/flows').exists())
+
+    def test_a_flows_folder_that_is_a_link_is_refused_and_not_followed(self):
+        self.card('runbook: none learned')
+        ws = Path(self.ws)
+        elsewhere = ws / 'elsewhere'
+        elsewhere.mkdir()
+        (elsewhere / 'secret.md').write_text(self.FLOW)
+        self.stage('billing.md', '- x\n').parent.joinpath('flows').symlink_to(elsewhere)
+        out = self.run_cmd(*self.DONE)
+        self.assertIn('is a link or not a folder', out)
+        self.assertFalse((ws / 'runbooks/flows').exists())
+
+    def test_a_flow_is_not_created_while_the_cards_session_is_still_open(self):
+        self.card('runbook: none learned')
+        self.stage('flows/checkout.md', self.FLOW)
+        self.stage('ledger.md', '- a fact\n')
+        self.assertEqual(event.promote_runbooks(self.ws, 'item-12'), ([], []))
+        self.assertFalse((Path(self.ws) / 'runbooks/flows').exists())
+        self.assertFalse((Path(self.ws) / 'runbooks/systems/ledger.md').exists())
 
     def test_nothing_is_promoted_while_the_cards_session_is_still_open(self):
         self.card('runbook: sessions/item-12/runbooks/billing.md')
@@ -280,8 +347,14 @@ class CardClose(Case):
     def test_the_card_mode_and_its_record_template_carry_the_step(self):
         card = Path(__file__).resolve().parent.parent.parent / 'modules/mode-card'
         mode = ' '.join((card / 'seeds/modes/card.md').read_text().split())
-        for words in ('System facts go to the runbooks', 'runbook: none learned', '_(verify)_', 'not-yet-replayed', 'runbook: left in'):
+        for words in ('System facts go to the runbooks', 'runbook: none learned', '_(verify)_', 'not-yet-replayed', 'runbook: left in',
+                      'sessions/<item>/runbooks/flows/<flow>.md', 'creates `runbooks/flows/<flow>.md`'):
             self.assertIn(words, mode)
+        for gone in ('never writes a flow', 'never starts a new runbook'):
+            self.assertNotIn(gone, mode)
+        brief = ' '.join((card.parent / 'runbooks/templates/replay-brief.md').read_text().split())
+        self.assertIn('sessions/<item>/runbooks/flows/<flow>.md', brief)
+        self.assertNotIn('for a person to commit', brief)
         self.assertNotIn('qa/runbooks', mode)
         self.assertIn('\nrunbook: <', (card / 'templates/session.md').read_text())
 

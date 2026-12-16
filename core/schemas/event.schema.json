@@ -83,6 +83,7 @@
         "tooling",
         "collision",
         "approval-gate",
+        "prompt",
         "intake",
         "other",
         "untagged"

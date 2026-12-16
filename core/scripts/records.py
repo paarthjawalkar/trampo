@@ -44,18 +44,20 @@ def blockers(held, name):
     rows = sorted(held.values(), key=lambda b: (bool(b['cleared']), b['id']))
     return (f'# Blockers: {name}\n\nOne row per missing thing, never per finding.\n\n' + HEAD + ''.join(
         '| ' + ' | '.join(str(b[k]) for k in ('id', 'missing', 'items', 'owner', 'resume')) + ' | '
-        + (f"cleared {b['cleared']}" if b['cleared'] else f"open {b['opened']} ask={b['ask']}") + ' |\n' for b in rows))
+        + (f"cleared {b['cleared']}" if b['cleared'] else f"open {b['opened']}{' cause=' + b['cause'] if b.get('cause') else ''} ask={b['ask']}")
+        + ' |\n' for b in rows))
 
 
-def block(held, key, ask, now_day, log, **cells):
+def block(held, key, ask, now_day, log, cause=None, **cells):
     """Add the open row `key` unless one is open, and write its `block` line in the same step."""
     if key in held and not held[key]['cleared']:
         return False
     row = {k: run.cell(cells[k]) for k in run.CELLS}
     if len(' | '.join(row.values())) > run.REG_CAP:
         row['missing'] = row['missing'][:run.REG_CAP // 2]
-    held[key] = {'id': max([b['id'] for b in held.values()] or [0]) + 1, **row, 'ask': ask, 'opened': now_day, 'cleared': ''}
-    log('block', cause='approval-gate', ask=ask, note=key)
+    held[key] = {'id': max([b['id'] for b in held.values()] or [0]) + 1, **row, 'ask': ask, 'opened': now_day, 'cleared': '',
+                 **({'cause': cause} if cause else {})}
+    log('block', cause=cause or 'approval-gate', ask=ask, note=key)
     return True
 
 

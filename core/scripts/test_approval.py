@@ -79,6 +79,20 @@ class TypedYes(Case):
         e = [e for e in common.session_events(self.ws, self.sid) if e['ev'] == 'approve'][-1]
         self.assertEqual((e['gate'], e['by'], e['via'], e['subject']), ('send to client', 'Robin Vale', 'typed', 'refund-letter'))
 
+    def test_a_prompt_made_of_an_image_and_text_counts_for_its_text_alone(self):
+        picture = {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': 'AAAA'}}
+
+        def prompt(*blocks):
+            return {'type': 'user', 'sessionId': 'c1', 'origin': {'kind': 'human'}, 'timestamp': '2026-01-05T09:00:00.000Z',
+                    'message': {'content': list(blocks)}}
+        said = {'type': 'text', 'text': 'yes, send refund-letter'}
+        self.assertIsNone(self.bash(SEND, prompt(picture, said)))
+        self.assertIsNone(self.bash(SEND, prompt(said, picture)))
+        text = json.dumps(prompt(picture, {'type': 'text', 'text': None}, {'type': 'text', 'text': 7}, said))
+        self.assertEqual([t['text'] for t in approval.typed(text)], ['yes, send refund-letter'])
+        self.assertEqual([t['text'] for t in approval.typed(json.dumps(prompt(picture)))], [''])
+        self.assertIsNotNone(self.bash(SEND, prompt(picture)))
+
     def test_the_latest_message_decides_and_a_no_word_makes_it_a_no(self):
         self.assertIn('is a no', self.bash(SEND, ('human', 'yes send refund-letter'), ('human', 'wait on refund-letter, the amount is wrong')))
         self.assertIsNone(self.bash(SEND, ('human', 'hold refund-letter'), ('human', 'refund-letter: go ahead')))
@@ -822,6 +836,10 @@ class Tripwire(Case):
         self.assertIn('skips', self.bash('git push --no-verify origin main'))
         self.assertIsNone(self.bash('git push origin main'))
         self.assertIsNone(self.bash('git push --no-verify', cwd=self.tmp.name))
+
+    def test_a_push_piped_through_a_filter_is_refused_with_the_reason(self):
+        self.assertIn('exit status', self.bash('git push origin main 2>&1 | tail -3') or '')
+        self.assertIsNone(self.bash('git push origin main > /tmp/push.txt 2>&1'))
 
     def test_a_push_does_not_choose_its_own_environment(self):
         for cmd in ('CLAUDE_CONFIG_DIR=/tmp/mine git push origin main', 'export CLAUDE_CONFIG_DIR=/tmp/mine; git push origin main'):

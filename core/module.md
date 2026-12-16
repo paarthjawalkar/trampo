@@ -1,7 +1,7 @@
 ---
 name: core
 optional_slots:
-  tracker: search
+  tracker: search list comment colour
   ask: ask notify
   monitoring: query
   evidence: put get

@@ -10,24 +10,7 @@ that delivery runs only once both checks it relies on are in place.
 | Release | Adds | Why it is here |
 | --- | --- | --- |
 | 0.6.x | Hardening | The differences from the practice it was built from, listed under "Known differences" in the 0.6.0 entry of `CHANGELOG.md` |
-| 0.8 | Approval colours | Grades work Green, Amber or Red from the gates and the two agents' findings |
 | 0.9 | Unattended delivery for low-risk work | Uses the colours; starts with Green work only |
-
-## 0.8: Approval colours
-
-Every card gets a colour before work starts, and again before release.
-
-- Green: low risk, the gates pass, and neither agent has an open finding.
-- Amber: needs a person's sign-off at the named step.
-- Red: out of bounds for an agent; a person drives it.
-
-Builds on: the approval gates and the two agents' findings, released in 0.7.0. Next up.
-
-Checks on the records the colours read, so a grade never rests on a broken one:
-
-- Register ids are reserved through the id script and never repeat; a hand-made or duplicate id is refused.
-- The triage index keeps one row per triage, and an edit never re-aligns or duplicates its rows.
-- A dated triage row carries its time, so a person can order the day's events.
 
 ## 0.9: Unattended delivery for low-risk work
 
@@ -37,7 +20,7 @@ experiment.
 - It takes Green work only, and a person still signs the release.
 - It is kept or dropped on the measured results, as any part was.
 
-Builds on: `mode-agents`, its card agent and the colours. Waits on: 0.8.
+Builds on: `mode-agents`, its card agent and the colours, released in 0.8.0. Next up.
 
 Checks unattended delivery relies on, since nobody is at the keyboard to catch these:
 

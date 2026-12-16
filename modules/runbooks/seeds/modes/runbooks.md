@@ -89,3 +89,9 @@ edits the flow.
 - A replay that corrected only prose still passes as written; name the corrections in the record.
 - A step that depends on a clock is written so the replay causes the event on its own record; a real wait is the
   exception and says why.
+- **The controller claims before it briefs.** `replay.start` (in `replay.py`) takes each test environment the replay
+  reads, a block of ports of its own and one named browser session, and the work area only when the replay writes a
+  repository: a replay that writes no repository takes the environment claim only. A replay that waits holds nothing.
+- **A dependency bump is gated by its call path:** `RB callpath . <bump> --flow <flow>...` refuses until every flow on
+  the path passed a replay. A flow with no runbook is written by the replay, as its brief says, and the bump has no
+  item meanwhile.

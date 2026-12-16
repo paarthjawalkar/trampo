@@ -1,6 +1,6 @@
 ---
 name: mode-agents
-version: 0.7.2
+version: 0.8.0
 kind: agents
 seeds:
   - seeds/modes/agents.md
@@ -12,7 +12,7 @@ slots:
   ask: ask poll notify
   code-host: list findings comment
 optional_slots:
-  tracker: search
+  tracker: search comment
   code-host: deploys diff
   monitoring: checks
   findings: sources list at settle

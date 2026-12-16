@@ -29,15 +29,17 @@ import re
 import secrets
 import stat
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import approval
 import claims
 import common
+import hours
 from untrusted import read_held, shown, walked
 
-WRITES = {'tracker': ('claim', 'assign', 'move', 'comment', 'create', 'attach'), 'ask': ('ask', 'withdraw', 'notify'),
+WRITES = {'tracker': ('claim', 'assign', 'move', 'comment', 'create', 'attach', 'colour'), 'ask': ('ask', 'withdraw', 'notify'),
           'code-host': ('open-review', 'describe', 'comment', 'resolve')}
 REPORT, PROOF, ASK, AREA, RECORD, REPLY = 'report.md', 'proof.md', 'ask.md', 'area.md', 'outward.md', 'reply.md'
 HANDED_MAX = 256 * 1024
@@ -245,6 +247,85 @@ def swept(ws, closed, hours, now, dry=False):
     return lines, stale
 
 
+def undelivered(ws, item):
+    """Whether the item has something handed over that the tick has not delivered: a question, a proof or a commit whose
+    digest or name is not yet in the tick's record. Unread when the files or the record cannot be read."""
+    files, (_, done) = handed(ws, item), progress(ws)
+    mine = done.get(item) or {}
+    return any((files['ask'] is not None and digest(files['ask']) != mine.get('ask'),
+                files['proof'] is not None and digest(files['proof']) != mine.get('proof'),
+                bool(files['commit']) and files['commit'] != mine.get('commit')))
+
+
+def free_gone(ws, rows, dry=False):
+    """The sweep of claims by their holders' liveness, `rows` being the runtime's session list: (lines, unclear). A claim
+    whose holder's session is gone or ended is released, a test environment's lock in both halves, said in one line each. A
+    holder in an unclear state is (subject, line) in unclear, for a person: its claim is never broken. A list that could not
+    be read changes nothing. A worker's own place in the pool is the agents' recovery's, not this sweep's."""
+    if rows is None:
+        return [], []
+    order, lines, unclear, gone = claims.shared(ws), [], [], []
+    for name, rec in order:
+        if rec.get('kind') == 'worker':
+            continue
+        what, item = f"{rec.get('kind')} {shown(rec.get('key'), 80)}", shown(rec.get('item'), 60)
+        state = claims.holder_state(ws, rec, rows, order)
+        if state == 'gone':
+            try:
+                if undelivered(ws, str(rec.get('item'))):
+                    continue
+            except Unread:
+                state = 'unclear'
+        if state == 'gone':
+            gone.append((name, rec))
+            lines.append(f"the claim on {what} for {item} was held by a session that is gone or ended: "
+                         f"{'it would be released' if dry else 'released'}.")
+        elif state == 'unclear':
+            unclear.append((f'holder:{name}', f"the claim on {what} for {item} has a holder whose session state is unclear. "
+                                              'Nothing breaks it: a person checks the holder and releases it.'))
+    if gone and not dry:
+        claims.drop(ws, [n for n, _ in gone], 'claims released: their holders are gone')
+        unlock(ws, lambda lock: any(r.get('kind') == 'env' and r.get('key') == lock['env'] and r.get('item') == lock.get('item')
+                                    for _, r in gone))
+    return lines, unclear
+
+
+def park_check(ws, text, item, rows):
+    """(why, notes) for a park reason: why is non-empty when it cites a test-environment lock that is not a reason to wait,
+    because no one holds it, the item holds it itself, or every holder's session is gone or ended. A reason that cites no
+    lock is not checked. A lock cited without an environment's name is the team's `test_env`. A holder in an unclear state
+    is a note, and the park goes ahead: the lock is neither confirmed nor broken here."""
+    import run
+    text = str(text or '')
+    if not re.search(r'(?i)\block', text):
+        return '', []
+    order, team_env = claims.shared(ws), str(run.worker_config(ws).get('test_env') or '').strip()
+    fd = folder()
+    try:
+        on_here = [r for r in on_machine(fd) if 'unread' not in r]
+    finally:
+        os.close(fd)
+    known = {r.get('key') for _, r in order if r.get('kind') == 'env'} | {r['env'] for r in on_here} | {team_env}
+    cited = [e for e in sorted(known - {None, ''}) if re.search(rf'(?<![\w.#:+-]){re.escape(e)}(?![\w.#:+-])', text)] or (
+        [team_env] if team_env else [])
+    notes = []
+    for env in cited:
+        holders = [r for _, r in order if r.get('kind') == 'env' and r.get('key') == env] + [r for r in on_here if r['env'] == env]
+        others = [h for h in holders if h.get('item') != str(item)]
+        if not holders:
+            return f'no one holds the lock on {env}: check it again and read its runbook before parking on it', notes
+        if not others:
+            return f'this item holds the lock on {env} itself, so it is no reason to wait', notes
+        states = {claims.holder_state(ws, h, rows, order) for h in others}
+        if states == {'gone'}:
+            return (f'every holder of the lock on {env} has a session that is gone or ended, so the lock is free: take it, '
+                    'and check it again before parking'), notes
+        if 'live' not in states:
+            notes.append(f'the lock on {env} is held by {shown(others[0].get("item"), 60)}, whose session state is unclear: '
+                         'not confirmed, and not broken')
+    return '', notes
+
+
 def handed(ws, item):
     """{'commit', 'proof', 'ask', 'area'}: what the worker on the item left in its record, None for each it did not. The
     worker can write that folder, so each file is opened without following a link, and one that is not plainly a file is
@@ -338,7 +419,7 @@ def kept_copy(ws, item, kind, text):
     return str(f)
 
 
-def deliver(ws, item, holder, tracker):
+def deliver(ws, item, holder, tracker, now=None, sent=None):
     """(word, value, notes): the worker's files for the item, applied in order. `tracker(verb, *args)` is the caller's
     own gateway for one write to the item and gives (rows, why). The words:
       asked     its question went to a person (value: the ask key); the item waits and holds no claim
@@ -349,7 +430,8 @@ def deliver(ws, item, holder, tracker):
       continue  its work area is claimed, or its commit is shared and deployed now, under the lock (value: the review);
                 its worker goes on
       nothing   it handed nothing new
-      failed    an act failed, and the notes say which; nothing after it was done"""
+      failed    an act failed, and the notes say which; nothing after it was done
+    `sent`, when given, is filled with the commit this call validated, for the caller's own steps."""
     import agent
     import run
     try:
@@ -364,6 +446,16 @@ def deliver(ws, item, holder, tracker):
         store.write_text(json.dumps(done, indent=1, sort_keys=True), encoding='utf-8')
 
     if files['ask'] is not None and digest(files['ask']) != mine.get('ask'):
+        parked, said = park_check(ws, files['ask'], item, agent.listed(ws)[0])
+        if parked:
+            noted(ws, item, f'its question was not asked: {parked}')
+            return 'failed', None, [f'{item}: its question was not asked: {parked}']
+        notes += said
+        if holder.startswith('agent ') and not hours.open_now(ws, 'people_hours', now):
+            name = holder.removeprefix('agent ')
+            if agent.once(ws, name, f"held-ask:{item}:{digest(files['ask'])}", now or time.time()):
+                agent.hold(ws, name, f'{item} has a question for a person')
+            return 'waiting', None, [f'{item}: its question is held until people hours start']
         why = agent.unfit(files['ask'], asking=True)
         rows = None if why else run.slot_rows(ws, 'ask', 'ask', item, kept_copy(ws, item, 'ask', files['ask']))
         key = str(rows[0].get('key') or '') if rows else ''
@@ -396,6 +488,8 @@ def deliver(ws, item, holder, tracker):
             noted(ws, item, f'the work area {where} is yours: edit there and nowhere else')
             notes.append(f'{item}: claimed the work area {where}')
     commit, cfg = files['commit'], run.worker_config(ws)
+    if sent is not None:
+        sent['commit'] = commit
     if commit and mine.get('commit') != commit:
         ok, said = act(ws, 'publish', item, commit)
         if ok is False:

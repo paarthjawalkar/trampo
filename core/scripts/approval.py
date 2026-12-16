@@ -46,7 +46,7 @@ PI_TYPED = 'trampo-typed'
 PI_FILES = ('settings.json', 'mcp.json', 'SYSTEM.md', 'APPEND_SYSTEM.md')
 PI_DIRS = ('extensions', 'hooks', 'agents', 'prompts')
 PI_SKILLS = 'skills'
-CONTROL_FILES = ('workspace.yaml', 'constitution.md', 'memory/shared/grants.md', 'memory/shared/approval-gates.md',
+CONTROL_FILES = ('workspace.yaml', 'constitution.md', '.trampo/records_check.py', 'memory/shared/grants.md', 'memory/shared/approval-gates.md',
                  '.claude/settings.json', *(f'.pi/{f}' for f in PI_FILES))
 CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents', *(f'.pi/{d}' for d in PI_DIRS))
 # each skill is approved under skills/<name>, never the bare name: a skill called notes is not opened by a yes about notes
@@ -254,7 +254,8 @@ def typed(transcript):
 
 def text_of(message):
     c = (message if isinstance(message, dict) else {}).get('content')
-    return c if isinstance(c, str) else ' '.join(b.get('text', '') for b in c or [] if isinstance(b, dict) and b.get('type') == 'text')
+    return c if isinstance(c, str) else ' '.join(b['text'] for b in c if isinstance(b, dict) and b.get('type') == 'text'
+                                                  and isinstance(b.get('text'), str)) if isinstance(c, list) else ''
 
 
 def when(e):

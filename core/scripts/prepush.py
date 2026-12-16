@@ -24,6 +24,7 @@ from pathlib import Path
 import approval
 import common
 import doctor
+from records_check import REFUSED, SHARED as records_check_path
 from untrusted import shown
 
 ZERO = re.compile(r'0{40,64}')
@@ -50,6 +51,17 @@ def at(ws, commit, rel):
     """The file as that commit holds it, or '' when it does not hold it."""
     r = subprocess.run([*common.GIT, '-C', str(ws), 'show', f'{commit}:{rel}'], capture_output=True, text=True, timeout=60)
     return r.stdout if r.returncode == 0 else ''
+
+
+def records_check(ws, old, new):
+    """The refusals of the records check, run from the copy the team branch holds as it stood before this push: a fix to
+    the check reaches a checkout it is refusing, and a push cannot swap the check it is judged by. A team branch that holds
+    none yet is judged by the copy that ships with the core."""
+    source = at(ws, old, records_check_path) or (Path(__file__).resolve().parent / 'records_check.py').read_text(encoding='utf-8')
+    r = subprocess.run([sys.executable, '-B', '-', str(ws), old, new], input=source, capture_output=True, text=True, timeout=120)
+    if r.returncode not in (0, REFUSED):
+        raise CannotTell(f'the records check could not run: {(r.stderr or r.stdout).strip()[-200:]}')
+    return r.stdout.splitlines() if r.returncode else []
 
 
 def records(ws, tip):
@@ -193,6 +205,7 @@ def problems(ws, old, new):
             if head not in before:
                 out.append(f'{shown(rel, 80)}: "{shown(head, 80)}" claims live state with no "As of <date> (<source>); re-check: '
                            '<command>" line. You have just checked it: say when and how')
+    out += records_check(ws, old, new)
     if out and mode == 'log':
         common.hook_log(ws, {'hook': 'prepush', 'would_block': True, 'why': out[:5]})
         return []

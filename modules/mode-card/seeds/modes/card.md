@@ -109,6 +109,9 @@ Every build brief also carries:
   without waiting for the answer.
 - **No notes in the product:** no note, plan or runbook is added to the product repository. Notes sit beside the
   record, and system facts go to the runbooks at close-out.
+- **A dependency bump:** a dependency bump adds no test that only checks a version number, and only a test for a
+  changed behaviour the existing tests do not cover. A claim about what the dependency does is checked by reading the
+  shipped code and diffing the two versions. Version age is not evidence.
 
 On a bug, the first slice reproduces it before anything is fixed, following `/trampo-practices:reproduce-first`.
 
@@ -162,6 +165,8 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
 7. A staging pass is parked for review, not done. The card is done when the record shows four things, each written
    only when it happened: the developer review and the owner review (on a person's statement, never your judgement),
    the merge and the release (read back and checked).
+8. Before parking on a test-environment dependency, check it again and read its runbook. A park reason that cites a lock
+   names a lock that is held; the tick checks it against the lock before it asks.
 
 ## 5. How QA runs
 
@@ -222,9 +227,12 @@ first write a row for every message since the last one. The count that matters i
    on the test environment is written as `(observed)`; one read from code or told by someone and not seen is marked
    `_(verify)_`. Once the card's session has ended, they are promoted from outside any worker's sandbox (the card close,
    the controller's confirm, or the card agent's tick at ready for release): appended under a dated heading to `runbooks/systems/<system>.md`, once,
-   in the ledger. A promotion never writes a flow, never changes front matter and never starts a new runbook, so put a
-   changed step of a flow, or a system with no runbook yet, under the close-out for a person: they update the flow and
-   set its `status:` back to `not-yet-replayed`. What was checked for this card alone stays in the record. Then write one
+   in the ledger. A flow of a system with no flow runbook yet goes in `sessions/<item>/runbooks/flows/<flow>.md`, its steps only: the
+   promotion creates `runbooks/flows/<flow>.md` as `not-yet-replayed`, and a system with no runbook is created the same way.
+   A promotion never appends to or overwrites a flow that exists, and never writes front matter from what a worker
+   staged (a file that opens with front matter is refused). Put a changed step of an existing flow under the close-out
+   for a person: they update the flow and set its `status:` back to `not-yet-replayed`. A new flow becomes verified only
+   when a second agent replays it. What was checked for this card alone stays in the record. Then write one
    line in the record's close-out: `runbook: <the staged paths>`, or `runbook: none learned`. In a workspace with no
    `runbooks/` folder (the runbooks part is not installed), keep the facts under the close-out and write
    `runbook: left in <where>`; nothing fails. A done close warns when the line is missing, and is refused only when the

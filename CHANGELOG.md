@@ -6,7 +6,28 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
 ### Added
+- `ids.py reserve <prefix> '<title>'` reserves the next id of a numbered register (first the known-issues register) on the shared branch before the entry is written, so two sessions never take one id; without a shared branch it makes an exclusive file. The push gate refuses a hand-made, duplicate, doubly reserved, malformed or leading-zero id (T109).
+- The push gate refuses an added triage index or decisions row that repeats a row, or a line re-aligned by a formatter, and a new triage index row must carry its UTC time as `YYYY-MM-DDTHH:MMZ`. The check runs from its copy on the shared branch and refuses a diff it cannot read (T109).
+- Each decision that readiness and setup put to the owner carries a worked example of what each answer changes; readiness still asks every question in one sitting (T110).
+- The runtime's list of background sessions is read through one adapter (Claude Code first; the second runtime says it is not supported yet). The tick and the monitor use it, the monitor counts a listed live session as alive, and a list that cannot be read changes nothing and says so (T108).
+- A worker the runtime shows waiting on a prompt is stopped and its item parked with a blocker of cause `prompt` and the question read from its log, since a waiting worker means its brief missed something. A blocked worker is only read and left running (T108).
+- Each worker claim records its full session id. After a restart, recovery sorts every claim into resume, finished, live or unknown, resumes a worker with its recorded id plus one line saying what was interrupted, and stops the session a resume replaced (T108).
+- Two settings in `workspace.yaml`: people hours (when asks and pings go to a person, default Monday to Friday 09:00 to 17:00 in the team's time zone) and agent hours (when unattended agents pick up work, default the same). Outside agent hours no new work is picked up and the tick logs why; outside people hours asks are held and sent together when the hours start, except an urgent escalation. The doctor flags a malformed block, the full setup asks both and the lite setup uses the defaults (T113).
+- Approval colours: every item carries two grades, one before work and one before release: Green, Amber or Red. Amber means a person signs at a named step (a spec sign-off before work, a release sign-off before release); Red means out of bounds for an agent. An item that went in Amber or Red with no later grade carries that colour out (T111).
+- A team-editable list of yes-or-no questions in `workspace.yaml` seeds the colours. Answers are strictly yes or no; a question the item does not answer leaves the colour empty with one comment. An agent writes only into an empty colour, only a person changes a filled one, a colour only goes up, and each records its writer and the rules version (T111).
+- The colour sweep prints what it would write until a team sets `colours: live: on`. The tracker slot gained a `colour` verb, which workers are denied like every other write, and the unattended card agent never takes a Red item and tells a person once (T111).
+- Before a replay starts, `replay.py` claims the test environments it reads, a block of ports of its own and one named browser session, and the work area only when it writes a repository. A replay that waits holds nothing, and a new `browser` claim kind refuses a second replay the same session name (T107).
+- `replay.py leftovers ITEM --cwd DIR [--stop]` lists what listens in the item's port block or working directory, names each process, and only then stops those and no other (T107).
+- A claim counts only while its holder's session is live in the runtime's list. The agents monitor frees the claims of a holder that is gone or ended (a test environment lock in both halves) once its item has nothing handed over and not yet delivered. A holder in an unclear state is reported and its claim is never broken (T107).
+- A question that cites a test-environment lock is not asked when no one holds the lock, the item holds it itself, or its holders are gone (T107).
+- `runbooks.py callpath` refuses an item for a dependency bump until every flow on its call path passed a replay. The steps the bump does not touch are listed as not proven, and an override records who and why (T107).
+- The ready-for-release gate in code: a person signs every item before release, whatever its colour. A signature survives a merge of the base branch and not a real change: it is measured from the signed commit, on a hash of the exact diff, against the shared remote's base, and never in a worker's checkout (T112).
+- For a Green item the gate records three checks beside the signature: tests pass on the exact head, the review agent has no open finding on it, and the test-environment proof names it. A missing or failed check raises the item to Amber in its release record, and a person is asked (T112).
+- The ready step writes the evidence the gate reads, and a release handed to a person is asked and written as a blocker row in the same step (T112).
+- `release_days:` in `workspace.yaml` (every day by default; asked in full setup). In 0.8 a signature outside it is warned of on the item and in the notice; one switch turns the warning into a block (T112).
 - `scripts/test.py` runs every suite in parallel, one process per test class, and prints the slowest; the full run takes minutes instead of about 40 on an 8-core machine. `discover` still works as before.
 - `approval.py check <subject> "<text>"` says how the gate reads a line (yes, no or none) and gives the shortest yes. A control-file refusal now names that line, `Approved <file>`, and says an explanation on the same line with a refusal word turns it into a no.
 - `slot.py ... --rows` keeps standard output to the slot's own rows, with the data mark on standard error, so a script can read what a slot answered.
@@ -15,7 +36,16 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - The seeded `AGENTS.md` has a section for runtimes without the hooks, with the full path of the installed core: open the ledger first, check an approval line, and commit, share and run the health check before stopping.
 - Readiness proves that a background worker can start: the runtime trusts the workspace, each code repository and the worktree folder, so a run does not stop at its first dispatch on a trust prompt.
 
+### Changed
+- A replay of a flow with no runbook stages its steps in `sessions/<item>/runbooks/flows/<flow>.md`, and the runbook promotion creates `runbooks/flows/<flow>.md` as `not-yet-replayed`, with front matter it writes itself. It never overwrites or appends to a flow that exists; the flow becomes verified only through a second agent's replay (T114).
+- The runbook promotion creates a system runbook when a staged system file names one that does not exist. Staged text that opens with front matter is still refused (T114).
+- The staged `flows/` folder gets every safeguard of staged system files: no links followed, regular files with one name only, a size cap, a name pattern, once per content, a ledger write, and only after the card's session ends (T114).
+
 ### Fixed
+- A push, or the pre-push check run by hand, piped into another program (`| tail`, `| grep`) is refused, since the pipe hid a failing check's exit status (T110).
+- The secret-read guard reads text inside a command substitution or a quoted shell program as a line of its own, and matches a shell builtin only where a command can start, never inside quotes (T110).
+- A transcript prompt made of several content blocks, such as an image plus text, is read by its text blocks alone (T110).
+- An outside list whose `urgent` is the text `"true"` or `"false"` is read as that boolean instead of refused, and the worker is told to write it without quotes (T110).
 - Pi: the stop gate no longer runs after a turn the model provider ended with an error or an abort. It used to send the same request back to the failing provider and leave the person to type something to restart the session.
 - The stop hook no longer counts a file as written by the session when an inline script only mentions its path in the text it writes elsewhere. In a script, a path counts when it stands as a whole string of its own, such as `Path('notes/report.md')`. The gates still read every mention.
 - Lite setup seeds `modes/adhoc.md` when the ad-hoc mode is installed. The session skill sends every non-card piece of work there, and the first ad-hoc session after a lite setup read a missing file.

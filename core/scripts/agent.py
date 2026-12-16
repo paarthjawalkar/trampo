@@ -12,6 +12,8 @@
   agent.py --ws W handover NAME ITEM  a card worker's last word: its commit, proof or question are files in sessions/ITEM/,
                                   and the next tick does every outward act from them (outward.py)
   agent.py --ws W wait NAME ITEM KEY   a worker's own word that ITEM waits on the answer to the question it asked as KEY
+  agent.py --ws W recover NAME --controller ID
+                                  once per controller start: resume each worker the runtime no longer runs from its recorded session
   agent.py --ws W pause NAME      stop NAME's ticks until `resume`; a person's switch
   agent.py --ws W resume NAME
   agent.py --ws W last NAME       the one word the last tick left
@@ -40,7 +42,8 @@ named in KINDS, or a module a part declares under agent_kinds: in its module.md,
 Workers of the card agent and the findings agents share one pool when the team sets run: pool, items first (`start`,
 `room`). The contract is in docs/agents.md.
 
-The card agent picks up items assigned to it, claims an open one, starts a worker through `launch` while under the cap, and
+The card agent picks up items assigned to it (never one whose approval colour is Red on either side: it skips it and tells a
+person once, colours.py), claims an open one, starts a worker through `launch` while under the cap, and
 records its tick. Its worker writes no outward state: the tick shares the commit the worker hands over, deploys it to the test
 environment under that environment's lock, posts the proof and the question, and moves the item to ready for release. It never
 merges, approves, moves an item to done, reads production or creates an item: this script has no code path that does, and the
@@ -65,11 +68,17 @@ from pathlib import Path
 
 import approval
 import claims
+import colours
+import release_gate
 import common
 import event
+import hours
+import ids
+import mask
 import outward
 import prepush
 import records
+import runtime
 import severity
 from run import ITEM_ID, WORKER_ENV, collides, credential_env, credentials_unproven, ported, slot_rows, worker_config
 from slot import FINDING_ID, NAME, NOT_FILLED, deploy_rows, finding_rows
@@ -174,6 +183,7 @@ def moved_once(ws):
 # every state file an agent keeps as JSON: one that cannot be read stops the agent rather than read as empty
 STATE = ('pool', 'waits', 'told', 'watching', 'seen', 'reviews', 'intake', 'launched', 'proofs', 'dispositions', 'ready',
          'declined', 'reported', 'scanned', 'questions', 'research', 'coverage', 'noted', 'blockers', 'notices', 'sessions')
+STATE += ('held',)
 
 
 class Damaged(SystemExit):
@@ -300,12 +310,13 @@ def program(ws, cfg, field, item, env=None):
     return False, shown((r.stderr or r.stdout).strip(), NOTICE_CHARS)
 
 
-def launch(ws, cfg, item, ports=(), brief=None):
+def launch(ws, cfg, item, ports=(), brief=None, extra=None):
     """Run the definition's launch program for one unit. With a brief, its worker is a read worker (reader.py): the program
-    gets the line that starts one in TRAMPO_START, and no variable of run: credential_env, even one this tick holds."""
+    gets the line that starts one in TRAMPO_START, and no variable of run: credential_env, even one this tick holds. `extra`
+    is more variables for a worker that is not a read worker: a resume's id and its interrupted line."""
     if brief is None:
         return program(ws, cfg, 'launch', item, env={**os.environ, **credential_env(worker_config(ws))[0], **ported(ports),
-                                                     AGENT_ENV: cfg['name']})
+                                                     AGENT_ENV: cfg['name'], **(extra or {})})
     import reader
     scoped = credential_env(worker_config(ws))[0]
     env = {**{k: v for k, v in os.environ.items() if k not in scoped}, AGENT_ENV: cfg['name']}
@@ -314,7 +325,7 @@ def launch(ws, cfg, item, ports=(), brief=None):
 
 
 AGENT_ENV = 'TRAMPO_AGENT'
-STARTS = ('run', 'tick', 'monitor', 'release', 'review', 'pause', 'resume')
+STARTS = ('run', 'tick', 'monitor', 'release', 'review', 'pause', 'resume', 'recover')
 QUIET_VERBS = ('new', 'reviewed', 'not-reviewed', 'wait', 'handover', 'last')
 
 
@@ -412,7 +423,11 @@ def begin(ws, name, now, dry=False):
     told = mark(ws, name, 'damaged')
     if not bad:
         told.unlink(missing_ok=True)
-        return cfg, 'paused' if mark(ws, name, 'pause').exists() else None
+        if mark(ws, name, 'pause').exists():
+            return cfg, 'paused'
+        if not dry:
+            release_held(ws, name, now)
+        return cfg, None
     if not dry and not told.exists() and notify(ws, name, 'stopped, and acts on nothing until a person repairs or removes the '
                                                           'saved state it cannot read. Removing it forgets what it held.',
                                                 ' '.join(bad)):
@@ -456,11 +471,21 @@ def printed_session(lines):
     return lines[-1] if lines and SESSION_ID.fullmatch(lines[-1]) else None
 
 
+def listed(ws):
+    """(the runtime's background sessions, why not): rows is None when the list cannot be read."""
+    return runtime.sessions(runtime.of(worker_config(ws)))
+
+
 def spawned(ws, cfg, unit, said, now):
-    """Keep the runtime's session id the launch program printed beside the worker's place, and say it in the agent's day
-    ledger. A program that printed no id leaves the session unknown, which the line says."""
+    """Keep the runtime's session id the launch program printed, as the runtime's list names it in full when the list can,
+    beside the worker's place and in its worker claim, and say it in the agent's day ledger. A program that printed no id
+    leaves the session unknown, which the line says."""
     session = printed_session(cfg.get('tail') or [said])
     name = cfg['name']
+    row = runtime.find(listed(ws)[0], session) if session else None
+    session = row['session'] if row else session
+    if session:
+        claims.update(ws, 'worker', f'item:{unit}', unit, session=session)
     mark(ws, name, 'sessions', json.dumps({**load(ws, name, 'sessions'), unit: {'session': session, 'at': stamp(now)}}))
     diary(ws, name, cfg['kind'], now, 'spawn', refs=[unit], **({'worker': session} if session else {'note': 'session unknown'}))
 
@@ -792,10 +817,11 @@ def not_an_approver(ws, name, row, units, now):
             for u in units if once(ws, name, f"outsider:{row.get('id')}:{u}", now)]
 
 
-def tell(ws, name, keys, text, now, every=DAY, research=''):
-    """Tell a person through the ask slot, unless every subject in keys was told within `every` seconds. True when sent."""
+def tell(ws, name, keys, text, now, every=DAY, research='', urgent=False):
+    """Tell a person through the ask slot, unless every subject in keys was told within `every` seconds. True when sent, or
+    held for people hours when it is not urgent."""
     told = load(ws, name, 'told')
-    if all(k in told and now - told[k] < every for k in keys) or not notify(ws, name, text, research):
+    if all(k in told and now - told[k] < every for k in keys) or not notify(ws, name, text, research, urgent, now):
         return False
     mark(ws, name, 'told', json.dumps({**told, **dict.fromkeys(keys, now)}))
     return True
@@ -881,11 +907,32 @@ def masked(text):
     return ''.join(p if i % 2 else mask(p) for i, p in enumerate(parts))
 
 
-def notify(ws, name, text, research=''):
+def hold(ws, name, text, research=''):
+    held = load(ws, name, 'held')
+    seq = max((int(k) for k in held), default=0) + 1
+    mark(ws, name, 'held', json.dumps({**held, f'{seq:08d}': {'text': shown(text, RECORD_CHARS), 'research': shown(research, RECORD_CHARS)}}))
+
+
+def release_held(ws, name, now):
+    """What was held outside people hours goes out as one notice when they start; it stays held when the notice does not go."""
+    held = load(ws, name, 'held')
+    if not held or not hours.open_now(ws, 'people_hours', now):
+        return
+    heads = '; '.join(shown(h['text'], 80) for h in held.values())
+    if not notify(ws, name, f'{len(held)} held outside people hours: {heads}', '; '.join(h['research'] for h in held.values() if h['research']),
+                  urgent=True, now=now):
+        return
+    mark(ws, name, 'held', '{}')
+
+
+def notify(ws, name, text, research='', urgent=False, now=None):
     """The one way anything here tells the team, as one line naming the sender. A notice says which thing, its state and one
     line of why: it reaches a channel more people read than the item, so no body, comment, reply or payload goes in, and the
     line and its cap bound whatever a caller lets slip. A file path, hash or state key in it goes out as its kind in words:
     the full text and its `research` stay in the record `questions` prints."""
+    if not urgent and not hours.open_now(ws, 'people_hours', now):
+        hold(ws, name, text, research)
+        return True
     full = shown(f'{name}: {text}', RECORD_CHARS)
     held = load(ws, name, 'notices')
     seq = max((int(k) for k in held), default=0) + 1
@@ -996,7 +1043,7 @@ UNVERIFIED = 'Unverified, reported by a worker: '
 ISSUE = re.compile(r'^## issue-(\d+):', re.M)
 
 
-def known_issue(ws, name, kind, now, fingerprint, failure, evidence, recheck, apply, seen='seen again', urgent=False, worker=False):
+def known_issue(ws, name, kind, now, fingerprint, failure, evidence, recheck, apply, seen='seen again', urgent=False, worker=False, number=None):
     """A new entry in the known-issues register under the agent's ledger of the day, as the register's write rules say,
     and its line at the top of For review: the path. When an entry carries the fingerprint already it gets one dated
     sighting line naming the ledger, at most one a day and none on the day it was made, and its status and its For review
@@ -1009,7 +1056,7 @@ def known_issue(ws, name, kind, now, fingerprint, failure, evidence, recheck, ap
     at = find_entry(text, fingerprint, worker)
     if at is not None:
         return sighted(ws, sid, text, at, day, seen, urgent)
-    n = max(map(int, ISSUE.findall(text)), default=0) + 1
+    n = number or issue_number(ws, failure)
     status = f'for review{escalation(urgent, day)}'
     entry = (f'## issue-{n}: {failure} ({day}, {sid})\nFingerprint: {fingerprint}\nStatus: {status}\n'
              f'As of {day} ({sid}); re-check: {recheck}\nEvidence: {evidence}\n**How to apply:** {apply}\n\n')
@@ -1066,11 +1113,13 @@ as `outside.tmp` and `mv` it to `outside.json`. It is a list of at most 5 object
 - `failure`: the defect as one line of at most 160 letters, digits, spaces and . , : ; ' ( ) # @ + / = - _, starting with a
   letter or digit.
 - `evidence`: the sha256 that names an evidence file `<sha256>.txt` in your folder; empty only when you have none.
-- `urgent`: `true` only for a live exposure, data at risk or what the approval rules call urgent, else `false`.
+- `urgent`: `true` only for a live exposure, data at risk or what the approval rules call urgent, else `false`. It is
+  written without quotes: `true` or `false`, never the text `"true"`.
 
 This is for defects outside your item only. Never fix one, and never raise an item for it. Your reasons go in the evidence
 file, never in the list. A list in any other shape is refused whole and a person is told it was refused.
 """
+URGENT_TEXT = {'true': True, 'false': False}
 FINGERPRINT = re.compile(r'[\w.-]{1,40}(?::[\w.-]{1,40}){0,2}', re.ASCII)
 EVIDENCE_NAME = re.compile(r'[0-9a-f]{64}')
 FAILURE_LINE = re.compile(r"[A-Za-z0-9][\w .,:;'()#@+/=-]{0,159}", re.ASCII)
@@ -1118,9 +1167,15 @@ def entry_of(ws, fingerprint):
     return (int(found[1]), found[2], found[3]) if found else None
 
 
-def next_issue(ws):
-    text = memory_text(ws, KNOWN, Path(__file__).resolve().parent.parent / 'seeds' / KNOWN)
-    return max(map(int, ISSUE.findall(text)), default=0) + 1
+def issue_number(ws, failure):
+    """The number of a new known-issues entry, reserved the way a session reserves one. A reservation the team branch refuses
+    leaves the highest local number plus one, which the push check then refuses with its reason."""
+    title = mask.mask(re.sub(r'[\x00-\x1f\x7f|]+', ' ', failure)).strip()[:120] or 'known issue'
+    try:
+        return int(ids.reserve(ws, 'issue', title).rsplit('-', 1)[1])
+    except ids.Refused:
+        text = memory_text(ws, KNOWN, Path(__file__).resolve().parent.parent / 'seeds' / KNOWN)
+        return max(map(int, ISSUE.findall(text)), default=0) + 1
 
 
 def outside(ws, name, cfg, units, now):
@@ -1163,9 +1218,9 @@ def alert(ws, name, fresh, now):
         text += ' Also marked escalated-pending:'
         for k, (_, _, _, other) in enumerate(rest):
             if len(text) + len(other) + 12 > NOTICE_ROOM:
-                return tell(ws, name, [f'urgent:{f[3]}' for f in fresh], f'{text} and {len(rest) - k} more in the known issues list.', now, every=float('inf'), research=KNOWN)
+                return tell(ws, name, [f'urgent:{f[3]}' for f in fresh], f'{text} and {len(rest) - k} more in the known issues list.', now, every=float('inf'), research=KNOWN, urgent=True)
             text += f" {other}{',' if k < len(rest) - 1 else '.'}"
-    return tell(ws, name, [f'urgent:{f[3]}' for f in fresh], text, now, every=float('inf'))
+    return tell(ws, name, [f'urgent:{f[3]}' for f in fresh], text, now, every=float('inf'), urgent=True)
 
 
 def set_aside_as(fd, to):
@@ -1212,6 +1267,9 @@ def read_outside(ws, name, cfg, unit, now, fresh):
                 entries = json.loads(raw.decode('utf-8'))
             except ValueError:
                 refused = 'it is not JSON'
+        for e in entries if isinstance(entries, list) else ():
+            if isinstance(e, dict) and isinstance(e.get('urgent'), str) and e['urgent'] in URGENT_TEXT:
+                e['urgent'] = URGENT_TEXT[e['urgent']]
         refused = refused or outside_fault(entries, fd)
         if refused:
             tell(ws, name, [f'outside:{unit}'], f'{unit}: the outside list its worker left is refused, as {refused}. Nothing of it is '
@@ -1223,7 +1281,7 @@ def read_outside(ws, name, cfg, unit, now, fresh):
         for e in entries:
             fp = worker_fingerprint(name, e['fingerprint'])
             known = entry_of(ws, fp)
-            number = known[0] if known else next_issue(ws)
+            number = known[0] if known else issue_number(ws, UNVERIFIED + e['failure'])
             path = f"sessions/{unit}/{e['evidence']}.txt" if e['evidence'] else None
             new = e['urgent'] and f'urgent:{fp}' not in told and (not known or known[2].startswith('for review') and 'escalated' not in known[2])
             wrote = known_issue(ws, name, cfg['kind'], now, fp, e['failure'],
@@ -1231,7 +1289,7 @@ def read_outside(ws, name, cfg, unit, now, fresh):
                                 f'read {path}' if path else 'look where the failure says',
                                 'leave it unfixed in the item that found it: a person decides from For review',
                                 seen=f'seen again by the worker of {name} on {unit}, unverified',
-                                urgent=bool(new) and ('pending' if fresh else True), worker=True)
+                                urgent=bool(new) and ('pending' if fresh else True), worker=True, number=number)
             files += [wrote] if wrote else []
             if new:
                 fresh.append((unit, number, known[1] if known else e['failure'], fp))
@@ -1252,14 +1310,16 @@ def tick(ws, name, now=None):
     mine = slot_rows(ws, 'tracker', 'list', '--assignee', str(cfg['assignee']))
     if mine is None:
         return finish(ws, name, 'no-tracker', ['the tracker slot gave no answer: nothing is picked up this tick'])
-    pool, waits, notes, wrote, handed_units = load(ws, name, 'pool'), load(ws, name, 'waits'), [], [], []
+    controller = os.environ.get('TRAMPO_CONTROLLER') or common.runtime_session_id()
+    start_notes = recover(ws, name, controller, now)[1] if controller else []
+    pool, waits, notes, wrote, handed_units = load(ws, name, 'pool'), load(ws, name, 'waits'), start_notes, [], []
     for item, entry, said in heard(ws, name, list(pool), now):
         key, handed = str(said.get('key')), False
         if said.get('verb') == 'wait' and item in pool and key in asked(ws):
             waits[item] = key
             del pool[item]
         elif said.get('verb') == 'handover' and item in pool:
-            if not handed_over(ws, name, cfg, item, pool, waits, notes, now):
+            if not handed_over(ws, name, cfg, item, pool, waits, notes, now, wrote):
                 continue
             handed = True
         else:
@@ -1304,6 +1364,12 @@ def tick(ws, name, now=None):
     pool = {i: at for i, at in pool.items() if by_id.get(i, {}).get('state') == 'in progress'}
     ran = {i: at for i, at in ran.items() if by_id.get(i, {}).get('state') == 'in progress'}
     word, promoted, unproven = 'idle', [], None
+    said, written_by_prompts = prompts(ws, name, cfg, pool, waits, now)
+    notes += said
+    wrote += written_by_prompts
+    resting = not hours.open_now(ws, 'agent_hours', now)
+    if resting:
+        notes.append(f"outside agent hours ({hours.describe(approval.approved_config(ws), 'agent_hours')}): no new work picked up")
     for row in mine:
         item, state = row['id'], row['state']
         if state == 'ready for release':
@@ -1316,6 +1382,15 @@ def tick(ws, name, now=None):
             continue
         if item in waits:
             word = 'waiting' if word in ('idle', 'capped') else word
+            continue
+        if resting:
+            word = 'outside-hours' if word == 'idle' else word
+            continue
+        red = colours.red_side(ws, item)
+        if red:
+            text = f'leaves {item} alone: ' + (f'its {red} colour is Red' if red in colours.SIDES else 'its colour record cannot be read') + ', so a person drives it.'
+            notes.append(f'{item}: {text}')
+            tell(ws, name, [f'red:{item}:{red}'], text, now, every=float('inf'))
             continue
         if len(pool) + len(waits) >= int(cfg['cap']) or not items_room(ws):
             word = 'capped' if word == 'idle' else word
@@ -1352,10 +1427,151 @@ def tick(ws, name, now=None):
     return finish(ws, name, word, notes + share(ws, name, now, promoted + outward_records + wrote))
 
 
-def handed_over(ws, name, cfg, item, pool, waits, notes, now):
+TURN_LINES = 5
+NO_LIST = 'the session list was not read'
+
+
+def last_turn(ws, session):
+    """What a session last said, from the runtime's log of it: its last few lines as one line a person reads, or ''."""
+    text = runtime.log(session, runtime.of(worker_config(ws)))[0]
+    lines = [l.strip() for l in str(text or '').splitlines() if l.strip()]
+    return shown(' '.join(lines[-TURN_LINES:]), NOTICE_CHARS)
+
+
+def prompts(ws, name, cfg, pool, waits, now):
+    """A worker the runtime lists as waiting is waiting on a prompt nobody is there to answer: what it asked is read from its
+    log and parked on its item, a blocker row of cause `prompt` and a `block` line in one step, and the worker is stopped. The
+    item waits until a person fixes its brief. A blocked worker is no such wait: its last turn is read and told, and it is left
+    running. A list that cannot be read changes nothing. (the notes, the ledger and record files written)"""
+    held = load(ws, name, 'sessions')
+    watched = {u: (held.get(u) or {}).get('session') for u in sorted(pool) if (held.get(u) or {}).get('session')}
+    if not watched:
+        return [], []
+    rt = runtime.of(worker_config(ws))
+    rows, why = runtime.sessions(rt)
+    if rows is None:
+        return [f'{NO_LIST} ({shown(why, 120)}): no worker was checked for a prompt'], []
+    notes, wrote = [], []
+    blockers, day = load(ws, name, 'blockers'), stamp(now)[:10]
+    log = lambda ev, **fields: wrote.append(diary(ws, name, cfg['kind'], now, ev, **fields))
+    for unit, ident in watched.items():
+        row = runtime.find(rows, ident)
+        if not row or row['state'] not in ('waiting', 'blocked'):
+            continue
+        turn = last_turn(ws, row['session'])
+        if row['state'] == 'blocked':
+            notes.append(f'{unit}: its worker is blocked, not waiting, and was left running. Its last turn: {turn or "not readable"}')
+            tell(ws, name, [f'blocked:{unit}'], f'{unit}: its worker is blocked and was left running. Its last turn is in the research '
+                 'line.', now, every=DAY, research=turn)
+            continue
+        key = f'prompt:{unit}'
+        records.block(blockers, key, run_cell(turn or 'the prompt could not be read from its log'), day, log, cause='prompt',
+                      missing=f'{unit}: its worker waited on a prompt nobody can answer', items=unit, owner='a person',
+                      resume='its brief is fixed')
+        waits[unit] = key
+        del pool[unit]
+        mark(ws, name, 'blockers', json.dumps(blockers))
+        wrote += records.write(ws, name, {'blockers.md': records.blockers(blockers, name)})
+        ok, said = runtime.stop(row['session'], rt)
+        notes.append(f'{unit}: its worker waited on a prompt and was {"stopped" if ok else "not stopped (" + shown(said, 120) + ")"}. '
+                     'Its brief must be fixed before it resumes.')
+        tell(ws, name, [key], f'{unit}: its worker waited on a prompt nobody can answer'
+             f'{"" if ok else " and could not be stopped: stop it by hand"}. Fix its brief before it resumes.', now,
+             every=float('inf'), research=turn)
+    return notes, wrote
+
+
+def run_cell(text):
+    import run
+    return run.cell(shown(text, ASK_CHARS))
+
+
+def claimed_session(ws, name, unit):
+    """The session id recorded for the unit's worker: its claim's, else the agent's own record of the launch."""
+    claim = claims.holding(ws, 'worker', f'item:{unit}', unit) or {}
+    return claim.get('session') or (load(ws, name, 'sessions').get(unit) or {}).get('session')
+
+
+def recovery_plan(ws, name):
+    """{unit: (outcome, detail)} for each unit that holds a worker: `live` (its session runs), `finished` (the runtime says it
+    is done), `resume` (stopped, or the list no longer names it) or `unknown` (no id recorded, judged from the unit's records:
+    detail `finished` when its report names a commit, else `new`). None when the session list cannot be read."""
+    rows = listed(ws)[0]
+    if rows is None:
+        return None
+    plan = {}
+    for unit in sorted(load(ws, name, 'pool')):
+        session = claimed_session(ws, name, unit)
+        report = Path(ws) / 'sessions' / unit / 'report.md'
+        if not session:
+            plan[unit] = ('unknown', 'finished' if report.is_file() and re.search(r'(?m)^Commit:', report.read_text(
+                encoding='utf-8', errors='replace')) else 'new')
+            continue
+        row = runtime.find(rows, session)
+        state = row['state'] if row else None
+        plan[unit] = ('live' if state in runtime.LIVE else 'finished' if state == 'done' else 'resume', session)
+    return plan
+
+
+def resumed(ws, name, cfg, unit, old, pool, now):
+    """The note for one worker relaunched from its recorded session: with the interrupted line, the id recorded anew, and the
+    replaced session stopped when the runtime still lists it running under another id. A resume that fails starts a new worker
+    from the unit's records."""
+    turn = last_turn(ws, old)
+    said = f'interrupted: {turn or "its worker was running when the controller stopped"}'
+    ports = claims.ports(ws, unit, f'agent {name}') if claims.port_range(worker_config(ws)) else ()
+    ok, out = launch(ws, cfg, unit, ports, extra={'TRAMPO_RESUME': old, 'TRAMPO_INTERRUPTED': said})
+    how = 'resumed'
+    if ok:
+        spawned(ws, cfg, unit, out, now)
+    else:
+        how = f'its resume failed ({shown(out, 120)}), a new worker started from its records'
+        ok, out = start(ws, cfg, pool, unit, now, lane='item')
+        if not ok:
+            pool.pop(unit, None)
+            return f'{unit}: not resumed and no new worker started ({shown(out, 120)}); the next tick tries again'
+    pool[unit] = stamp(now)
+    new = (load(ws, name, 'sessions').get(unit) or {}).get('session')
+    rows = listed(ws)[0]
+    before, after = runtime.find(rows, old), runtime.find(rows, new)
+    if before and after and before['state'] in runtime.LIVE and before['session'] != after['session']:
+        runtime.stop(before['session'], runtime.of(worker_config(ws)))
+        how += ', and the replaced session was stopped'
+    return f'{unit}: {how}'
+
+
+def recover(ws, name, controller, now=None):
+    """Once per controller start, sort each unit that holds a worker into resume, finished, live or unknown and act on it: a
+    `resume` relaunches the worker from its recorded session (`resumed`), an unknown one with no finished work in its records
+    is left for the tick to start fresh. A list that cannot be read refuses and changes nothing. (the word, the notes)"""
+    now = now or time.time()
+    spec(ws, name)
+    moved_once(ws)
+    done = mark(ws, name, 'recovered')
+    if done.exists() and done.read_text(encoding='utf-8') == str(controller):
+        return 'already-recovered', []
+    plan = recovery_plan(ws, name)
+    if plan is None:
+        return 'refused', [f'{NO_LIST} ({shown(listed(ws)[1], 120)}): recovery changed nothing']
+    cfg, pool, notes = spec(ws, name), load(ws, name, 'pool'), []
+    for unit, (outcome, detail) in plan.items():
+        if outcome == 'resume':
+            notes.append(resumed(ws, name, cfg, unit, detail, pool, now))
+        elif outcome == 'unknown' and detail == 'new':
+            del pool[unit]
+            notes.append(f'{unit}: no session was recorded for its worker and its records show no finished work: a new worker starts from them')
+        else:
+            notes.append(f'{unit}: worker {outcome}')
+    mark(ws, name, 'pool', json.dumps(pool))
+    mark(ws, name, 'recovered', str(controller))
+    return 'recovered', notes
+
+
+def handed_over(ws, name, cfg, item, pool, waits, notes, now, wrote):
     """Apply a card worker's handover: every outward act from its files, through the one place that does them. False when
     its commit waits for the test environment's lock, so its word stays for the next tick."""
-    word, value, said = outward.deliver(ws, item, f'agent {name}', lambda verb, *args: written(ws, cfg, verb, item, *args))
+    sent = {}
+    word, value, said = outward.deliver(ws, item, f'agent {name}', lambda verb, *args: written(ws, cfg, verb, item, *args), now, sent)
     notes += said
     if word == 'waiting':
         return False
@@ -1365,6 +1581,13 @@ def handed_over(ws, name, cfg, item, pool, waits, notes, now):
         why = written(ws, cfg, 'move', item, *READY.split())[1]
         if why:
             notes.append(f'{item}: its proof is posted and it was not moved to {READY}: {why}')
+        else:
+            try:
+                more, files = release_gate.ready(ws, name, item, sent.get('commit'), value, now)
+            except (outward.Unread, colours.Refused, OSError, ValueError) as e:
+                more, files = release_gate.unreadable(ws, name, item, e, now)
+            notes += more
+            wrote += files
     if word in ('failed', 'nothing'):
         tell(ws, name, [f'handover:{item}:{said[-1]}'], f'{item}: the worker\'s handover went nowhere, and nothing it left went out.', now,
              every=float('inf'), research=said[-1])
@@ -1441,7 +1664,8 @@ def swept(ws, cfg, now, dry):
     hours, done = float(cfg.get('claim_hours', 8)), lambda item: closed(ws, item)
     lines, stale = outward.swept(ws, done, hours, now, dry)
     more, later = claims.swept(ws, done, lambda holder: holder_ticked(ws, holder), hours, now, dry)
-    return lines + more, stale + later
+    gone, unclear = outward.free_gone(ws, listed(ws)[0], dry)
+    return lines + more + gone, stale + later + unclear
 
 
 NEVER_DAYS = 7
@@ -1503,11 +1727,12 @@ def findings(ws, name, now, fetch=True, dry=False):
         level(ws)
     found = never_changed(ws, name, now, dry)
     stuck, dirty = float(cfg.get('stuck_hours', 8)), float(cfg.get('dirty_hours', 1))
+    running = {r['name'] for r in listed(ws)[0] or [] if r['state'] in runtime.LIVE}
     for watched in common.listed(cfg, 'watches'):
         w = spec(ws, watched)
         seen, here, far = ticked(ws, watched)
         grace = 0 if here else BEAT_SHARED
-        if now - seen > 2 * 60 * interval(ws, w) + grace:
+        if watched not in running and now - seen > 2 * 60 * interval(ws, w) + grace:
             found.append((1, f'{watched}: no tick within twice its interval', f'alive:{watched}'))
         try:
             pool = load(ws, watched, 'pool') if here else far.get('pool') or {}
@@ -1757,11 +1982,12 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog='agent.py')
     p.add_argument('--ws', default='.')
     p.add_argument('verb', choices=('run', 'new', 'tick', 'monitor', 'release', 'review', 'reviewed', 'not-reviewed', 'wait',
-                                    'handover', 'pause', 'resume', 'last', 'questions'))
+                                    'handover', 'pause', 'resume', 'last', 'questions', 'recover'))
     p.add_argument('name')
     p.add_argument('rest', nargs='*', help='new: KIND; wait: ITEM KEY; handover: ITEM; reviewed: REVIEW; not-reviewed: REVIEW WHY')
     for flag in ('--findings', '--diff'):
         p.add_argument(flag, help='reviewed: what the review worker wrote, in its worktree or sessions/REVIEW/')
+    p.add_argument('--controller', help='recover: the id of this controller start; recovery runs once for each id')
     p.add_argument('--worktree', help='reviewed: ignored; the evidence is checked in the worktree the launch program named')
     p.add_argument('--dry-run', action='store_true', help='monitor, release: a trial tick that posts, shares and remembers nothing')
     a = p.parse_args(argv)
@@ -1778,6 +2004,12 @@ def main(argv=None):
         if len(a.rest) != 1:
             p.error('handover takes NAME ITEM')
         print(handover(ws, a.name, a.rest[0]))
+    elif a.verb == 'recover':
+        controller = a.controller or os.environ.get('TRAMPO_CONTROLLER') or common.runtime_session_id()
+        if not controller:
+            p.error('recover takes --controller ID (or TRAMPO_CONTROLLER): the id of this controller start')
+        word, notes = recover(ws, a.name, controller)
+        print('\n'.join(notes) if notes else word)
     elif a.verb == 'new':
         if len(a.rest) != 1:
             p.error('new takes NAME KIND')

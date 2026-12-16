@@ -64,6 +64,18 @@ class PromptClass(unittest.TestCase):
                           ({'type': 'user', 'promptId': 'p', 'message': {'content': [{'type': 'tool_result', 'content': 'x'}]}}, None)):
             self.assertEqual(hooks.prompt_class(row), want, row)
 
+    def test_a_prompt_of_several_blocks_is_read_by_its_text_blocks_alone(self):
+        picture = {'type': 'image', 'text': '<task-notification>', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': 'AAAA'}}
+        said = lambda t: {'type': 'text', 'text': t}  # noqa: E731
+        for blocks, want in (([picture, said('look at this')], 'human'),
+                             ([picture, said('<task-notification>done</task-notification>')], 'notification'),
+                             ([said('look at this'), picture, said('and this')], 'human'),
+                             ([picture, said('/compact')], None),
+                             ([picture], None),
+                             ([picture, said(None), said(7), said('look at this')], 'human'),
+                             ([picture, {'type': 'tool_result', 'content': 'x'}], None)):
+            self.assertEqual(hooks.prompt_class({'type': 'user', 'promptId': 'p', 'message': {'content': blocks}}), want, blocks)
+
 
 class Touch(Case):
     def test_no_open_session_means_no_touch_and_no_file(self):
@@ -398,7 +410,7 @@ class Release(unittest.TestCase):
     ROOT = HERE.parent.parent
 
     def test_the_version_is_one_number_in_every_manifest_and_the_seed(self):
-        self.assertEqual(testenv.VERSION, '0.7.2')
+        self.assertEqual(testenv.VERSION, '0.8.0')
         self.assertEqual(json.loads((self.ROOT / 'package.json').read_text())['version'], testenv.VERSION)
         self.assertIn(f'core_version: {testenv.VERSION}\n', (SEEDS / 'workspace.yaml').read_text())
         self.assertIn(f'Status: {testenv.VERSION}', (self.ROOT / 'README.md').read_text())

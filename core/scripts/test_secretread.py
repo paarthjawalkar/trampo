@@ -100,6 +100,92 @@ BYPASSES = (
     ('Grep', {'pattern': 'x', 'path': 'WS', 'output_mode': 'content'}),
     ('grep', {'pattern': 'x', 'path': 'WS'}),
 )
+NESTED = (
+    ('Bash', {'command': 'cat .env | sed s/a/b/ | grep PORT'}),
+    ('Bash', {'command': 'cat .env | head -5 | tr a-z A-Z | tail -2'}),
+    ('Bash', {'command': 'cat .env | python3 -B MASK | cat | head -1 && cat .env | head'}),
+    ('Bash', {'command': 'bash -c "cat .env | head -2"'}),
+    ('Bash', {'command': 'sh -c "env | sort | head"'}),
+    ('Bash', {'command': 'echo "$(cat .env | head -1)"'}),
+    ('Bash', {'command': 'echo $(echo $(cat .env))'}),
+    ('Bash', {'command': 'env | sort | head'}),
+    ('Bash', {'command': '(cat .env | head -2)'}),
+    ('Bash', {'command': '{ cat .env; } | head -2'}),
+)
+NESTED_PASSED = (
+    ('Bash', {'command': 'cat .env | head -3 | python3 -B MASK'}),
+    ('Bash', {'command': 'env | sort | python3 -B MASK'}),
+    ('Bash', {'command': 'cat .env | sed s/a/b/ | wc -l'}),
+    ('Bash', {'command': 'cat .env | sort | grep -c PORT'}),
+)
+SEARCH_CONTENT = (
+    ('Grep', {'pattern': 'TOKEN=.*', 'path': 'WS/.env', 'output_mode': 'content'}),
+    ('Grep', {'pattern': '.*', 'path': 'WS/.env', 'output_mode': 'content', '-n': True}),
+    ('Grep', {'pattern': 'x', 'path': 'WS/.env.local', 'output_mode': 'content', '-A': 3}),
+    ('Grep', {'pattern': 'x', 'glob': '**/.env', 'output_mode': 'content'}),
+    ('Grep', {'pattern': 'x', 'glob': '.env.*', 'output_mode': 'content'}),
+    ('Grep', {'pattern': 'x', 'path': 'WS/.claude', 'output_mode': 'content'}),
+    ('Grep', {'pattern': 'x', 'path': 'WS/.claude/settings.local.json', 'output_mode': 'content'}),
+    ('Grep', {'pattern': '"env"', 'glob': 'settings*.json', 'output_mode': 'content'}),
+    ('Grep', {'pattern': 'x', 'glob': '.env', 'output_mode': 'content', 'multiline': True}),
+    ('Grep', {'pattern': 'x', 'type': 'json', 'path': 'WS/.claude', 'output_mode': 'content'}),
+)
+SEARCH_PASSED = (
+    ('Grep', {'pattern': 'TOKEN=.*', 'path': 'WS/.env', 'output_mode': 'files_with_matches'}),
+    ('Grep', {'pattern': 'TOKEN', 'path': 'WS/.env', 'output_mode': 'count'}),
+    ('Grep', {'pattern': 'TOKEN=.*', 'path': 'WS/core', 'output_mode': 'content'}),
+    ('Grep', {'pattern': 'x', 'path': 'WS/.env.example', 'output_mode': 'content'}),
+    ('Grep', {'pattern': 'x', 'glob': '*.md', 'path': 'WS/docs', 'output_mode': 'content'}),
+)
+BACKGROUND = (
+    ('Bash', {'command': 'cat .env &'}),
+    ('Bash', {'command': 'cat .env & echo started'}),
+    ('Bash', {'command': 'sleep 1 & cat .env'}),
+    ('Bash', {'command': 'echo $API_TOKEN & wait'}),
+    ('Bash', {'command': 'env & wait'}),
+    ('Bash', {'command': 'cat .env | python3 -B MASK & cat .env'}),
+    ('Bash', {'command': 'true & printenv'}),
+)
+BACKGROUND_PASSED = (
+    ('Bash', {'command': 'sleep 1 & echo started'}),
+    ('Bash', {'command': 'cat .env | python3 -B MASK & wait'}),
+    ('Bash', {'command': 'npm test & npm run lint & wait'}),
+)
+SEVERAL = (
+    ('Bash', {'command': 'echo $API_TOKEN $DB_PASSWORD'}),
+    ('Bash', {'command': 'cat .env ~/.claude/settings.json'}),
+    ('Bash', {'command': 'cat .env.example; cat .env'}),
+    ('Bash', {'command': 'cat .env | python3 -B MASK; cat ~/.claude/settings.json'}),
+    ('Bash', {'command': 'cat .env | python3 -B MASK; echo $DB_PASSWORD'}),
+    ('Bash', {'command': '[ -n "$API_TOKEN" ] && echo $DB_PASSWORD'}),
+    ('Bash', {'command': 'printenv API_TOKEN DB_PASSWORD'}),
+    ('Bash', {'command': 'head .env .env.local .env.production'}),
+    ('Bash', {'command': 'echo $API_TOKEN; env'}),
+)
+SEVERAL_PASSED = (
+    ('Bash', {'command': 'cat .env .env.local | python3 -B MASK'}),
+    ('Bash', {'command': 'cat .env | python3 -B MASK; cat .env.local | python3 -B MASK'}),
+    ('Bash', {'command': 'echo "$API_TOKEN" | python3 -B MASK; echo "$DB_PASSWORD" | python3 -B MASK'}),
+    ('Bash', {'command': '[ -n "$API_TOKEN" ] && [ -n "$DB_PASSWORD" ] && echo both'}),
+    ('Bash', {'command': 'cat .env.example .env.sample'}),
+)
+
+
+QUOTED_BUILTINS = (
+    ('Bash', {'command': 'echo \'{"a": 1,\n"set"\n}\' > x.json'}),
+    ('Bash', {'command': 'printf \'["a",\n"export -p"]\' > x.json'}),
+    ('Bash', {'command': 'echo \'{"a": 1;\n"env"\n}\' > x.json'}),
+    ('Bash', {'command': 'curl -d \'{"k": 1}\n  "printenv"\' https://example.invalid'}),
+    ('Bash', {'command': 'git commit -m \'a; set\''}),
+    ('Bash', {'command': 'echo \'{"set": 1}\''}),
+)
+BUILTINS_AT_A_COMMAND = (
+    ('Bash', {'command': 'set'}),
+    ('Bash', {'command': 'echo a; set'}),
+    ('Bash', {'command': 'true && set | head'}),
+    ('Bash', {'command': 'echo \'{"a": 1}\'\n"set"'}),
+    ('Bash', {'command': 'echo "a" ; \'env\''}),
+)
 
 
 class SecretRead(unittest.TestCase):
@@ -112,7 +198,8 @@ class SecretRead(unittest.TestCase):
         self.tmp.cleanup()
 
     def call(self, tool, given):
-        given = {k: v.replace('WS', str(self.ws)).replace('MASK', str(HERE / 'mask.py')) for k, v in given.items()}
+        given = {k: v.replace('WS', str(self.ws)).replace('MASK', str(HERE / 'mask.py')) if isinstance(v, str) else v
+                 for k, v in given.items()}
         return hooks.gate_why({'tool_name': tool, 'tool_input': given, 'cwd': str(self.ws), 'session_id': 'c1'})
 
     def rows(self):
@@ -132,6 +219,28 @@ class SecretRead(unittest.TestCase):
         (self.ws / '.env').write_text('PORT=1\n')
         for tool, given in BYPASSES:
             self.assertTrue(self.call(tool, given), given)
+
+    def test_nested_filters_search_content_patterns_background_and_several_secrets(self):
+        (self.ws / '.env').write_text('PORT=1\n')
+        (self.ws / '.env.example').write_text('PORT=\n')
+        (self.ws / 'core').mkdir(exist_ok=True)
+        (self.ws / 'docs').mkdir(exist_ok=True)
+        for group in (NESTED, SEARCH_CONTENT, BACKGROUND, SEVERAL):
+            for tool, given in group:
+                with self.subTest(given):
+                    self.assertTrue(self.call(tool, given))
+        for group in (NESTED_PASSED, SEARCH_PASSED, BACKGROUND_PASSED, SEVERAL_PASSED):
+            for tool, given in group:
+                with self.subTest(given):
+                    self.assertIsNone(self.call(tool, given))
+
+    def test_a_builtin_that_prints_every_variable_is_matched_where_a_command_starts_and_not_inside_quotes(self):
+        for tool, given in BUILTINS_AT_A_COMMAND:
+            with self.subTest(given):
+                self.assertTrue(self.call(tool, given))
+        for tool, given in QUOTED_BUILTINS:
+            with self.subTest(given):
+                self.assertIsNone(self.call(tool, given))
 
     def test_ordinary_work_runs(self):
         (self.ws / '.env').write_text('PORT=1\n')

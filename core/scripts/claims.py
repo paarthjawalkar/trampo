@@ -9,6 +9,7 @@ workspace, on every machine, sees them.
          the machine that outward.py takes first
   worker a place in the one worker pool the agents share (run: pool), held while the unit's worker works: an item's
          place is its own, a finding's is one of the pool's numbered places
+  browser a replay's one named browser session: the key is the session's name, so two replays never share one
 
 Each claim is one file under sessions/agents/claims/, naming its workspace, its item, its holder, the copy that took it
 and when. Two claims clash when they are of one kind and one key and, for an area, their paths overlap; and when they
@@ -30,7 +31,8 @@ import common
 from untrusted import read_held, shown, walked
 
 DIR = 'sessions/agents/claims'
-KINDS = ('area', 'ports', 'env', 'worker')
+KINDS = ('area', 'ports', 'env', 'worker', 'browser')
+PLAIN = re.compile(r'[\w#][\w.#:+-]{0,79}')
 UNSHARED = {'item': None, 'unshared': True}
 CLAIM_MAX = 64 * 1024
 # ponytail: a fixed block size; a team setting when a worker runs more local services than this
@@ -146,6 +148,27 @@ def standing(ws, name, order=None):
     return next((r for _, r in order[:names.index(name)] if clash(r, mine)), None)
 
 
+def holder_state(ws, rec, rows, order=None):
+    """Whether the session that holds a claim is `live`, `gone` or `unclear`, from the runtime's session list `rows`. The
+    session is the claim's own, else the one its item's worker claim recorded. A session the list does not name is gone only
+    for a claim of this copy: the list is this machine's, so another copy's holder may run elsewhere. A list that could not
+    be read, no session recorded, an id that names several sessions and a state word not known as live or ended are all
+    unclear."""
+    import runtime
+    order = shared(ws) if order is None else order
+    ident = rec.get('session') or next((r.get('session') for _, r in order if r.get('kind') == 'worker'
+                                        and r.get('item') == rec.get('item') and r.get('session')), None)
+    if rows is None or not ident:
+        return 'unclear'
+    found = runtime.hits(rows, ident)
+    if len(found) > 1:
+        return 'unclear'
+    if not found:
+        return 'gone' if rec.get('copy') == copy_of(ws) else 'unclear'
+    state = found[0]['state']
+    return 'live' if state in runtime.LIVE else 'gone' if state in runtime.ENDED else 'unclear'
+
+
 def own(ws, kind, item, key=None, paths=None):
     """This copy's claim files of the item, of the kind, and of the key and paths when given."""
     me = copy_of(ws)
@@ -212,6 +235,14 @@ def take(ws, kind, key, item, holder, paths=()):
     if over:
         drop(ws, [name], f'claim: {kind} {shown(key, 60)} lost to {who(over)}')
     return over
+
+
+def browser(ws, name, item, holder):
+    """None when the item holds the browser session `name` now; else the claim that holds it. ValueError for a name that
+    is not a plain name, since it reaches the browser's command line."""
+    if not PLAIN.fullmatch(str(name)):
+        raise ValueError(f'{shown(name, 80)} is not a plain browser session name')
+    return take(ws, 'browser', name, item, holder)
 
 
 def holding(ws, kind, key, item, paths=None):

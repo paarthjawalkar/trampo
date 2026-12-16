@@ -39,3 +39,9 @@ When the fix needs no version of the product's own changed, only a rebuild on th
 layer already carries the fixed package, say), your verdict is `candidate` with the size `rebuild`, and the change may
 be empty. Use it only when the rebuild is the whole change: any bump, setting or switch-off makes it `patch`, `minor`
 or `major`. A `rebuild` is never drafted: the agent records it in the known-issues register and tells a person.
+
+## 6. A claim about behaviour is read, not inferred
+
+A claim about what a dependency does, or whether a path reaches it, is checked by reading the shipped code of both
+versions and diffing them, from the copies your brief carries or the repository's installed one. A version's number is
+no evidence, and its age is not evidence. With the code of only one version to read, say the claim is not checked.

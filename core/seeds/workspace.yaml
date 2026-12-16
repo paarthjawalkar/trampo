@@ -4,8 +4,27 @@ team: <team name>
 storage: git            # git, or files for a team with no git (a shared folder)
 branch: main
 timezone: <IANA zone, e.g. Europe/Paris>   # the zone times a person reads are given in
-core_version: 0.7.2
+core_version: 0.8.0
 telemetry: off
+
+# People hours: when asks, sign-off requests and pings go to a person. days is a range such as mon-fri or a list such as
+# mon,wed; start and end are HH:MM on a 24-hour clock, and an end before the start runs past midnight; timezone is an
+# IANA zone, the team's own above when left out. Outside them an ask is held, and what was held goes out together in
+# one notice when they start; an urgent escalation (a live exposure or data at risk) is never held. `always` in place
+# of the block is every hour. A workspace with no block here is always open.
+people_hours:
+  days: mon-fri
+  start: 09:00
+  end: 17:00
+
+# Agent hours: when unattended agents pick up new work, in the same form. `same` follows people hours; `always` is
+# 24/7. Outside them an agent starts nothing new, a step already running finishes and its item parks, and every tick
+# says in its notes that it skipped and why.
+agent_hours: same
+
+# Release days: when a release may go out, in the same form, in the team's zone. `always` is unlimited. In 0.8 a signature
+# given outside them is warned of on the item and in the notice and the release is not blocked.
+release_days: always
 
 # Who may approve a gated action. One owner lists one name. On git the name is the person's git user name.
 approvers: []
@@ -112,5 +131,20 @@ grants:
 retro:
   every_days: 7
   window_days: 14
+
+# Approval colours: each item carries two, one before work starts (in) and one before release (out), each green, amber or red.
+# Amber: a person signs at a named step, a spec sign-off before work and a release sign-off before release. Red: out of
+# bounds for an agent, a person drives it. The colour sweep prints what it would write until `live: on`.
+# A question is `id | colours on yes | colours on no | text`, asked in this order. The colours are green, amber or red for
+# both sides, or IN:OUT. An item's colour is the highest each side reaches over its answers. Answers are yes or no and
+# nothing else. Edit the list to fit the team; a colour job never edits it.
+colours:
+  live: off
+  questions:
+    - live-system | green:amber | green | Does the change touch a live system?
+    - agent-controls | red | green | Does the change alter how agents are controlled (hooks, settings, permissions, gates, credentials)?
+    - personal-data | amber | green | Does the change handle personal data?
+    - money | red | green | Does the change move money?
+    - revertible | green | amber | Can the change be reverted?
 
 modes: []

@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -241,6 +242,14 @@ class Dispatch(Case):
         self.assertIn('without', gate('claude --bg "do the item" --permission-mode bypassPermissions'))
         self.assertIn('sandbox', gate(command.split(' --settings')[0]))
         self.assertIn('AskUserQuestion', gate(command.replace('--disallowed-tools AskUserQuestion ', '')))
+
+    def test_the_start_command_and_every_start_line_in_the_docs_disallow_the_same_ask_tool(self):
+        self.ready()
+        started = re.findall(r'--disallowed-tools (\S+)', self.go())
+        shown = re.findall(r'--disallowed-tools (\S+)', (HERE.parent.parent / 'docs' / 'agents.md').read_text())
+        self.assertEqual(started, ['AskUserQuestion'])
+        self.assertTrue(shown)
+        self.assertEqual(set(shown), set(started))
 
     def test_a_list_under_a_nested_key_is_read_as_a_list(self):
         cfg = common.parse_yaml('run:\n  allowed_domains:\n    - a.example.test\n    - b.example.test\n  states:\n'

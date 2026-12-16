@@ -13,7 +13,7 @@ Where things are written, in what shape, and what is checked.
    check fails a claim without the line, and on git the pre-push hook refuses a new one.
 4. **System facts learned during QA go in the system's runbook** (`runbooks/systems/` or `runbooks/flows/`), where
    QA will look for them.
-5. **A defect outside the scope goes in `memory/shared/known-issues.md`**: a new entry with the next id and its
+5. **A defect outside the scope goes in `memory/shared/known-issues.md`**: a new entry with an id from `ids.py reserve issue '<title>'`, never one picked by hand, and its
    fingerprint, or a dated sighting on the existing entry. A person decides from its For review list. Never a tracker
    item on the assistant's own call. A live exposure, data at risk, or what the approval rules call urgent is told to
    a person straight away and the entry marked `escalated (<to whom, when>)`; it is still not fixed inside the work.
