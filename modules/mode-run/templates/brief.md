@@ -25,7 +25,8 @@ The files to read before anything else: the item's session record, `modes/card.m
 - You never read production. A step that needs a production read is an ask in your report, never attempted: a
   person reads production through the redacting monitoring slot, in their own session.
 - Never delete recursively on a path that starts with a variable, and never stop processes by pattern: name the
-  path, and the process id you started.
+  path, and the process id you started. A worker cannot stop what a helper started, so a helper's brief says it
+  stops every server or process it started before it returns, and names them in its digest.
 - Fetch before reading. Delegate wide reads to a helper and keep only its digest.
 - Before anything else, open this item's record through the `session` skill, kind card, subject `<item id>`, or carry on
   the one a worker before you opened. Close it as you end: done with how the goal was checked, or parked. The

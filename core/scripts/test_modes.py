@@ -409,6 +409,13 @@ class HardenedSeeds(unittest.TestCase):
         self.assertIn('| Class |', self.text('core/seeds/memory/review/findings.md'))
         self.assertIn('`memory/review/findings.md`', self.text('core/seeds/memory/review/review.md'))
 
+    def test_the_controller_commits_a_workers_records_and_a_helper_stops_what_it_started(self):
+        run = self.text('modules/mode-run/seeds/modes/run.md')
+        self.assertNotIn('Workers commit and report', run)
+        self.assertIn("you commit the worker's records under `sessions/<item>/`", run)
+        brief = self.text('modules/mode-run/templates/brief.md')
+        self.assertIn('stops every server or process it started before it returns', brief)
+
     def test_the_qa_skip_is_worded_for_any_kind_of_work_wherever_it_is_taught(self):
         wiki = {f.relative_to(ROOT).as_posix(): f.read_text() for f in (ROOT / 'docs/wiki').glob('*.md')}
         texts = {rel: ' '.join(text.split()) for rel, text in {**product_text(), **wiki}.items()}
