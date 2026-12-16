@@ -13,6 +13,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Fixed
 - A runbook a worker staged with front matter, as the runbook rules ask of a system file, was refused at the close, so a new system's facts were never promoted. The staged front matter is dropped now, and the facts are promoted under the front matter the promotion writes.
+- The run mode said workers commit their records, which their sandbox cannot do: the controller commits what a worker leaves under `sessions/<item>/`. The brief template now has a helper stop every server it started before it returns, since the worker cannot stop it.
 - The gate refused a worker's ordinary commit as a write into git's refs because a `grep -v packed-refs` filter on its output named the ref file. Only the parts of a command that run count now: a pattern given to a part that only reads is not a target.
 - A note written with `cd <folder> && cat >> <file> <<'EOF'` had its text read as commands, because the gates only treated a heredoc fed to `cat` as data when `cat` started the line. The part in front of `<<` decides now.
 - `run.py state` said "gate hook not seen" for a worker that ran under the gates but opened no record of its own. The gate now marks each session it runs in, and state finds the worker by the session id in the ledger's worker column.
