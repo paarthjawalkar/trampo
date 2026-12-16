@@ -548,7 +548,10 @@ WORKER_ENV = 'TRAMPO_WORKER'
 def settings(ws, item, tree, hosts=(), ports=()):
     """The whole settings file of a worker's start. The spawn check compares the file with this, key for key."""
     env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: item}
-    return {'sandbox': sandbox(ws, item, tree, hosts), 'permissions': {'deny': outward.denied(ws)}, 'env': env}
+    # the runtime's background guard holds file writes to the workspace's checkout; the gate fences them to the
+    # sandbox's own folders instead (hooks.worker_reach_why), so the worker can write its record
+    return {'sandbox': sandbox(ws, item, tree, hosts), 'permissions': {'deny': outward.denied(ws)}, 'env': env,
+            'worktree': {'bgIsolation': 'none'}}
 
 
 def work_area(ws, worktree):
