@@ -6,11 +6,20 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-16
+
 ### Added
+- A controller's turn (session kind `run`) always ends with a "Needs you" block, even when it says "Needs you: nothing". The Stop hook sends a turn without one back once, logs it as `missing`, and respects `hooks.needs-you: log` and `off`.
+- A push of card code with no passing check on record, or one that adds stubs (`mock`, `fake`, `stub` as whole parts of a name, outside test files), is written to the card's `sessions/<card>/push-log.md` by the gate hook, and the card's proof lists it under what a person must do. The push is never stopped, and a push it cannot read is logged as unread. A team can replace both lists under `push_check:` in `workspace.yaml` (T116).
+- `hooks: push-proof` checks that the last QA pass names a head matching the commit pushed (the full sha, or a prefix of at least 7 characters), or that the last verdict is a skip with an approver's yes. It defaults to `log`: the push goes ahead and the T116 line names the head that was checked. A team sets `block` in `workspace.yaml` to refuse the push. A push on an approved skip is logged with its reason, and a push the hook cannot read is logged as unread and never refused (T117).
 - The retro skill has a fifth part, measuring a change with an eval: real inputs first, a grader of yes-or-no claims judged by another model, the noise measured before any edit, a held-out test set, one goal with a floor under the rest, one change per round, and "within noise, do not merge" when the gain is smaller than the noise. It covers skill descriptions and bodies, rules, read triggers and a team's own product prompts.
+- `event.py report` prints a "green delivery:" line: Green items taken, ready with all checks passing, raised to Amber, held, signed and signed unchanged, hours from ready to signature, worker cost per item, and how the window stands against the bar of 14 of the first 20 signed unchanged, which `ROADMAP.md` names. Each step is one `usage` line with `measure: green` (T120).
 
 ### Changed
+- The card agent takes Green work only: an item that is Amber or has no colour going in is left for a person with one notice, and a colour raised to Amber or Red while a worker runs holds its handover, so nothing is shared, deployed or posted. There is no switch back to the 0.8 behaviour (T119).
+- A release signed outside `release_days` now waits for a signature inside them. `ENFORCE_RELEASE_DAYS` is gone and the rule always blocks; `release_days: always` is unchanged (T119).
 - CI runs every suite through `scripts/test.py`, one process per test class (#37).
+- The test suite runs faster: the slowest classes are split into smaller ones, the mock slot and the pre-push check run in the test process where a test is about logic and not about being started, and tests use the machine's real git instead of its shim. Each gate, hook and agent script still has a test that runs it as its own process against real git (#35).
 
 ## [0.8.0] - 2026-12-16
 

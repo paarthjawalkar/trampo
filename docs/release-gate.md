@@ -20,4 +20,4 @@ When the gate cannot let a release go it asks a person and writes a blocker row 
 
 ## Release days
 
-`release_days:` in `workspace.yaml` takes the form of `people_hours:` (days, start, end, optional timezone), in the team's zone. It is `always` by default. In 0.8 a signature given outside it is warned of in the verdict, on the item and in the notice, and the release is not blocked. `ENFORCE_RELEASE_DAYS` in `release_gate.py` is the one switch that turns the warning into a block in 0.9.
+`release_days:` in `workspace.yaml` takes the form of `people_hours:` (days, start, end, optional timezone), in the team's zone. It is `always` by default. A signature given outside it is warned of in the verdict, on the item and in the notice, and the release waits with "it was signed outside release days (<days>): a person signs it again inside them." There is no switch: the rule always blocks. With `release_days: always` nothing changes.

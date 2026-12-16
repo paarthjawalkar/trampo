@@ -18,11 +18,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import colours  # noqa: E402
 import common  # noqa: E402
+import event  # noqa: E402
 from untrusted import state_note  # noqa: E402
 
 Refused = colours.Refused
 CHECKS = ('tests', 'review', 'proof')
-ENFORCE_RELEASE_DAYS = False
 REMOTE = 'origin'
 BASE = re.compile(r'[\w][\w./-]{0,99}')
 HUNK = re.compile(rb'(?m)^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@')
@@ -117,6 +117,8 @@ def sign(ws, item, repo, commit, base, by, now=None):
     if warning:
         tell(ws, item, warning)
     save(ws, item, rec)
+    if colours.in_colour(ws, item) == 'green':
+        event.green_step(ws, event.SIGNATURES, 'card', 'signed', item, head=commit, unchanged=seen.get('head') == commit)
     return [warning] if warning else []
 
 
@@ -233,7 +235,7 @@ def evidence(ws, item, head, review, now=None):
     return checks
 
 
-def decide(ws, item, head, repo=None, now=None, enforce=None):
+def decide(ws, item, head, repo=None, now=None):
     """{'release', 'waits', 'warnings', 'colour', 'failed'}: whether the item at `head` may go out, and what a person is
     waiting on when it may not. A failed Green check raises the item to Amber in its release record."""
     rec = load(ws, item)
@@ -260,8 +262,7 @@ def decide(ws, item, head, repo=None, now=None, enforce=None):
         late = outside_days(ws, sig['at'])
         if late:
             warnings.append(late)
-            if ENFORCE_RELEASE_DAYS if enforce is None else enforce:
-                waits.append(late)
+            waits.append(f'{late}: a person signs it again inside them.')
     return {'release': not waits, 'waits': waits, 'warnings': warnings, 'colour': colour, 'failed': failed}
 
 
@@ -307,6 +308,11 @@ def ready(ws, name, item, head, review, now):
     else:
         evidence(ws, item, head, review, now)
         verdict = decide(ws, item, head, ws, now)
+        kind = agent.spec(ws, name)['kind']
+        seen = load(ws, item)['evidence']['checks']
+        agent.green_step(ws, name, kind, now, 'ready', item, head=head, **{c: bool(seen.get(c, {}).get('pass')) for c in CHECKS})
+        if verdict['failed']:
+            agent.green_step(ws, name, kind, now, 'raised', item, head=head, failed=','.join(verdict['failed']))
     notes, wrote = hand_over(ws, name, item, verdict, now)
     return notes, [path(ws, item), *wrote]
 

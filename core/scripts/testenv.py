@@ -1,12 +1,16 @@
 """Imported first by every test module, before the scripts: no test reads or writes the real home folder or the
 machine's git config. The machine's own config and state go to a temp folder for the whole test process, and for
 every process it starts."""
+import ast
 import atexit
+import contextlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -26,6 +30,22 @@ os.makedirs(STAND_IN)
 with open(os.path.join(STAND_IN, 'claude'), 'w') as f:
     f.write('#!/bin/sh\n[ "$1" = agents ] && echo "[]" && exit 0\nexit 1\n')
 os.chmod(os.path.join(STAND_IN, 'claude'), 0o755)
+
+
+def _direct_git():
+    """On macOS /usr/bin/git is a shim that looks the real one up on every start, three times slower than the real one.
+    A link to the real one, with the folders it finds its helpers and templates in beside it, is the same git."""
+    if sys.platform != 'darwin' or shutil.which('git') != '/usr/bin/git':
+        return
+    exec_path = subprocess.run(['git', '--exec-path'], capture_output=True, text=True).stdout.strip()
+    usr = Path(exec_path).parent.parent
+    if (usr / 'bin' / 'git').is_file() and exec_path != '/usr/libexec/git-core':
+        os.symlink(usr / 'bin' / 'git', os.path.join(STAND_IN, 'git'))
+        for name in ('libexec', 'share'):
+            os.symlink(usr / name, os.path.join(ROOT, name))
+
+
+_direct_git()
 os.environ['PATH'] = STAND_IN + os.pathsep + os.environ['PATH']
 VERSION = json.loads((Path(__file__).resolve().parent.parent / '.claude-plugin' / 'plugin.json').read_text())['version']
 
@@ -34,15 +54,33 @@ def sh(cwd, *args):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
 
+_REPOSITORIES = {}
+
+
+def _repository(who):
+    """The .git folder of a fresh repository on main whose user is `who`, made once per process and copied after that."""
+    if who not in _REPOSITORIES:
+        template = Path(ROOT) / 'repositories' / str(len(_REPOSITORIES))
+        template.mkdir(parents=True)
+        sh(template, 'git', 'init', '-q', '-b', 'main')
+        sh(template, 'git', 'config', 'user.name', who)
+        sh(template, 'git', 'config', 'user.email', 'test@example.invalid')
+        _REPOSITORIES[who] = template / '.git'
+    return _REPOSITORIES[who]
+
+
 def workspace(path, storage='git', who='Robin Vale', extra=''):
     """A workspace folder with its workspace.yaml; on git, a repository on main whose user is `who`."""
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
     (path / 'workspace.yaml').write_text(f'storage: {storage}\ncore_version: {VERSION}\napprovers:\n  - Robin Vale\n{extra}')
     if storage == 'git':
-        sh(path, 'git', 'init', '-q', '-b', 'main')
-        sh(path, 'git', 'config', 'user.name', who)
-        sh(path, 'git', 'config', 'user.email', 'test@example.invalid')
+        if (path / '.git').exists():
+            sh(path, 'git', 'init', '-q', '-b', 'main')
+            sh(path, 'git', 'config', 'user.name', who)
+            sh(path, 'git', 'config', 'user.email', 'test@example.invalid')
+        else:
+            shutil.copytree(_repository(who), path / '.git', symlinks=True)
         (path / '.gitignore').write_text('.trampo/state/\n')
     return path
 
@@ -88,3 +126,80 @@ def sitting(ws, sid, *lines):
     f.parent.mkdir(parents=True, exist_ok=True)
     pin(sid, f)
     return transcript(f, *lines)
+
+
+def in_process_slots():
+    """Run a slot that is the shipped mock inside this process, wherever a module starts it with `subprocess.run`. A slot
+    a test rewrote, a missing one and every other program still start as their own process. The mock's own contract is
+    tested through its program, in test_slots."""
+    import importlib.machinery
+    import importlib.util
+    import traceback
+    mock_file = Path(__file__).resolve().parent.parent / 'mocks' / 'slot'
+    shipped = mock_file.read_bytes()
+    spec = importlib.util.spec_from_loader('mock_slot', importlib.machinery.SourceFileLoader('mock_slot', str(mock_file)))
+    mock = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mock)
+    real_me, real_run = mock.me, subprocess.run
+
+    def me():
+        try:
+            m = re.search(r'^\s*name = (.+)$', Path('.git/config').read_text(), re.M)
+        except OSError:
+            return real_me()
+        return m.group(1).strip() if m else real_me()
+
+    mock.me = me
+
+    def run(args, *rest, **kw):
+        prog = Path(args[0]) if isinstance(args, (list, tuple)) and args and isinstance(args[0], (str, os.PathLike)) else None
+        if (prog is None or prog.parent.name != 'slots' or not kw.get('cwd') or kw.get('env') or kw.get('input') or rest
+                or not kw.get('text') or not prog.is_file() or prog.read_bytes() != shipped):
+            return real_run(args, *rest, **kw)
+        here, out, err = os.getcwd(), io.StringIO(), io.StringIO()
+        try:
+            os.chdir(kw['cwd'])
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    code = mock.main([str(prog), *args[1:]])
+                except SystemExit as e:
+                    code = e.code
+                except Exception:
+                    err.write(traceback.format_exc())
+                    code = 1
+        finally:
+            os.chdir(here)
+        completed = subprocess.CompletedProcess(args, code or 0, out.getvalue(), err.getvalue())
+        if kw.get('check') and completed.returncode:
+            raise subprocess.CalledProcessError(completed.returncode, args, completed.stdout, completed.stderr)
+        return completed
+
+    subprocess.run = run
+
+
+def pushed(ws, origin):
+    """What `git push origin main` from `ws` to the bare `origin` answers when the pre-push check is run in this process,
+    as git runs it: in the workspace, a ref line on its standard input. Its refusal is the result, as git's would be; a
+    pass sends the commit by a fetch into `origin`, which no hook sees. A test of the hook as git starts it uses a real push."""
+    import prepush
+    git = lambda *a: subprocess.run(['git', '-C', str(ws), *a], capture_output=True, text=True).stdout.strip()
+    old = git('--git-dir', str(origin), 'rev-parse', '--verify', '-q', 'refs/heads/main') or '0' * 40
+    head = git('rev-parse', 'HEAD')
+    err = io.StringIO()
+    hook = prepush.hooks_dir(ws) / 'pre-push'
+    named = re.search(r'^prepush\.TRANSCRIPTS = (.+)$', hook.read_text() if hook.is_file() else '', re.M)
+    transcripts = ast.literal_eval(named.group(1)) if named else prepush.TRANSCRIPTS
+    stdin, sys.stdin, folder, prepush.TRANSCRIPTS = sys.stdin, io.StringIO(
+        f'refs/heads/main {head} refs/heads/main {old}\n'), prepush.TRANSCRIPTS, transcripts
+    try:
+        with contextlib.chdir(ws), contextlib.redirect_stderr(err):
+            code = prepush.main(['run', str(ws), 'origin'])
+    finally:
+        sys.stdin, prepush.TRANSCRIPTS = stdin, folder
+    if code:
+        return subprocess.CompletedProcess([], code, '', err.getvalue())
+    sent = subprocess.run(['git', '--git-dir', str(origin), 'fetch', '-q', str(ws), 'refs/heads/main:refs/heads/main'],
+                          capture_output=True, text=True)
+    if not sent.returncode:
+        git('update-ref', 'refs/remotes/origin/main', head)
+    return sent

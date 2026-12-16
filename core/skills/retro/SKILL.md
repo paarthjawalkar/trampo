@@ -35,6 +35,8 @@ so sessions before and after an edit can be told apart.
    after: sessions, touches per session by cause, blocks, outcomes, repeated failure classes.
 2. Give the edit one verdict, with the cohort sizes beside it:
    - `too-early`: fewer than 20 sessions of that mode on either side. This is a valid answer, and the usual one.
+   - For a change to unattended Green delivery, the measure is the "green delivery:" line of the report: signed
+     unchanged against the bar of 14 of the first 20, with the cost per item beside it.
    - `confounded`: another edit landed in the window, or the mix of work shifted. It wins over `hurt`.
    - `helped`, `no observed effect` or `hurt`: the measure the edit named moved the right way, did not move, or moved
      the wrong way.

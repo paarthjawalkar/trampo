@@ -94,7 +94,7 @@ class Base(Launch):
         return f
 
     def usage_lines(self, now):
-        return [e for e in self.ledger(now) if e['ev'] == 'usage']
+        return [e for e in self.ledger(now) if e['ev'] == 'usage' and e['usage'].get('measure') != 'green']
 
     def end_first(self, now, session='sess-aa'):
         self.prints(f'echo {session}')
@@ -267,7 +267,7 @@ class ShareBounded(Launch):
         self.hung_hook('pre-commit', f'echo $$ > {self.tmp.name}/hook.pid\nsleep 120')
         notes = None
         began = time.time()
-        with unittest.mock.patch.object(agent, 'COMMIT_SECONDS', 2):
+        with unittest.mock.patch.object(agent, 'COMMIT_SECONDS', 4):
             notes = agent.share(self.bot, 'card-agent', time.time())
         self.assertLess(time.time() - began, 30)
         self.assertEqual(len(notes), 1)

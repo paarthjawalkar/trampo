@@ -46,4 +46,13 @@ Some facts raise a colour whatever the answers were: `hand-change` (a person cha
 
 ## The card agent
 
-The unattended card agent never takes an item that is Red on either side. It skips it and tells a person once, in its next notice. An item whose colour record cannot be read is skipped the same way.
+The unattended card agent takes Green work only, the one rule, with no switch back to the 0.8 behaviour. At pickup it reads the item's In colour:
+
+- Green: it claims the item and starts a worker.
+- Amber: it leaves the item for a person and tells them once ("its In colour is Amber, and the card agent takes Green work only"). A person signs the spec and does the work in 0.9.
+- No colour yet: it waits and tells a person once. The next tick after a person grades the item Green claims it. A team that never grades colours has no Green items, so its agent takes nothing.
+- Red on either side, or a colour record that cannot be read: it leaves the item for the person who drives it and tells them once.
+
+The colour is read again when a worker hands over, before anything goes out. An item a person raised to Amber or Red after the claim has its handover held: no shared commit, no test-environment deploy, no posted proof. A person is told once and the worker's files stay for a person to act on.
+
+A person still signs every release whatever its colour. A failed Green check raises the item to Amber and asks a person.

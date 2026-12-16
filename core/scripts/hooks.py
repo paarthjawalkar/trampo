@@ -20,6 +20,7 @@ from urllib.parse import unquote, urlsplit
 
 import approval
 import common
+import pushcheck
 import shellread
 import slot
 from untrusted import shown
@@ -1082,6 +1083,33 @@ def secret_why(data, cwd):
             f'grep \'^<NAME>=\' <file>), or pipe it through python3 -B {MASK}') if mode == 'block' else None
 
 
+PENDING = []
+
+
+def gate(data):
+    """gate_why, then the push check for a command it let through, so the check never delays a refusal or a later check."""
+    PENDING.clear()
+    why = gate_why(data)
+    if not why and PENDING:
+        why = push_check(*PENDING[0])
+    PENDING.clear()
+    return why
+
+
+def push_check(ws, data, cmd, cwd):
+    """Writes a card session's pushes to its log through pushcheck and returns why one is refused, only in `push-proof:
+    block`. It never raises."""
+    try:
+        here = common.active(ws, data.get('session_id'))
+        subject = here and here[1] in (None, 'card') and subject_of(ws, here[0])
+        if subject and re.search(r'(?<![\w-])push(?![\w-])', cmd or ''):
+            mode = common.hook_mode(ws, 'push-proof', 'log')
+            refused = pushcheck.run(ws, subject, cmd, cwd, mode=mode)
+            return refused[0] if refused else None
+    except Exception as e:
+        common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__})
+
+
 def gate_why(data):
     """Why this tool call must not run yet, or None."""
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
@@ -1110,6 +1138,7 @@ def gate_why(data):
         return unreadable or runtime()
     filed(ws, data.get('session_id'))
     cfg = approval.approved_config(ws)
+    PENDING[:] = [(ws, data, cmd, cwd)]
     try:
         flagged = guard_why(ws, data, cmd, path)
     except Exception as e:  # the guard only advises; a failure in it must never skip the gate checks below
@@ -1538,6 +1567,7 @@ def last_text(data):
 
 
 LABEL = re.compile(r'\s*(?:#{1,4}\s|\*\*[^*\n]{2,80}\*\*)')
+MISSING_FIX = 'A controller\'s turn ends with a "Needs you" block: the decisions it waits on, or "Needs you: nothing".'
 LATE_FIX = ('This long answer asks the person something at its end, the part they reach last. Reshape it: the headline first, '
             'then the "Needs you" block second carrying each decision (or "Needs you: nothing"), then the detail below.')
 
@@ -1553,24 +1583,25 @@ def late_ask(text):
 
 
 def needs_you(data):
-    """Stop: a "Needs you" item phrased as a bare question, or a long answer that asks late with no "Needs you" block
-    second, is sent back once. A rule read at the start does not reach the turn, hundreds later, where the answer is
-    written; this does. It reads shapes, not meaning."""
+    """Stop: a "Needs you" item phrased as a bare question, a long answer that asks late with no "Needs you" block
+    second, or any controller (kind run) turn with no block, is sent back once. A rule read at the
+    start does not reach the turn, hundreds later, where the answer is written; this does. It reads shapes, not meaning."""
     ws = common.find_workspace(data.get('cwd') or os.getcwd())
     mode = hook_mode(ws, 'needs-you') if ws else 'off'
     text = last_text(data) if mode != 'off' else ''
     block, late = needs_you_block(text), late_ask(text)
-    if not block and not late:
+    missing = not block and not late and bool(text.strip()) and (common.active(ws, data.get('session_id')) or (0, None))[1] == 'run'
+    if not block and not late and not missing:
         return None
     bad, retry = bare_asks(text), bool(data.get('stop_hook_active'))
-    blocked = bool(bad or late) and not retry and mode == 'block'
+    blocked = bool(bad or late or missing) and not retry and mode == 'block'
     common.hook_log(ws, {'hook': 'needs-you', 'session': data.get('session_id'), 'retry': retry,
                          'items': len(needs_you_items(block)) if block else 0,
-                         'verdict': 'trailing-ask' if late else 'bare-ask' if bad else 'pass', 'blocked': blocked})
+                         'verdict': 'trailing-ask' if late else 'missing' if missing else 'bare-ask' if bad else 'pass', 'blocked': blocked})
     if not blocked:
         return None
     which = '\n'.join(f"  {n}. {re.sub(r'^(?:[-*+]|[0-9]+[.)])[ ]+', '', ' '.join(it.split()))[:120]}" for n, it in bad)
-    said = [LATE_FIX] if late else []
+    said = [LATE_FIX] if late else [MISSING_FIX] if missing else []
     said += [f'These "Needs you" items ask a question and state no consequence:\n{which}\n\n{NEEDS_YOU_FIX}'] if bad else []
     return {'block': '\n\n'.join(said)}
 
@@ -1638,7 +1669,7 @@ def index(data):
     return {'say': '\n'.join(said)}
 
 
-HOOKS = {'gate': lambda data: (lambda why: {'refuse': why} if why else None)(gate_why(data)), 'start': start, 'sync-gate': sync_gate,
+HOOKS = {'gate': lambda data: (lambda why: {'refuse': why} if why else None)(gate(data)), 'start': start, 'sync-gate': sync_gate,
          'touch': touch, 'needs-you': needs_you, 'index': index}
 
 

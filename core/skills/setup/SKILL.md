@@ -139,7 +139,7 @@ for an approver"). Write down the person's words.
     `end`, optionally `timezone`) and `agent_hours:`, in the form `core/seeds/workspace.yaml` documents.
 18. **Release days:** one question. Release days are when a release may go out, for example Monday to Thursday. The
     default is every hour, so nothing is limited. A signature given outside them is warned of on the item and in the
-    notice; it does not block the release in 0.8. Recommend the default; a team that forbids Friday releases says so,
+    notice, and the release waits for a signature inside them. Recommend the default; a team that forbids Friday releases says so,
     and the answers carry `release_days:` with `days`, `start`, `end` and optionally `timezone`.
 
 The time zone is not an interview question: setup writes the machine's IANA zone. Only when `SETUP show` says the machine

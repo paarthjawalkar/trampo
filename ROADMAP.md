@@ -10,23 +10,17 @@ that delivery runs only once both checks it relies on are in place.
 | Release | Adds | Why it is here |
 | --- | --- | --- |
 | 0.6.x | Hardening | The differences from the practice it was built from, listed under "Known differences" in the 0.6.0 entry of `CHANGELOG.md` |
-| 0.9 | Unattended delivery for low-risk work | Uses the colours; starts with Green work only |
 
-## 0.9: Unattended delivery for low-risk work
+## On trial: unattended delivery for low-risk work (released in 0.9.0)
 
-Letting the card agent take low-risk work through to ready for release with nobody at the keyboard, as the next
-experiment.
+The card agent takes Green work through to ready for release with nobody at the keyboard, and a person still signs
+every release.
 
-- It takes Green work only, and a person still signs the release.
-- It is kept or dropped on the measured results, as any part was.
-
-Builds on: `mode-agents`, its card agent and the colours, released in 0.8.0. Next up.
-
-Checks unattended delivery relies on, since nobody is at the keyboard to catch these:
-
-- A controller with nothing to ask still says "Needs you: nothing", so silence is never read as a pass.
-- A card's branch goes to the shared remote only with a passing local check recorded for its head.
-- A push that carries no proof of its checks, or adds stubs, is logged for a person.
+- It is kept or dropped on the measured results, as any part was. The bar: kept if at least 14 of the first 20 Green
+  items are signed unchanged (owner, 2026-12-16). `event.py report` prints the "green delivery:" line and reads the
+  bar from `GREEN_BAR` in `core/scripts/event.py`, the one place it is written in code.
+- What comes next is decided on that line. A fix round after a failed Green check, and a spec sign-off that lets Amber
+  work through, wait on it.
 
 ## Later
 

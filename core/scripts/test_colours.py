@@ -16,6 +16,8 @@ import run  # noqa: E402
 import test_agent  # noqa: E402
 from test_slots import mocked  # noqa: E402
 
+testenv.in_process_slots()
+
 
 class NoteFile(unittest.TestCase):
     def setUp(self):
@@ -432,6 +434,8 @@ class Sweep(unittest.TestCase):
 
 
 class RedWork(test_agent.World):
+    graded = False
+
     def red(self, item, side='in', colour='red'):
         colours.write(self.bot, item, side, colour, 'person', 'r1')
 
@@ -439,22 +443,19 @@ class RedWork(test_agent.World):
         return [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if 'colour is Red' in n['text']]
 
     def test_the_card_agent_never_takes_a_red_item_and_starts_the_next_one(self):
+        for i in self.items[1:]:
+            self.red(i, 'in', 'green')
         self.red(self.items[0])
         self.assertEqual(self.tick(), 'launched')
         self.assertEqual(self.sent(), self.items[1:])
         self.assertEqual(self.states()[self.items[0]], 'open')
 
     def test_a_red_colour_going_out_is_never_taken_either(self):
+        self.red(self.items[0], 'in', 'green')
         self.red(self.items[0], 'out')
         self.tick()
         self.assertNotIn(self.items[0], self.sent())
         self.assertEqual(self.states()[self.items[0]], 'open')
-
-    def test_amber_and_green_items_are_taken(self):
-        self.red(self.items[0], 'in', 'amber')
-        self.red(self.items[1], 'out', 'green')
-        self.tick()
-        self.assertEqual(self.sent(), self.items[:2])
 
     def test_the_skip_is_shown_to_a_person_once_in_a_notice_naming_the_item(self):
         self.red(self.items[0])
@@ -476,6 +477,44 @@ class RedWork(test_agent.World):
         for i in self.items[1:]:
             run.slot_rows(self.lead, 'tracker', 'assign', i, 'Robin Vale')
         self.red(self.items[0])
+        self.assertEqual(self.tick(), 'idle')
+        self.assertEqual(self.sent(), [])
+
+
+class GreenOnly(test_agent.World):
+    graded = False
+
+    def grade(self, item, colour):
+        colours.write(self.bot, item, 'in', colour, 'person', 'r1')
+
+    def told(self, text):
+        return [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if text in n['text']]
+
+    def test_an_item_that_is_green_going_in_is_taken(self):
+        self.grade(self.items[0], 'green')
+        self.assertEqual(self.tick(), 'launched')
+        self.assertEqual(self.sent(), [self.items[0]])
+
+    def test_an_item_that_is_amber_going_in_is_left_for_a_person_and_told_once(self):
+        self.grade(self.items[0], 'amber')
+        self.tick()
+        self.tick()
+        self.assertNotIn(self.items[0], self.sent())
+        self.assertEqual(self.states()[self.items[0]], 'open')
+        self.assertEqual(self.told('its In colour is Amber'), [
+            f'card-agent: leaves {self.items[0]} alone: its In colour is Amber, and the card agent takes Green work only.\n'])
+
+    def test_an_item_with_no_colour_waits_is_told_once_and_is_taken_once_graded_green(self):
+        self.tick()
+        self.tick()
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.told(f'leaves {self.items[0]} alone: it has no colour'), [
+            f'card-agent: leaves {self.items[0]} alone: it has no colour yet, and the card agent takes Green work only.\n'])
+        self.grade(self.items[0], 'green')
+        self.assertEqual(self.tick(), 'launched')
+        self.assertEqual(self.sent(), [self.items[0]])
+
+    def test_a_team_that_never_grades_gets_no_work_taken(self):
         self.assertEqual(self.tick(), 'idle')
         self.assertEqual(self.sent(), [])
 

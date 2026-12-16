@@ -1017,6 +1017,10 @@ def diary(ws, name, kind, now, ev, **fields):
     return ledger(ws, day_ledger(ws, name, kind, now), kind, ev, **fields)
 
 
+def green_step(ws, name, kind, now, step, item, **fields):
+    return diary(ws, name, kind, now, 'usage', refs=[item], usage={'measure': 'green', 'step': step, **fields})
+
+
 def remembered(ws, sid, rel, text):
     """Write a memory file through the write rules: the journal on a shared folder, a file the tick commits on git."""
     f = Path(ws) / rel
@@ -1392,6 +1396,13 @@ def tick(ws, name, now=None):
             notes.append(f'{item}: {text}')
             tell(ws, name, [f'red:{item}:{red}'], text, now, every=float('inf'))
             continue
+        went_in = colours.in_colour(ws, item)
+        if went_in != 'green':
+            text = f"leaves {item} alone: its In colour is {went_in.title()}" if went_in == 'amber' else f'leaves {item} alone: it has no colour yet'
+            text += ', and the card agent takes Green work only.'
+            notes.append(f'{item}: {text}')
+            tell(ws, name, [f'not-green:{item}:{went_in}'], text, now, every=float('inf'))
+            continue
         if len(pool) + len(waits) >= int(cfg['cap']) or not items_room(ws):
             word = 'capped' if word == 'idle' else word
             continue
@@ -1411,6 +1422,7 @@ def tick(ws, name, now=None):
         ok, said = start(ws, cfg, pool, item, now, lane='item')
         if ok:
             ran[item] = pool[item]
+            green_step(ws, name, cfg['kind'], now, 'taken', item)
             word = 'launched'
             notes.append(f'{item}: worker started')
         else:
@@ -1571,6 +1583,15 @@ def handed_over(ws, name, cfg, item, pool, waits, notes, now, wrote):
     """Apply a card worker's handover: every outward act from its files, through the one place that does them. False when
     its commit waits for the test environment's lock, so its word stays for the next tick."""
     sent = {}
+    went_in = colours.in_colour(ws, item)
+    if went_in != 'green':
+        text = f"holds {item}'s handover: its colour " + (f'was raised to {went_in.title()} while the worker ran.' if went_in in ('amber', 'red')
+                                                         else 'record cannot be read.')
+        notes.append(f'{item}: {text}')
+        tell(ws, name, [f'held-handover:{item}:{went_in}'], text, now, every=float('inf'))
+        green_step(ws, name, cfg['kind'], now, 'held', item, colour=went_in)
+        del pool[item]
+        return True
     word, value, said = outward.deliver(ws, item, f'agent {name}', lambda verb, *args: written(ws, cfg, verb, item, *args), now, sent)
     notes += said
     if word == 'waiting':

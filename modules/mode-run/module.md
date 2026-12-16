@@ -1,6 +1,6 @@
 ---
 name: mode-run
-version: 0.8.0
+version: 0.9.0
 kind: run
 seeds:
   - seeds/modes/run.md

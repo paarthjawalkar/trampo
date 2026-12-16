@@ -159,6 +159,14 @@ def red_side(ws, item):
     return next((s for s, c in zip(SIDES, (went_in, out)) if c == 'red'), None)
 
 
+def in_colour(ws, item):
+    """The colour an item went in with as the gates read it: green, amber, red, None for no grade yet, or 'unreadable'."""
+    try:
+        return effective(load(ws, item))[0]
+    except (Refused, ValueError, OSError, KeyError, TypeError):
+        return 'unreadable'
+
+
 def live(ws):
     block = approval.approved_config(ws).get('colours')
     return isinstance(block, dict) and block.get('live') == 'on'

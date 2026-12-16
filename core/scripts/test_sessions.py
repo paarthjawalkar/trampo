@@ -183,7 +183,7 @@ class Recorded(StandIn):
         self.assertEqual([r.get('session') for r in mine], [full(1)[:8]])
 
 
-class Recovery(StandIn):
+class RecoveryWorld(StandIn):
     def pool(self):
         cfg = self.bot / 'workspace.yaml'
         cfg.write_text(cfg.read_text() + 'run:\n  pool: 3\n  items: 3\n')
@@ -198,6 +198,8 @@ class Recovery(StandIn):
     def recover(self, controller='c1', now=None):
         return agent.recover(self.bot, 'card-agent', controller, now or time.time())
 
+
+class Recovery(RecoveryWorld):
     def test_each_worker_claim_is_sorted_into_resume_finished_live_or_unknown(self):
         agent.mark(self.bot, 'card-agent', 'pool', json.dumps({self.a: agent.stamp(time.time()), self.b: agent.stamp(time.time()),
                                                                  self.c: agent.stamp(time.time())}))
@@ -259,6 +261,29 @@ class Recovery(StandIn):
         self.assertEqual([r.get('session') for r in mine], [full(9)])
         self.assertEqual(agent.load(self.bot, 'card-agent', 'sessions')[item]['session'], full(9))
 
+    def test_a_resume_stops_a_replaced_session_that_is_waiting_on_a_prompt(self):
+        item = self.a
+        claims.update(self.bot, 'worker', f'item:{item}', item, session=full(1))
+        agent.mark(self.bot, 'card-agent', 'sessions', json.dumps({item: {'session': full(1)}}))
+        agent.mark(self.bot, 'card-agent', 'pool', json.dumps({item: agent.stamp(time.time())}))
+        self.say(full(1), 'running the unit tests for the export route\n')
+        self.listing((full(1), 'a', 'stopped'))
+        (self.top / 'prints').write_text(f'Background session {full(9)[:8]} started\n')
+        real = runtime.sessions
+        seen = []
+
+        def listed(rt='claude'):
+            seen.append(1)
+            if len(seen) > 1:
+                self.listing((full(1), 'a', 'waiting'), (full(9), 'a-again', 'busy'))
+            return real(rt)
+        with mock.patch.object(runtime, 'sessions', listed):
+            word, notes = self.recover()
+        self.assertEqual(word, 'recovered')
+        self.assertEqual(self.stopped(), [full(1)])
+
+
+class Recovery2(RecoveryWorld):
     def test_a_resume_that_keeps_the_same_session_id_is_not_stopped(self):
         item = self.a
         claims.update(self.bot, 'worker', f'item:{item}', item, session=full(1))

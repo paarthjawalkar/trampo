@@ -62,6 +62,8 @@ NOT_A_PERSON = ('loop', 'peer', 'notification')
 SPAWN_FIELDS = ('worker', 'model', 'effort')
 FIELDS = ('parent', 'subject', 'cause', 'subtag', 'ask', 'by', 'source', 'risk', 'prior', 'fp', 'outcome', 'refs', 'min', 'note',
           'usage', *SPAWN_FIELDS, 'what', 'severity', 'verdict', 'rank')
+GREEN_BAR = (14, 20)
+SIGNATURES = 'release-signatures'
 SUBJECT = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9_.-]{0,59}')
 SESSION_VAR = 'CLAUDE_CODE_SESSION_ID'
 
@@ -249,6 +251,23 @@ def qa_verdict(ws, subject):
     lines = VERDICT_LINE.findall(report.read_text(encoding='utf-8', errors='replace'))
     last = lines[-1].strip() if lines else None
     return rel, ('SKIPPED' if last and SKIPPED.fullmatch(last) else 'SKIPPED with no reason' if last == 'SKIPPED' else last), True
+
+
+PASS_HEAD = re.compile(r'(?m)^## Pass\b.*\bhead +([0-9a-fA-F]{7,40})\b')
+
+
+def qa_head(ws, subject):
+    """(head commit of the pass the last Verdict line closes, or None; that line's text). Only that pass counts, so an
+    earlier pass for another commit proves nothing about a later one."""
+    report = Path(ws) / f'sessions/{subject}/qa-report.md'
+    if not report.is_file():
+        return None, None
+    text = report.read_text(encoding='utf-8', errors='replace')
+    last = list(VERDICT_LINE.finditer(text))
+    if not last:
+        return None, None
+    heads = PASS_HEAD.findall(text[:last[-1].start()])
+    return (heads[-1].lower() if heads else None), last[-1].group(1).strip()
 
 
 def skip_approved(ws, subject):
@@ -548,8 +567,52 @@ def measures(ws, events, since='', asof=''):
     return f"measures: critical and high findings with a verdict {', '.join(shares)}; fixes in the wrong place: {wrong}"
 
 
+def green_step(ws, sid, kind, step, item, **fields):
+    """One step of a Green item, as a usage line the report reads back: measure green, the step, the item in refs."""
+    return emit(ws, emit_args(sid=sid, kind=kind, ev='usage', refs=[item], usage={'measure': 'green', 'step': step, **fields}))
+
+
+def green_line(events, since=None, until=None):
+    """The delivery line for the Green items in the window, read against GREEN_BAR."""
+    def usage(e):
+        return e['usage'] if e.get('ev') == 'usage' and isinstance(e.get('usage'), dict) else {}
+    steps = [(e, usage(e)) for e in events if usage(e).get('measure') == 'green' and in_window(e, since, until)]
+    def last(name):
+        """{item: (event, usage)} of the item's last step of this name in the window."""
+        got = {}
+        for e, u in sorted(((e, u) for e, u in steps if u.get('step') == name), key=lambda eu: eu[0].get('ts', '')):
+            got[e['refs'][0]] = (e, u)
+        return got
+    taken, held, ready, raised, signed = (last(n) for n in ('taken', 'held', 'ready', 'raised', 'signed'))
+    if not taken:
+        return 'green delivery: none in this window'
+    passing = sum(all(u.get(c) is True for c in ('tests', 'review', 'proof')) for _, u in ready.values())
+    failed = Counter(c for _, u in raised.values() for c in str(u.get('failed') or '').split(','))
+    order = sorted(signed.values(), key=lambda eu: eu[0].get('ts', ''))
+    hours = [(epoch(e.get('ts')) - epoch(ready[e['refs'][0]][0].get('ts'))) / 3600 for e, _ in order if e['refs'][0] in ready]
+    items = set(taken)
+    cost = Counter()
+    for e in events:
+        c = usage(e).get('cost')
+        if isinstance(c, (int, float)) and e.get('refs') and e['refs'][0] in items:
+            cost[e['refs'][0]] += c
+    need, of_n = GREEN_BAR
+    unchanged = [u.get('unchanged') is True for _, u in order]
+    if len(order) >= of_n:
+        got = sum(unchanged[:of_n])
+        bar = f"bar: {need} of the first {of_n} signed unchanged; this window {got} of {of_n}, {'kept' if got >= need else 'not kept'}"
+    else:
+        bar = f'bar: {len(order)} of {of_n} signed so far, too early to judge'
+    return (f"green delivery: taken {len(taken)}, ready with all checks passing {passing}, raised to Amber {len(raised)} "
+            f"(tests {failed['tests']}, review {failed['review']}, proof {failed['proof']}), held {len(held)}, "
+            f"signed {len(order)} (unchanged {sum(unchanged)}), hours from ready to signature median "
+            f"{f'{statistics.median(hours):g}' if hours else 'none'}, "
+            f"{f'worker cost per item median ${statistics.median(cost.values()):.2f}' if cost else 'worker cost: no prices set'}, {bar}")
+
+
 def report(ws, since=None, until=None):
-    events = [e for e in load_events(ws)[0] if e.get('ev') != 'usage' and in_window(e, since, until)]
+    everything = load_events(ws)[0]
+    events = [e for e in everything if e.get('ev') != 'usage' and in_window(e, since, until)]
     by_sid = {}
     for e in events:
         by_sid.setdefault(e.get('sid'), []).append(e)
@@ -586,7 +649,8 @@ def report(ws, since=None, until=None):
         out.append('review findings posted by rank: ' + ', '.join(f'{r} {ranked[r]}' for r in severity.RANKS))
     if repeats:
         out += [f'repeats, one failure class in more than one session ({DATA}):', *repeats]
-    return out or ['no events']
+    green = green_line(everything, since, until)
+    return out + [green] if out or not green.endswith('none in this window') else ['no events']
 
 
 def replay(events):

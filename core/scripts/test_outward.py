@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402,F401
 import agent  # noqa: E402
 import claims  # noqa: E402
+import colours  # noqa: E402
 import common  # noqa: E402
 import outward  # noqa: E402
 import run  # noqa: E402
@@ -181,6 +182,29 @@ class Card(test_agent.World):
         self.assertIn('the export works on staging', run.slot_rows(self.lead, 'tracker', 'read', first)[0]['comments'][-1]['text'])
         self.assertEqual(lines(self.top / 'deployed'), [f'{first} aaa1111 staging', f'{second} bbb2222 staging'])
         self.assertEqual([l['item'] for l in outward.locks(self.bot)], [second])
+
+    def raise_colour(self, item, colour):
+        colours.write(self.bot, item, 'in', colour, 'person', 'r2')
+
+    def held_handover(self, colour):
+        first = self.items[0]
+        self.tick()
+        self.raise_colour(first, colour)
+        self.hand(first, 'aaa1111', proof=f'**{first}: the export works on staging**\n')
+        self.tick()
+        self.tick()
+        self.assertEqual((lines(self.top / 'published'), lines(self.top / 'deployed')), ([], []))
+        posted = [c for c in run.slot_rows(self.lead, 'tracker', 'read', first)[0]['comments'] if 'export works' in c['text']]
+        self.assertEqual(posted, [])
+        told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if 'holds' in n['text']]
+        self.assertEqual(told, [f"card-agent: holds {first}'s handover: its colour was raised to {colour.title()} while the worker ran.\n"])
+        self.assertTrue((self.bot / 'sessions' / first / 'report.md').exists())
+
+    def test_an_item_raised_to_amber_while_the_worker_runs_has_its_handover_held(self):
+        self.held_handover('amber')
+
+    def test_an_item_raised_to_red_while_the_worker_runs_has_its_handover_held(self):
+        self.held_handover('red')
 
     def test_a_workers_question_is_asked_by_the_tick_and_the_waiting_item_holds_no_lock(self):
         first = self.items[0]

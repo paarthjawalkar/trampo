@@ -4,7 +4,7 @@ team: <team name>
 storage: git            # git, or files for a team with no git (a shared folder)
 branch: main
 timezone: <IANA zone, e.g. Europe/Paris>   # the zone times a person reads are given in
-core_version: 0.8.0
+core_version: 0.9.0
 telemetry: off
 
 # People hours: when asks, sign-off requests and pings go to a person. days is a range such as mon-fri or a list such as
@@ -22,8 +22,8 @@ people_hours:
 # says in its notes that it skipped and why.
 agent_hours: same
 
-# Release days: when a release may go out, in the same form, in the team's zone. `always` is unlimited. In 0.8 a signature
-# given outside them is warned of on the item and in the notice and the release is not blocked.
+# Release days: when a release may go out, in the same form, in the team's zone. `always` is unlimited. A signature
+# given outside them is warned of on the item and in the notice, and the release waits for a signature inside them.
 release_days: always
 
 # Who may approve a gated action. One owner lists one name. On git the name is the person's git user name.

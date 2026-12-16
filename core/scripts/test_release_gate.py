@@ -474,7 +474,7 @@ class Handover(test_agent.World):
         self.assertIn('release:W-1', agent.load(self.bot, 'card-agent', 'blockers'))
 
 
-class ReadyStep(test_outward.Card):
+class ReadyStepWorld(test_outward.Card):
     """The ready step runs the evidence writer, and a person is asked to sign, in the tick that moves the item."""
 
     def ready(self):
@@ -487,6 +487,8 @@ class ReadyStep(test_outward.Card):
         self.tick()
         return first
 
+
+class ReadyStep(ReadyStepWorld):
     def test_the_item_moves_to_ready_the_evidence_is_written_and_a_person_is_asked_to_sign(self):
         first = self.ready()
         self.assertEqual(self.states()[first], 'ready for release')
@@ -519,6 +521,8 @@ class ReadyStep(test_outward.Card):
         self.assertEqual(self.states()[first], 'ready for release')
         self.assertIn(f'release:{first}', agent.load(self.bot, 'card-agent', 'blockers'))
 
+
+class ReadyStep2(ReadyStepWorld):
     def test_a_gate_that_cannot_read_its_own_record_leaves_a_note_and_a_blocker_and_the_tick_goes_on(self):
         first, second = self.items[:2]
         self.tick()
@@ -554,7 +558,7 @@ def at(y, m, d, h):
     return datetime(y, m, d, h, tzinfo=timezone.utc).timestamp()
 
 
-TUESDAY_NOON, FRIDAY_NOON, SUNDAY_NOON = at(2026, 12, 15, 12), at(2026, 12, 18, 12), at(2026, 12, 20, 12)
+TUESDAY_NOON, FRIDAY_NOON, SATURDAY_NOON, SUNDAY_NOON = at(2026, 12, 15, 12), at(2026, 12, 18, 12), at(2026, 12, 19, 12), at(2026, 12, 20, 12)
 
 
 class ReleaseDays(unittest.TestCase):
@@ -585,12 +589,14 @@ class ReleaseDays(unittest.TestCase):
         v = self.verdict()
         self.assertEqual((v['release'], v['warnings']), (True, []))
 
-    def test_a_signature_outside_release_days_warns_and_does_not_block_in_this_release(self):
-        warned = self.sign(FRIDAY_NOON)
+    def test_a_signature_outside_release_days_warns_and_blocks(self):
+        warned = self.sign(SATURDAY_NOON)
         self.assertEqual(len(warned), 1)
         v = self.verdict()
-        self.assertEqual((v['release'], len(v['warnings'])), (True, 1))
+        self.assertEqual((v['release'], len(v['warnings'])), (False, 1))
         self.assertIn('release days', v['warnings'][0])
+        self.assertIn('it was signed outside release days (', v['waits'][-1])
+        self.assertTrue(v['waits'][-1].endswith('): a person signs it again inside them.'), v['waits'])
 
     def test_the_hours_of_a_release_day_count_too(self):
         self.sign(at(2026, 12, 15, 18))
@@ -632,27 +638,18 @@ class ReleaseDays(unittest.TestCase):
         self.assertEqual(run.slot_rows(self.ws, 'tracker', 'read', self.item)[0]['comments'], [])
         self.assertEqual(run.slot_rows(self.ws, 'ask', 'sim-notes'), [])
 
-    def test_one_switch_turns_the_warning_into_a_block_and_it_is_off_in_this_release(self):
-        self.assertIs(release_gate.ENFORCE_RELEASE_DAYS, False)
+    def test_a_release_signed_outside_release_days_waits_and_a_signature_inside_them_releases(self):
         self.sign(FRIDAY_NOON)
-        v = self.verdict(enforce=True)
+        v = self.verdict()
         self.assertFalse(v['release'])
         self.assertTrue([w for w in v['waits'] if 'release days' in w], v)
-        self.assertTrue(v['warnings'])
-
-    def test_the_switch_is_read_when_the_gate_decides(self):
-        self.sign(FRIDAY_NOON)
-        old = release_gate.ENFORCE_RELEASE_DAYS
-        release_gate.ENFORCE_RELEASE_DAYS = True
-        try:
-            self.assertFalse(self.verdict()['release'])
-        finally:
-            release_gate.ENFORCE_RELEASE_DAYS = old
+        self.sign(TUESDAY_NOON)
+        self.assertTrue(self.verdict()['release'])
 
     def test_with_no_release_days_every_hour_is_a_release_hour(self):
         (self.ws / 'workspace.yaml').write_text('storage: git\ncore_version: %s\napprovers:\n  - Robin Vale\n' % testenv.VERSION)
         self.sign(SUNDAY_NOON)
-        v = self.verdict(enforce=True)
+        v = self.verdict()
         self.assertEqual((v['release'], v['warnings']), (True, []))
 
     def test_the_hours_are_read_in_the_teams_zone(self):
@@ -682,7 +679,6 @@ class Settings(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         ws = testenv.workspace(Path(self.tmp.name) / 'ws', extra='release_days:\n  days: someday\n')
         self.assertTrue([f for f in doctor.check(ws)[0] if 'release_days' in f])
-
 
 
 class WorkerTree(test_agent.World):
@@ -758,8 +754,8 @@ class WorkerTree(test_agent.World):
 
 
 for _name in dir(test_outward.Card):
-    if _name.startswith('test_') and _name not in ReadyStep.__dict__:
-        setattr(ReadyStep, _name, None)
+    if _name.startswith('test_') and _name not in ReadyStepWorld.__dict__:
+        setattr(ReadyStepWorld, _name, None)
 
 
 if __name__ == '__main__':

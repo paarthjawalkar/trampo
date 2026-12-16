@@ -19,6 +19,7 @@ HEAD = '# Reservations\n\n'
 INDEX_HEAD = '# Incidents\n\n| Date | Incident | Severity | Status |\n| --- | --- | --- | --- |\n'
 DECISIONS_HEAD = '# Decisions\n\n| Date | Triage | Prior art | Found before investigating | Outcome | Cost |\n| --- | --- | --- | --- | --- | --- |\n'
 PAD = ' ' * 12
+REAL_PUSH = {'test_a_reserved_id_and_its_entry_push'}
 SAYS_NO = 'import sys\nprint("the shared copy says no")\nsys.exit(3)\n'
 SAYS_YES = 'import sys\nsys.exit(0)\n'
 
@@ -68,7 +69,9 @@ class Case(unittest.TestCase):
         testenv.sh(self.ws, 'git', 'commit', '-q', '-m', message)
 
     def push(self):
-        return subprocess.run(['git', '-C', str(self.ws), 'push', '-q', 'origin', 'main'], capture_output=True, text=True)
+        if self._testMethodName in REAL_PUSH:
+            return subprocess.run(['git', '-C', str(self.ws), 'push', '-q', 'origin', 'main'], capture_output=True, text=True)
+        return testenv.pushed(self.ws, self.origin)
 
     def land(self, rel, text, add=True):
         """A clone that has no hook puts this on the shared branch, as one does; this checkout then takes it."""
@@ -128,6 +131,8 @@ class Ids(Case):
         self.add(KNOWN, entry(1) + entry(1))
         self.refused('issue-1 opens a second entry')
 
+
+class Ids2(Case):
     def test_an_id_reserved_twice_is_refused(self):
         self.add(RES, line(1))
         self.accepted()
@@ -155,6 +160,8 @@ class Ids(Case):
         self.add(KNOWN, entry('007'))
         self.refused('issue-007 has a leading zero')
 
+
+class Ids3(Case):
     def test_a_title_with_the_separator_is_refused(self):
         self.add(RES, line(1, title='a | b'))
         self.refused('holds the separator "|" or a control character')
@@ -199,6 +206,8 @@ class Rows(Case):
         self.add(INDEX, row('2026-12-15'))
         self.refused('carries no time', 'YYYY-MM-DDTHH:MMZ')
 
+
+class Rows2(Case):
     def test_a_local_time_or_a_second_is_not_the_format(self):
         for cell in ('2026-12-15 09:30', '2026-12-15T09:30', '2026-12-15T09:30:10Z', '2026-12-15T25:30Z'):
             self.add(INDEX, row(cell))
@@ -227,6 +236,8 @@ class Rows(Case):
         self.add(INDEX, row('2026-12-16T09:30Z'))
         self.accepted()
 
+
+class Rows3(Case):
     def test_the_decisions_file_gets_the_duplicate_and_padding_rules(self):
         d = '| 2026-12-15 | export down | none | no | NEW | 20 |\n'
         self.add(DECISIONS, d)

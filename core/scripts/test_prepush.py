@@ -19,6 +19,9 @@ import approval  # noqa: E402
 import common  # noqa: E402
 import prepush  # noqa: E402
 
+REAL_PUSH = {'test_installing_keeps_a_hook_that_was_there_and_runs_it_after',
+             'test_ordinary_work_and_working_instructions_push_without_ceremony',
+             'test_a_control_file_change_needs_an_approvers_name_and_the_record_of_their_yes'}
 STAMPED = '## The export job is enabled\n\nAs of 2026-01-05 (session c1); re-check: crontab -l\n**How to apply:** check before relying on it.\n'
 
 
@@ -44,8 +47,10 @@ class Case(unittest.TestCase):
         testenv.sh(self.ws, 'git', 'commit', '-q', '-m', message)
 
     def push(self, **env):
-        return subprocess.run(['git', '-C', str(self.ws), 'push', '-q', 'origin', 'main'], capture_output=True, text=True,
-                              env={**os.environ, **env})
+        if env or self._testMethodName in REAL_PUSH:
+            return subprocess.run(['git', '-C', str(self.ws), 'push', '-q', 'origin', 'main'], capture_output=True, text=True,
+                                  env={**os.environ, **env})
+        return testenv.pushed(self.ws, self.origin)
 
     def approve(self, label, by='Robin Vale', text=None, **change):
         """An approve line as the gate hook writes it, committed with the ledger. Returns the trailer to put on a commit."""
@@ -63,7 +68,19 @@ class Case(unittest.TestCase):
         return (self.ws / 'workspace.yaml').read_text().replace('  - Robin Vale', '  - Robin Vale\n  - Sam Okoro')
 
 
-class ControlFiles(Case):
+class ControlFilesWorld(Case):
+    def merge_changing_the_approvers(self, message):
+        testenv.sh(self.ws, 'git', 'checkout', '-q', '-B', 'side', 'origin/main')
+        self.commit('side work', 'notes.md', 'x\n')
+        testenv.sh(self.ws, 'git', 'checkout', '-q', 'main')
+        self.commit('main work', 'other.md', 'y\n')
+        testenv.sh(self.ws, 'git', 'merge', '-q', '--no-commit', '--no-ff', 'side')
+        (self.ws / 'workspace.yaml').write_text(self.more_approvers())
+        testenv.sh(self.ws, 'git', 'add', 'workspace.yaml')
+        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', message)
+
+
+class ControlFiles(ControlFilesWorld):
     def test_ordinary_work_and_working_instructions_push_without_ceremony(self):
         self.commit('session: notes', 'sessions/refund-letter/session.md', 'notes\n')
         self.commit('evolve: card mode asks for the amount first', 'modes/card.md', 'ask for the amount first\n')
@@ -114,6 +131,8 @@ class ControlFiles(Case):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('workspace.yaml', r.stderr)
 
+
+class ControlFiles2(ControlFilesWorld):
     def test_a_record_new_to_the_teams_copy_needs_its_transcript_on_this_machine(self):
         trailer = self.approve('workspace.yaml')
         self.said.unlink()
@@ -165,6 +184,8 @@ class ControlFiles(Case):
                 self.assertIn('given', stub.read_text())
                 self.assertNotIn('forged', stub.read_text())
 
+
+class ControlFiles3(ControlFilesWorld):
     def test_a_hook_that_names_no_folder_refuses_a_record_it_must_read(self):
         hook = self.ws / '.git/hooks/pre-push'
         hook.write_text(''.join(l for l in hook.read_text().splitlines(True) if 'TRANSCRIPTS' not in l))
@@ -200,16 +221,6 @@ class ControlFiles(Case):
         r = self.push()
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('already stood', r.stderr)
-
-    def merge_changing_the_approvers(self, message):
-        testenv.sh(self.ws, 'git', 'checkout', '-q', '-B', 'side', 'origin/main')
-        self.commit('side work', 'notes.md', 'x\n')
-        testenv.sh(self.ws, 'git', 'checkout', '-q', 'main')
-        self.commit('main work', 'other.md', 'y\n')
-        testenv.sh(self.ws, 'git', 'merge', '-q', '--no-commit', '--no-ff', 'side')
-        (self.ws / 'workspace.yaml').write_text(self.more_approvers())
-        testenv.sh(self.ws, 'git', 'add', 'workspace.yaml')
-        testenv.sh(self.ws, 'git', 'commit', '-q', '-m', message)
 
     def test_a_merge_that_changes_a_control_file_itself_needs_its_own_trailer(self):
         self.merge_changing_the_approvers('merge side')
@@ -350,7 +361,7 @@ class AdoptedCommit(Case):
         self.assertNotEqual(self.share().returncode, 0)
 
 
-class MachineWideHooks(unittest.TestCase):
+class MachineWideHooksWorld(unittest.TestCase):
     """A machine whose git config points every repository at one hooks folder: nothing of ours goes in there."""
 
     def setUp(self):
@@ -397,6 +408,24 @@ class MachineWideHooks(unittest.TestCase):
         r = subprocess.run(['git', '-C', str(self.ws), 'config', '--local', '--get', 'core.hooksPath'], capture_output=True, text=True)
         return r.stdout.strip()
 
+    CHAIN = ('#!/bin/sh\nn=$(grep -c "machine {name}" {log} 2>/dev/null)\necho "machine {name}" >> {log}\n[ "${{n:-0}}" -ge 5 ] && exit 0\n'
+             'local="$(git rev-parse --git-dir)/hooks/{name}"\n[ -x "$local" ] && exec "$local" "$@"\nexit 0\n')
+
+    def committed(self, seconds=30):
+        (self.ws / 'notes.md').write_text('chain\n')
+        testenv.sh(self.ws, 'git', 'add', 'notes.md')
+        proc = subprocess.Popen(['git', '-C', str(self.ws), 'commit', '-q', '-m', 'chain', '--', 'notes.md'], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            proc.communicate(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, 9)
+            proc.communicate()
+            self.fail(f'the commit did not finish in {seconds} seconds: a hook called itself back')
+        return proc.returncode
+
+
+class MachineWideHooks(MachineWideHooksWorld):
     def test_a_machine_wide_hooks_folder_is_left_byte_for_byte_as_it_was(self):
         self.hook('pre-commit', f'#!/bin/sh\necho "machine pre-commit" >> {self.log}\n')
         self.hook('post-merge', f'#!/bin/sh\necho "machine post-merge $1" >> {self.log}\n')
@@ -418,22 +447,6 @@ class MachineWideHooks(unittest.TestCase):
         self.assertIn('the machine says no to this commit', r.stderr)
         self.assertNotIn('more', testenv.sh(self.ws, 'git', 'log', '-1', '--format=%s'))
 
-    CHAIN = ('#!/bin/sh\nn=$(grep -c "machine {name}" {log} 2>/dev/null)\necho "machine {name}" >> {log}\n[ "${{n:-0}}" -ge 5 ] && exit 0\n'
-             'local="$(git rev-parse --git-dir)/hooks/{name}"\n[ -x "$local" ] && exec "$local" "$@"\nexit 0\n')
-
-    def committed(self, seconds=30):
-        (self.ws / 'notes.md').write_text('chain\n')
-        testenv.sh(self.ws, 'git', 'add', 'notes.md')
-        proc = subprocess.Popen(['git', '-C', str(self.ws), 'commit', '-q', '-m', 'chain', '--', 'notes.md'], stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, start_new_session=True)
-        try:
-            proc.communicate(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, 9)
-            proc.communicate()
-            self.fail(f'the commit did not finish in {seconds} seconds: a hook called itself back')
-        return proc.returncode
-
     def test_a_machine_hook_that_chains_back_to_the_repositorys_own_hook_runs_once_and_the_commit_finishes(self):
         for name in ('pre-commit', 'commit-msg', 'post-commit'):
             self.hook(name, self.CHAIN.format(name=name, log=self.log))
@@ -444,6 +457,8 @@ class MachineWideHooks(unittest.TestCase):
                          {'pre-commit': 1, 'commit-msg': 1, 'post-commit': 1})
         self.assertFalse((self.ws / '.git/index.lock').exists())
 
+
+class MachineWideHooks2(MachineWideHooksWorld):
     def test_a_machine_pre_push_and_prepare_commit_msg_that_chain_back_run_once_too(self):
         for name in ('pre-push', 'prepare-commit-msg'):
             self.hook(name, self.CHAIN.format(name=name, log=self.log))
@@ -472,6 +487,8 @@ class MachineWideHooks(unittest.TestCase):
         testenv.sh(self.ws, 'git', 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
         self.assertIn('machine post-merge 0', self.log.read_text())
 
+
+class MachineWideHooks3(MachineWideHooksWorld):
     def test_installing_again_follows_the_machines_folder_and_only_real_hooks_get_a_stub(self):
         prepush.install(self.ws)
         self.assertFalse((self.own / 'pre-commit').exists())
@@ -515,6 +532,8 @@ class MachineWideHooks(unittest.TestCase):
         self.assertIsNone(hooks.stub_why(self.ws, 'cat .git/hooks/pre-commit', None, str(self.ws)))
         self.assertIsNone(hooks.stub_why(self.ws, None, str(self.own / 'post-commit'), str(self.ws)))
 
+
+class MachineWideHooks4(MachineWideHooksWorld):
     def test_the_hooks_go_into_the_repository_and_git_runs_them_for_this_repository_only(self):
         where = prepush.install(self.ws)
         self.assertEqual(os.path.realpath(where), os.path.realpath(self.own / 'pre-push'))
@@ -548,6 +567,8 @@ class MachineWideHooks(unittest.TestCase):
         self.assertEqual(list(theirs.iterdir()), [])
         self.assertFalse((self.own / 'pre-push').exists() and prepush.MARK in (self.own / 'pre-push').read_text())
 
+
+class MachineWideHooks5(MachineWideHooksWorld):
     def test_installing_again_reads_where_the_machines_hooks_are_now(self):
         prepush.install(self.ws)
         moved = Path(self.tmp.name) / 'moved-hooks'
@@ -582,6 +603,8 @@ class MachineWideHooks(unittest.TestCase):
         self.assertEqual({os.path.realpath(f) for f in prepush.guarded(self.ws)},
                          {os.path.realpath(self.own), os.path.realpath(self.shared)})
 
+
+class MachineWideHooks6(MachineWideHooksWorld):
     def test_the_health_check_warns_about_a_stub_outside_the_repository_and_says_how_to_put_the_old_hook_back(self):
         import doctor
         stub = f'#!/usr/bin/env python3\n# {prepush.MARK}: installed by prepush.py install; edit nothing here\n'

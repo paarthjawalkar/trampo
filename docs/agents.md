@@ -38,7 +38,7 @@ Also: the sandbox and flags in the printed command, the hooks only if the plugin
 
 ## 4. The card agent
 
-It never takes an item that is Red on either approval colour: it skips it and tells a person once (docs/colours.md).
+It takes Green work only: an item that is not Green going in, or is Red on either approval colour, is left for a person with one notice, and a colour raised while its worker runs holds the handover (docs/colours.md).
 
 1. In its own clone, set the git user name to the agent's name. That is the identity the tracker and the grants see.
 2. Write `agents/<name>.yaml` (kind, assignee, cap, interval, launch, stop), a `launch` program that starts one worker for an item, and a `stop` program that ends the worker on an item (same arguments). The tick runs `stop` only for an item it launched itself, by its record in `.trampo/agents/`, when that item is reassigned away from the agent; with no `stop` program, or one that fails, it tells a person once that the worker may be still running. These are control files: an approver says yes to them, naming `agents/` with its slash or the file's path ("Yes, change agents/card.yaml"). The word "agents" alone does not count.

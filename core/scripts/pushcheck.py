@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""The push proof: a card's push of code with no passing check for its head, or one that adds stubs, is written to the
+card's `sessions/<card>/push-log.md` for a person to read before signing. It reads the typed `git push`, asks git what
+the push carries, and writes a line or nothing. Only `push-proof: block` refuses, and only a push it read in full."""
+import fnmatch
+import os
+import re
+import time
+from pathlib import Path
+
+import common
+import event
+import shellread
+
+STUB_WORDS = ['mock', 'fake', 'stub']
+TEST_NAMES = ['test*', '*test', '*tests', '*spec']
+EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbd09b2c'
+PLACES = 10
+BUDGET = 5
+PUSH_TAKES = ('--repo', '-o', '--push-option', '--receive-pack', '--exec')
+PART = re.compile(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+')
+HUNK = re.compile(r'^@@ -\S+ \+(\d+)')
+
+
+class Unread(Exception):
+    pass
+
+
+def git(deadline, repo, *args):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise Unread('the check ran out of time')
+    return common.git(repo, *args, timeout=min(8, left))
+
+
+def settings(ws):
+    cfg = common.config(ws).get('push_check')
+    cfg = cfg if isinstance(cfg, dict) else {}
+    return common.listed(cfg, 'stub_words') or STUB_WORDS, common.listed(cfg, 'test_names') or TEST_NAMES
+
+
+def is_test(path, names):
+    parts = path.split('/')
+    parts[-1] = Path(parts[-1]).stem
+    return any(fnmatch.fnmatchcase(p.lower(), n.lower()) for p in parts for n in names)
+
+
+def added(deadline, repo, base, sha, words, names):
+    """['file:line', ...] of every line the range adds, outside test files, that names a stub word as a whole part."""
+    ok, diff = git(deadline, repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, sha)
+    if not ok:
+        raise Unread('git could not read the change')
+    words, places, name, line = {w.lower() for w in words}, [], '', 0
+    for row in diff.split('\n'):
+        if row.startswith('+++ '):
+            name = row[6:] if row.startswith('+++ b/') else ''
+        elif HUNK.match(row):
+            line = int(HUNK.match(row).group(1))
+        elif row.startswith('+') and name:
+            if words & {p.lower() for p in PART.findall(row[1:])} and not is_test(name, names):
+                places.append(f'{name}:{line}')
+            line += 1
+    return places
+
+
+def pushes(cmd, cwd):
+    """[(repo folder, remote, refspecs)] of each typed git push. A part this cannot read raises Unread."""
+    out = []
+    for toks in shellread.words(shellread.spoken(cmd)):
+        toks = shellread.unwrapped(toks)
+        if toks[:1] == ['cd'] and len(toks) == 2:
+            cwd = os.path.join(cwd, os.path.expanduser(toks[1]))
+        if not toks or os.path.basename(toks[0]) != 'git':
+            continue
+        rest, repo = toks[1:], cwd
+        while rest and rest[0].startswith('-'):
+            value = rest[1] if rest[0] in shellread.GIT_VALUE_OPTIONS and len(rest) > 1 else ''
+            repo = os.path.join(repo, value) if rest[0] == '-C' else repo
+            rest = rest[2:] if rest[0] in shellread.GIT_VALUE_OPTIONS else rest[1:]
+        if rest[:1] == ['push']:
+            opts, ops = shellread.options(rest[1:], PUSH_TAKES)
+            if '--delete' in opts or '-d' in opts:
+                continue
+            if set(opts) & {'--all', '--mirror', '--tags'}:
+                raise Unread('the push names no one branch')
+            out.append((repo, ops[0] if ops else None, ops[1:]))
+    return out
+
+
+def resolve(deadline, repo, specs):
+    """[(branch, full sha)] a push carries."""
+    ok, here = git(deadline, repo, 'symbolic-ref', '--short', 'HEAD')
+    out = []
+    for spec in specs or ['HEAD']:
+        if re.search(r'[$`*]', spec):
+            raise Unread('the push target is built at run time')
+        src, _, dst = spec.lstrip('+').partition(':')
+        if src in ('', 'HEAD') and not (ok or dst):
+            raise Unread('the push is from a detached head')
+        branch = (dst or (here if src == 'HEAD' else src)).removeprefix('refs/heads/')
+        good, sha = git(deadline, repo, 'rev-parse', '--verify', '-q', f'{src or "HEAD"}^{{commit}}')
+        if not good:
+            raise Unread(f'git could not read {src}')
+        out.append((branch, sha))
+    return out
+
+
+def run(ws, subject, cmd, cwd, deadline=None, mode='log'):
+    """Write what each push in `cmd` earns to the card's push log. Returns the refusals, which are empty unless `mode` is
+    block. Nothing in it raises."""
+    rel = f'sessions/{subject}/push-log.md'
+    deadline = time.monotonic() + BUDGET if deadline is None else deadline
+    refused = []
+    if common.path_problem(ws, rel):
+        return refused
+    try:
+        found = pushes(cmd, cwd)
+    except Unread as e:
+        found = [Unread(str(e))]
+    except Exception as e:
+        found = [Unread(type(e).__name__)]
+    for item in found:
+        try:
+            if isinstance(item, Unread):
+                raise item
+            text = review(deadline, ws, subject, *item, mode=mode, refused=refused)
+        except Unread as e:
+            text = [f'Pushed with no check read: {e}.']
+        except Exception as e:
+            common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__, 'subject': subject})
+            text = [f'Pushed with no check read: {type(e).__name__}.']
+        for t in text:
+            f = Path(ws) / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with f.open('a', encoding='utf-8') as fh:
+                fh.write(t + '\n')
+            common.hook_log(ws, {'hook': 'push-check', 'subject': subject, 'what': t[:200]})
+    return refused
+
+
+def proof(ws, subject, sha):
+    """('pass', None), ('skip', reason) or ('none', head the last pass checked), for the commit being pushed."""
+    head, line = event.qa_head(ws, subject)
+    if line == 'PASS' and head and sha.lower().startswith(head):
+        return 'pass', None
+    skipped = event.SKIPPED.fullmatch(line or '')
+    if skipped and event.skip_approved(ws, subject):
+        return 'skip', skipped.group(1).strip()
+    return 'none', head
+
+
+def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None):
+    ok, top = git(deadline, repo, 'rev-parse', '--show-toplevel')
+    if not ok:
+        raise Unread('the push is not from a repository')
+    if os.path.realpath(top) == os.path.realpath(ws):
+        return []
+    words, names = settings(ws)
+    checking = common.hook_mode(ws, 'push-proof', 'log') != 'off'
+    out = []
+    for branch, sha in resolve(deadline, repo, specs):
+        good, new = git(deadline, repo, 'rev-list', sha, '--not', '--remotes')
+        if not good:
+            raise Unread('git could not list the commits')
+        if not new:
+            continue
+        oldest = new.split('\n')[-1]
+        base = oldest + '^' if git(deadline, repo, 'rev-parse', '--verify', '-q', oldest + '^')[0] else EMPTY_TREE
+        short = git(deadline, repo, 'rev-parse', '--short', sha)[1] or sha
+        state, seen = proof(ws, subject, sha) if checking else ('pass', None)
+        if state == 'none' and mode == 'block':
+            refused.append(f'No passing check on record for {short}. Run QA on this head, or record a skip and get an approver\'s yes.')
+            out.append(f'Refused {branch} at {short}: no passing check for this head.')
+            continue
+        if state == 'skip':
+            out.append(f'Pushed {branch} at {short} on an approved skip: {seen}.')
+        elif state == 'none':
+            checked = f' The last pass checked {seen[:7]}.' if seen else ''
+            out.append(f'Pushed {branch} at {short} with no passing check on record.{checked}')
+        stubs = added(deadline, repo, base, sha, words, names)
+        if stubs:
+            out.append(f'Pushed {branch} at {short} adding stubs in {len(stubs)} places: {", ".join(stubs[:PLACES])}.')
+    return out

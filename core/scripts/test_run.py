@@ -21,6 +21,8 @@ import hooks  # noqa: E402
 import run  # noqa: E402
 from test_slots import mocked  # noqa: E402
 
+testenv.in_process_slots()
+
 GATES = 'gated_commands:\n  release: release\\.sh\n'
 BRIEF = '# Brief: W-1\n\n## Goal\nAdd the export.\n\n## Done when\nThe suite passes and the report is written.\n\n## Reads\nmodes/card.md\n\n' \
         '## Rails\nYou cannot ask.\n\n## Park\nSay what is missing.\n\n## Report\nsessions/W-1/report.md\n'
@@ -164,7 +166,7 @@ class Records(Case):
         self.assertEqual(self.slot('tracker', 'read', 'W-1')[0]['state'], 'in review')
 
 
-class Dispatch(Case):
+class DispatchWorld(Case):
     def setUp(self):
         super().setUp()
         self.cmd('plan', 'W-1', 'W-2', 'W-3')
@@ -172,6 +174,16 @@ class Dispatch(Case):
     def go(self, item='W-1', text=BRIEF, status=0, run_name='export'):
         return self.cmd('dispatch', item, '--brief', self.brief(text), '--worktree', str(self.tree), status=status, run_name=run_name)
 
+    def probes(self, must_pass='worker-test', must_fail='production', env='CLOUD_PROFILE=worker-test'):
+        probe = Path(self.tmp.name) / 'probe.sh'
+        probe.write_text('#!/bin/sh\n[ "$CLOUD_PROFILE" = "$1" ]\n')
+        probe.chmod(0o755)
+        lines = ''.join(f'  {key}:\n    - {probe} {arg}\n' for key, arg in (('probe_must_pass', must_pass), ('probe_must_fail', must_fail)) if arg)
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().split('run:\n')[0] + 'run:\n' + (f'  credential_env:\n    - {env}\n' if env else '') + lines)
+
+
+class Dispatch(DispatchWorld):
     def test_a_workers_own_folder_never_holds_a_run_so_a_verdict_it_writes_there_opens_nothing(self):
         forged = self.ws / 'sessions/W-1'
         forged.mkdir(parents=True)
@@ -257,6 +269,8 @@ class Dispatch(Case):
         self.assertEqual(cfg['run'], {'allowed_domains': ['a.example.test', 'b.example.test'], 'states': ''})
         self.assertEqual(cfg['approvers'], ['Robin Vale'])
 
+
+class Dispatch2(DispatchWorld):
     def test_a_worker_gets_only_the_hosts_its_readiness_line_lists(self):
         self.team('run:\n  allowed_domains:\n    - registry.example.test\n    - api.example.test\n')
         box = lambda: json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())['sandbox']['network']
@@ -299,14 +313,6 @@ class Dispatch(Case):
         self.assertIn('~/.cloud-keys', box['denyRead'])
         self.assertIn('~/.cloud-keys', box['denyWrite'])
         self.assertIn('~/.ssh', box['denyWrite'])
-
-    def probes(self, must_pass='worker-test', must_fail='production', env='CLOUD_PROFILE=worker-test'):
-        probe = Path(self.tmp.name) / 'probe.sh'
-        probe.write_text('#!/bin/sh\n[ "$CLOUD_PROFILE" = "$1" ]\n')
-        probe.chmod(0o755)
-        lines = ''.join(f'  {key}:\n    - {probe} {arg}\n' for key, arg in (('probe_must_pass', must_pass), ('probe_must_fail', must_fail)) if arg)
-        cfg = self.ws / 'workspace.yaml'
-        cfg.write_text(cfg.read_text().split('run:\n')[0] + 'run:\n' + (f'  credential_env:\n    - {env}\n' if env else '') + lines)
 
     def test_a_worker_starts_with_the_test_only_credential_environment_the_spawn_check_compares(self):
         self.ready()
@@ -382,6 +388,8 @@ class Dispatch(Case):
         self.assertIsNone(gate(command))
         self.assertIn('without', gate('env -u CLAUDE_CODE_CHILD_SESSION claude --bg "do the item" --permission-mode bypassPermissions') or '')
 
+
+class Dispatch3(DispatchWorld):
     def test_a_background_start_behind_a_common_wrapper_is_still_read(self):
         gate = lambda c: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': c}, 'cwd': str(self.ws), 'session_id': 'c1'})
         for front in ('env A=1 B=2 nohup timeout 60 ', 'nice -n 5 command ', 'A=1 exec '):

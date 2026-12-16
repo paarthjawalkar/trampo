@@ -234,6 +234,46 @@ class LateAsk(Case):
         self.assertEqual([(r['hook'], r['verdict'], r['blocked']) for r in self.rows()], [('needs-you', 'trailing-ask', False)])
 
 
+class ControllerNeedsYou(Case):
+    """A controller's turn (session kind run) always ends with a "Needs you" block, even when it says nothing."""
+    stop = NeedsYou.stop
+    rows = LateAsk.rows
+    PLAIN = 'Dispatched the third item and checked the register.'
+
+    def opened(self, kind):
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['open', '--ws', str(self.ws), '--kind', kind, '--subject', 'epic', '--session', 'c1'])
+
+    def test_a_controller_turn_with_no_block_is_sent_back_once_at_any_length(self):
+        self.opened('run')
+        for text in (self.PLAIN, 'Detail of the work. ' * 90):
+            found = self.stop(text)
+            self.assertIn('Needs you: nothing', found['block'])
+        self.assertEqual([(r['verdict'], r['blocked']) for r in self.rows()], [('missing', True)] * 2)
+
+    def test_needs_you_nothing_passes_for_a_controller(self):
+        self.opened('run')
+        self.assertIsNone(self.stop('**\u2b50\ufe0f Needs you:** nothing'))
+
+    def test_other_kinds_and_no_session_keep_the_old_rule(self):
+        self.assertIsNone(self.stop(self.PLAIN))
+        for kind in ('card', 'adhoc', 'triage', 'review', 'monitor'):
+            self.opened(kind)
+            self.assertIsNone(self.stop(self.PLAIN), kind)
+        self.assertEqual(self.rows(), [])
+
+    def test_the_second_try_is_never_sent_back_and_is_logged_as_a_retry(self):
+        self.opened('run')
+        self.assertIsNone(self.stop(self.PLAIN, stop_hook_active=True))
+        self.assertEqual([(r['verdict'], r['retry'], r['blocked']) for r in self.rows()], [('missing', True, False)])
+
+    def test_log_mode_lets_a_controller_turn_through_and_logs_it_unblocked(self):
+        self.opened('run')
+        (self.ws / 'workspace.yaml').write_text((self.ws / 'workspace.yaml').read_text() + 'hooks:\n  needs-you: log\n')
+        self.assertIsNone(self.stop(self.PLAIN))
+        self.assertEqual([(r['verdict'], r['blocked']) for r in self.rows()], [('missing', False)])
+
+
 class Index(Case):
     def test_the_start_says_the_category_routes_and_each_gate_rule(self):
         (self.ws / 'memory.md').write_text('# Memory\n\nintro\n\n## Categories\n\n| Category | Index | Read trigger |\n| --- | --- | --- |\n'
@@ -410,7 +450,7 @@ class Release(unittest.TestCase):
     ROOT = HERE.parent.parent
 
     def test_the_version_is_one_number_in_every_manifest_and_the_seed(self):
-        self.assertEqual(testenv.VERSION, '0.8.0')
+        self.assertEqual(testenv.VERSION, '0.9.0')
         self.assertEqual(json.loads((self.ROOT / 'package.json').read_text())['version'], testenv.VERSION)
         self.assertIn(f'core_version: {testenv.VERSION}\n', (SEEDS / 'workspace.yaml').read_text())
         self.assertIn(f'Status: {testenv.VERSION}', (self.ROOT / 'README.md').read_text())
