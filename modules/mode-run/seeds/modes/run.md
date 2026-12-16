@@ -16,7 +16,7 @@ When the run starts from a plan and its items do not exist yet, first test wheth
 
 ## Dispatch
 
-Per item: make a worktree on a new branch, write the brief from the template, then `run.py dispatch <item> --brief <file> --worktree <dir>`. It refuses without readiness, without the item's line under the readiness record's `## Hosts` (the worker gets exactly those hosts), with a wildcard or production host on the team's list, with a worker credential probe that does not hold, with an unready need, with an open blocker, or with a brief that has an open point. Type the printed command in the shell yourself. Then `run.py write` the move and the worker's name. Workers load only what the dispatch settings give them: the gates apply in their worktree through the binding `dispatch` writes, and `run.py state` says per worker whether the gate hook was seen. A worker refused by a hook parks with the exact command; the worker guard's hits are in `.trampo/state/hook-log.jsonl`, each a brief or a sandbox to fix.
+Per item: make a worktree on a new branch, write the brief from the template, then `run.py dispatch <item> --brief <file> --worktree <dir>`. It refuses without readiness, without the item's line under the readiness record's `## Hosts` (the worker gets exactly those hosts), with a wildcard or production host on the team's list, with a worker credential probe that does not hold, with an unready need, with an open blocker, or with a brief that has an open point. Type the printed command in the shell yourself. Then `run.py write` the move and the worker's name. A background worker cannot tell you it finished or parked, so keep `run.py --ws . --run <run> wait` running in the background (on Claude Code, a background shell command): it exits when any worker of the run ends a turn, naming the item, and its exit wakes you. Start it again after each wake with the `--since` it prints; with no worker turn ended it exits after 50 minutes. Workers load only what the dispatch settings give them: the gates apply in their worktree through the binding `dispatch` writes, and `run.py state` says per worker whether the gate hook was seen. A worker refused by a hook parks with the exact command; the worker guard's hits are in `.trampo/state/hook-log.jsonl`, each a brief or a sandbox to fix.
 
 ## The phase ladder
 
@@ -42,7 +42,7 @@ another item waits like the lock. It writes what it did to `sessions/<item>/outw
 ## A tick
 
 List the sessions. Read the phase log. Read each worker's report, and `run.py publish` each one that handed something
-over. Read the items from the tracker. Sweep the open review requests in a helper that returns a digest. Update the register and dispatch what is now free. When nothing is free and nothing changed, the tick is over: do not poll by hand.
+over. Read the items from the tracker. Sweep the open review requests in a helper that returns a digest. Update the register and dispatch what is now free. When nothing is free and nothing changed, the tick is over: do not poll by hand, the background wait wakes you.
 
 ## Close-out of an item
 

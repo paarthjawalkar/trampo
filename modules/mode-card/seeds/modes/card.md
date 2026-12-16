@@ -235,7 +235,7 @@ first write a row for every message since the last one. The count that matters i
    in the ledger. A flow of a system with no flow runbook yet goes in `sessions/<item>/runbooks/flows/<flow>.md`, its steps only: the
    promotion creates `runbooks/flows/<flow>.md` as `not-yet-replayed`, and a system with no runbook is created the same way.
    A promotion never appends to or overwrites a flow that exists, and never writes front matter from what a worker
-   staged (a file that opens with front matter is refused). Put a changed step of an existing flow under the close-out
+   staged: a staged file's own front matter is dropped, and the promotion writes the one a new runbook gets. Put a changed step of an existing flow under the close-out
    for a person: they update the flow and set its `status:` back to `not-yet-replayed`. A new flow becomes verified only
    when a second agent replays it. What was checked for this card alone stays in the record. Then write one
    line in the record's close-out: `runbook: <the staged paths>`, or `runbook: none learned`. In a workspace with no

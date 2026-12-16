@@ -407,6 +407,9 @@ def staged_flows(parent):
         os.close(dfd)
 
 
+FRONT_MATTER = re.compile(r'\A\s*---\n.*?\n---[ \t]*(?:\n|\Z)', re.S)
+
+
 def new_runbook(name, item, day, text):
     if name.startswith('flows/'):
         return f'---\nstatus: not-yet-replayed\nwaits: none\nlast-replay: none\nfrom: {item} {day}\n---\n\n{text.strip()}\n'
@@ -432,28 +435,31 @@ def promote_runbooks(ws, item):
         target = ws / dest
         if text is not None and (not text.strip() or f'runbook promotion: {rel} {sha(text)}' in done):
             continue
-        # a worker may have read untrusted item text: what it stages may add facts, never steer how a runbook is trusted
-        why = why or ('opens with front matter, and a promotion writes the front matter itself' if text.lstrip().startswith('---') else
-                      f'names {dest}, which exists, and a promotion never changes a flow' if name.startswith('flows/') and os.path.lexists(target) else
+        # a worker may have read untrusted item text: what it stages may add facts, never steer how a runbook is trusted,
+        # so its own front matter is dropped and the promoter writes the one a new file gets
+        body = FRONT_MATTER.sub('', text, count=1) if text is not None else None
+        dropped = body is not None and body != text
+        why = why or (f'names {dest}, which exists, and a promotion never changes a flow' if name.startswith('flows/') and os.path.lexists(target) else
                       'comes from an item name that cannot head a runbook' if not os.path.lexists(target) and not SAFE_ITEM.fullmatch(item) else None)
         if why:
             refused.append(f'{rel} {why}')
-            reason = ("it changes a runbook's front matter" if 'front matter' in why else
-                      'its flow already has a runbook, which a promotion never changes' if 'which exists' in why else
+            reason = ('its flow already has a runbook, which a promotion never changes' if 'which exists' in why else
                       'the staged file could not be used safely')
             told_once(ws, f'runbook refusal: {rel} {why}', f'{item}: a runbook fact was not promoted, as {reason}. '
                       'It stays staged for a person to judge.', f'{rel} {why}')
             continue
         try:
+            if not body.strip():
+                continue
             if os.path.lexists(target):
-                new = target.read_text(encoding='utf-8').rstrip('\n') + f'\n\n## From {item} ({day})\n\n{text.strip()}\n'
+                new = target.read_text(encoding='utf-8').rstrip('\n') + f'\n\n## From {item} ({day})\n\n{body.strip()}\n'
             else:
-                new = new_runbook(name, item, day, text)
+                new = new_runbook(name, item, day, body)
             journal_write(ws, sid, dest, new, extra={'note': f'runbook promotion: {rel} {sha(text)}', 'subject': item})
         except OSError:
             # a worker's own close runs in its sandbox, where the runbooks are not writable: the tick or the controller promotes
             break
-        promoted.append(dest)
+        promoted.append(dest + (' (staged front matter dropped: the promoter writes its own)' if dropped else ''))
     return promoted, refused
 
 

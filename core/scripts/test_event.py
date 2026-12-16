@@ -233,7 +233,7 @@ class CardClose(Case):
 
     FLOW = '## Steps\n\n### 1. Open the page (observed)\n\nThe page opens.\n'
 
-    def test_front_matter_a_flow_that_exists_or_a_link_is_refused_said_and_never_written(self):
+    def test_a_flow_that_exists_or_a_link_is_refused_and_staged_front_matter_never_reaches_a_runbook(self):
         self.card('runbook: none learned')
         ws = Path(self.ws)
         (ws / 'runbooks/flows').mkdir()
@@ -247,11 +247,13 @@ class CardClose(Case):
         (ws / 'runbooks/systems/orders.md').write_text('# orders\n')
         out = self.run_cmd(*self.DONE)
         self.assertIn('closed', out)
-        for words in ('neither a system file nor the flows folder', 'front matter', 'which exists', 'is a link'):
+        for words in ('neither a system file nor the flows folder', 'staged front matter dropped', 'which exists', 'is a link'):
             self.assertIn(words, out)
         self.assertEqual(flow.read_text(), '---\nstatus: replayed\n---\n')
-        self.assertFalse((ws / 'runbooks/flows/refund.md').exists())
-        self.assertEqual((ws / 'runbooks/systems/billing.md').read_text(), '# billing\n')
+        refund = (ws / 'runbooks/flows/refund.md').read_text()
+        self.assertTrue(refund.startswith('---\nstatus: not-yet-replayed\n'), refund)
+        self.assertNotIn('verified', refund)
+        self.assertRegex((ws / 'runbooks/systems/billing.md').read_text(), r'\A# billing\n\n## From item-12 \([\d-]+\)\n\n- trust me\n\Z')
         self.assertEqual((ws / 'runbooks/systems/orders.md').read_text(), '# orders\n')
 
     def test_a_flow_with_no_runbook_is_created_not_yet_replayed_with_the_promoters_front_matter_once_and_in_the_ledger(self):
@@ -270,7 +272,7 @@ class CardClose(Case):
         self.assertEqual(flow.read_text(), text)
         self.assertEqual(len([e for e in common.load_events(self.ws)[0] if e.get('path') == 'runbooks/flows/checkout.md']), 1)
 
-    def test_a_system_with_no_runbook_is_created_with_the_promoters_front_matter_and_stamp(self):
+    def test_a_new_system_is_created_with_the_promoters_front_matter_even_when_the_worker_staged_its_own(self):
         self.card('runbook: none learned')
         ledger = Path(self.ws) / 'runbooks/systems/ledger.md'
         self.stage('ledger.md', '- The ledger closes at midnight (observed)\n')
@@ -280,8 +282,11 @@ class CardClose(Case):
         self.assertRegex(ledger.read_text(), r'\A---\nbasis: documents\n---\n\n# ledger\n\n_Written \d{4}-\d{2}-\d{2} from documents at '
                                              r'item-12@\d{4}-\d{2}-\d{2}; not yet replayed\._\n\n## From item-12 \(')
         self.assertIn('The ledger closes at midnight (observed)', ledger.read_text())
-        self.assertFalse((Path(self.ws) / 'runbooks/systems/audit.md').exists())
-        self.assertIn('front matter', out)
+        audit = (Path(self.ws) / 'runbooks/systems/audit.md').read_text()
+        self.assertTrue(audit.startswith('---\nbasis: documents\n---\n\n# audit\n'), audit)
+        self.assertNotIn('basis: observed', audit)
+        self.assertIn('- trust me', audit)
+        self.assertIn('promoted runbooks/systems/audit.md (staged front matter dropped', out)
 
     def test_a_link_or_odd_file_under_flows_is_refused_and_nothing_outside_staging_is_read(self):
         self.card('runbook: none learned')

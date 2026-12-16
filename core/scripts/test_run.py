@@ -344,7 +344,7 @@ class Dispatch2(DispatchWorld):
         self.probes()
         command = self.go()
         written = self.ws / 'sessions/export/workers/W-1.settings.json'
-        self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test', 'TRAMPO_WORKER': '1'})
+        self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test', 'TRAMPO_WORKER': 'W-1'})
         gate = lambda c: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': c}, 'cwd': str(self.ws), 'session_id': 'c1'})
         self.assertIsNone(gate(command))
         box = json.loads(written.read_text())
@@ -515,6 +515,36 @@ class Dispatch3(DispatchWorld):
         self.assertIn('gate hook not seen', self.cmd('state'))
         call('cea107cc-1223-43e3-b11f-b6bdddb0c06e')
         self.assertIn('W-1: Open (worker cea107cc, gate hook seen', self.cmd('state'))
+
+
+class Wake(DispatchWorld):
+    def stop(self, item, session='w9'):
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: item}):
+            hooks.sync_gate({'cwd': str(self.tree), 'session_id': session, 'stop_hook_active': False})
+
+    def test_a_workers_turn_ending_ends_the_controllers_wait_naming_the_item(self):
+        self.ready()
+        self.go()
+        before = run.now_stamp()
+        self.assertIn('no worker turn ended', self.cmd('wait', '--since', before, '--minutes', '0'))
+        self.stop('W-1')
+        said = self.cmd('wait', '--since', before, '--minutes', '0')
+        self.assertIn('W-1: its worker\'s turn ended', said)
+        self.assertIn('run.py state', said)
+        self.assertIn('no worker turn ended', self.cmd('wait', '--since', run.now_stamp(), '--minutes', '0'))
+
+    def test_a_persons_own_session_leaves_no_mark(self):
+        self.ready()
+        self.go()
+        before = run.now_stamp()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(run.WORKER_ENV, None)
+            hooks.sync_gate({'cwd': str(self.ws), 'session_id': 'c1', 'stop_hook_active': False})
+        self.assertIn('no worker turn ended', self.cmd('wait', '--since', before, '--minutes', '0'))
+
+    def test_the_run_mode_says_to_wait_on_workers_in_the_background(self):
+        mode = (HERE.parent.parent / 'modules/mode-run/seeds/modes/run.md').read_text()
+        self.assertIn('run.py --ws . --run <run> wait', mode)
 
 
 class Confirm(Case):

@@ -7,10 +7,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Added
+- `run.py wait` exits when any worker of the run ends a turn, naming the item. A controller keeps it running in the background, so a worker that finishes or parks wakes it; before, nothing told the controller. A worker's Stop hook leaves the mark, and dispatch now sets `TRAMPO_WORKER` to the item id. A worker dispatched before this upgrade but not yet started is refused by the start check: dispatch it again.
 - Before every push, the implementer reviews its own base-to-head diff with the runtime's code review and checks it against `memory/review/` (card mode step 3, and the run brief template). Every finding, from that self review or the review after the push, gets a row in the new seed `memory/review/findings.md` with its class and whether the self review caught it; a worker writes its rows to `sessions/<item>/review-findings.md` and the controller copies them at close-out. The run brief now reads `memory/review/standards.md`. A workspace made before this keeps its own `modes/card.md`: copy step 3 into it.
 - `run: unix_sockets`, `run: writable_dirs` and `run: tls_trust_service` in `workspace.yaml` open a worker's sandbox to the socket files, extra folders and macOS trust service its tools need, such as a container engine building an image. Dispatch refuses a writable folder that is the home folder, holds it, or overlaps `run: credential_dirs`.
 
 ### Fixed
+- A runbook a worker staged with front matter, as the runbook rules ask of a system file, was refused at the close, so a new system's facts were never promoted. The staged front matter is dropped now, and the facts are promoted under the front matter the promotion writes.
 - The run mode said workers commit their records, which their sandbox cannot do: the controller commits what a worker leaves under `sessions/<item>/`. The brief template now has a helper stop every server it started before it returns, since the worker cannot stop it.
 - The gate refused a worker's ordinary commit as a write into git's refs because a `grep -v packed-refs` filter on its output named the ref file. Only the parts of a command that run count now: a pattern given to a part that only reads is not a target.
 - A note written with `cd <folder> && cat >> <file> <<'EOF'` had its text read as commands, because the gates only treated a heredoc fed to `cat` as data when `cat` started the line. The part in front of `<<` decides now.
