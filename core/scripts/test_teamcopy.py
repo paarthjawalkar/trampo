@@ -171,6 +171,8 @@ class Refused(Case):
         'git rev-parse origin/main', 'git push origin main', 'git push origin HEAD:main', 'git replace', 'git replace -l',
         'git symbolic-ref refs/remotes/origin/HEAD', 'git update-ref refs/heads/feature/x HEAD', 'git commit -m "git remote set-url origin x"',
         'cat .git/refs/remotes/origin/main', 'grep -r url .git/config', 'git pack-refs --all', 'echo git branch origin/x is refused',
+        'git commit -q -m "x" 2>&1 | grep -v packed-refs; python3 - <<\'EOF\'\nopen("ci.yml", "w").write("x")\nEOF',
+        'git log --decorate 2>&1 | grep -v refs/remotes/origin/ && python3 -c "open(\'notes.txt\', \'w\').write(\'x\')"',
     ]
 
     def test_each_command_that_moves_the_team_copy_waits_for_a_yes(self):
