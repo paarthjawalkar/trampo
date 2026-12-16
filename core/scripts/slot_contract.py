@@ -38,6 +38,7 @@ from slot import NOT_FILLED, OPTIONAL, SETTLE_DAYS, SLOTS, deploy_row, diff_text
 ITEM = ('id', 'state', 'assignee', 'title', 'needs')
 ATTACHMENT = ('attachment', 'name', 'bytes', 'type')
 CLAIMED = (*ITEM, 'iteration', 'blocked')
+CHECK_STATES = ('passed', 'failed', 'pending')
 REVIEW = ('review', 'branch', 'state', 'author', 'approvals', 'checks', 'open_findings', 'behind', 'head')
 ASK_RECORD = {'ask': ('key', 'subject', 'options', 'recommended', 'at'), 'answer': ('key', 'id', 'by', 'text', 'at'), 'withdrawn': ('key', 'at')}
 CHECK_OPTIONS = [['a', 'yes: nothing happens.'], ['b', 'no: nothing happens.']]
@@ -249,8 +250,19 @@ def ask(c, write):
     c.expect(not asked or asked[0].get('recommended') == 'a', 'the ask record does not carry the recommended letter')
 
 
+def check_states(c, verb, rows):
+    """Every check's state in the contract's words: the close-out and the release gate count only `passed`."""
+    for row in rows:
+        checks = row.get('checks') if isinstance(row.get('checks'), dict) else {}
+        for name, state in checks.items():
+            c.expect(state in CHECK_STATES, f'code-host {verb}: checks state {name} is "{state}"; the contract\'s states are '
+                     'passed, failed or pending, so map the host\'s own words to them')
+
+
 def code_host(c, write):
-    for row in c.call('list', fields=REVIEW)[:1]:
+    listed = c.call('list', fields=REVIEW)
+    check_states(c, 'list', listed)
+    for row in listed[:1]:
         c.call('diff', str(row.get('review')), read=lambda text: ([], diff_text(text)[1]))
     for row in c.call('deploys', 'contract-check'):
         why = deploy_row(row, time.time())[1]
@@ -261,7 +273,7 @@ def code_host(c, write):
     ref = made[0].get('review') if made else None
     if not ref:
         return
-    c.call('status', ref, fields=REVIEW, one=True)
+    check_states(c, 'status', c.call('status', ref, fields=REVIEW, one=True))
     c.call('describe', ref, c.draft('contract check, described\n\nSecond text.\n'))
     c.call('comment', ref, c.draft('severity: note\nA finding from the contract check.\n'), one=True)
     c.call('diff', ref, read=lambda text: ([], diff_text(text)[1]))

@@ -126,6 +126,15 @@ class Contract3(ContractWorld):
         (self.ws / 'slots/ask').unlink()
         self.assertIn('ask: slots/ask is not there', slot_contract.check(self.ws, ['ask']))
 
+    def test_a_code_host_that_gives_a_checks_state_in_its_hosts_own_words_fails_naming_the_states(self):
+        row = ('{"review": "R-1", "branch": "b", "state": "open", "author": "a", "approvals": 0, '
+               '"checks": {"ci": "success", "lint": "passed"}, "open_findings": 0, "behind": 0, "head": "abc1234"}')
+        (self.ws / 'slots/code-host').write_text(f"#!/bin/sh\ncase \"$1\" in list) echo '{row}';; *) exit 3;; esac\n")
+        said = ' | '.join(slot_contract.check(self.ws, ['code-host']))
+        self.assertIn('checks state ci is "success"', said)
+        self.assertIn('passed, failed or pending', said)
+        self.assertNotIn('lint', said)
+
     def test_an_evidence_store_that_misreports_its_checksum_overwrites_or_writes_over_a_file_fails(self):
         row = '\'{"key": "contract-check/x", "version": "1", "sha256": "0"}\''
         (self.ws / 'slots/evidence').write_text(f'#!/bin/sh\ncase "$1" in put) echo {row};; get) : > "$4"; echo {row};; *) exit 3;; esac\n')
