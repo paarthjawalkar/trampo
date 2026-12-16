@@ -691,6 +691,25 @@ def worker_item(ws, data):
     return subject_of_active(ws, data)
 
 
+def worker_reach_why(ws, data, path):
+    """Why a dispatched worker's file tool may not write this path: the folders its sandbox lets its shell write are the
+    only ones its file tools write too, since the runtime's own background guard is off for it. None when the call is
+    not a worker's file write or its binding cannot be found."""
+    import run
+    item = os.environ.get(run.WORKER_ENV, '')
+    if not path or str(data.get('tool_name') or '') not in WRITERS or not run.ITEM_ID.fullmatch(item):
+        return None
+    bound = next((b for b in common.bindings() if b.get('item') == item and inside(b.get('workspace'), ws)
+                  and inside(ws, b.get('workspace'))), None)
+    if not bound:
+        return None
+    box = run.sandbox(ws, item, bound['worktree'], bound.get('hosts') or [])['filesystem']['allowWrite']
+    if any(inside(path, os.path.expanduser(top)) for top in box):
+        return None
+    return (f'{path} is outside what its sandbox allows the worker on {item} to write: its worktree, sessions/{item}/ and '
+            'the folders under run: writable_dirs. Write there, or park with what you needed to write')
+
+
 def guard_why(ws, data, cmd, path):
     """What the worker guard flags in a worker's call, or None. The sandbox already stops most of these; the guard counts
     how often a worker reaches for them, which says where a brief or a sandbox is short."""
@@ -1140,6 +1159,9 @@ def gate_why(data):
         return unreadable or runtime()
     filed(ws, data.get('session_id'))
     gated(ws, data.get('session_id'))
+    reach = worker_reach_why(ws, data, path)
+    if reach:
+        return reach
     cfg = approval.approved_config(ws)
     PENDING[:] = [(ws, data, cmd, cwd)]
     try:

@@ -547,6 +547,29 @@ class Wake(DispatchWorld):
         self.assertIn('run.py --ws . --run <run> wait', mode)
 
 
+class Fence(DispatchWorld):
+    def write(self, path, item='W-1'):
+        call = {'tool_name': 'Write', 'tool_input': {'file_path': str(path), 'content': 'x'}, 'cwd': str(self.tree),
+                'session_id': 'w9', 'permission_mode': 'bypassPermissions'}
+        env = {run.WORKER_ENV: item} if item else {}
+        with mock.patch.dict(os.environ, env):
+            if not item:
+                os.environ.pop(run.WORKER_ENV, None)
+            return hooks.gate_why(call) or ''
+
+    def test_the_runtimes_background_guard_is_off_because_the_gate_fences_a_workers_file_writes(self):
+        self.ready()
+        self.go()
+        written = json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())
+        self.assertEqual(written['worktree'], {'bgIsolation': 'none'})
+        for inside in (self.tree / 'src/app.py', self.ws / 'sessions/W-1/report.md'):
+            self.assertNotIn('outside what its sandbox', self.write(inside), inside)
+        for outside in (self.ws / 'memory/shared/notes.md', self.ws / 'sessions/W-2/report.md', self.ws / 'workspace.yaml',
+                        Path(self.tmp.name) / 'elsewhere.txt'):
+            self.assertIn('outside what its sandbox allows', self.write(outside), outside)
+        self.assertNotIn('outside what its sandbox', self.write(self.ws / 'memory/shared/notes.md', item=None))
+
+
 class Confirm(Case):
     def setUp(self):
         super().setUp()
