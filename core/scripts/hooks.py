@@ -1316,9 +1316,28 @@ def unsettled(ws, paths):
     return [p for p in dirty if pending(p)], [p for p in unpushed if pending(p)]
 
 
+def worker_stopped(data):
+    """Stop, in a dispatched worker: mark that its turn ended, for the controller's `run.py wait`. A background worker
+    has no other way to tell its controller it finished or parked."""
+    import run
+    item = os.environ.get(run.WORKER_ENV, '')
+    if not run.ITEM_ID.fullmatch(item):
+        return
+    cwd = data.get('cwd') or os.getcwd()
+    ws = common.find_workspace(cwd) or common.bound_workspace(cwd) or common.sitting_workspace(data.get('session_id'))
+    if ws:
+        mark = common.state_dir(ws) / f'worker-stop.{item}'
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(json.dumps({'at': run.now_stamp(), 'session': str(data.get('session_id') or '')}), encoding='utf-8')
+
+
 def sync_gate(data):
     """Stop: a session does not end a turn with files it wrote itself left uncommitted or, for a person's session,
     committed but not on origin. A spawned worker is logged only: whoever spawned it commits and pushes for it."""
+    try:
+        worker_stopped(data)
+    except Exception:
+        pass
     if data.get('stop_hook_active'):
         return None
     ws = common.find_workspace(data.get('cwd') or os.getcwd())

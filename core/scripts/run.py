@@ -40,6 +40,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -546,7 +547,7 @@ WORKER_ENV = 'TRAMPO_WORKER'
 
 def settings(ws, item, tree, hosts=(), ports=()):
     """The whole settings file of a worker's start. The spawn check compares the file with this, key for key."""
-    env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: '1'}
+    env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: item}
     return {'sandbox': sandbox(ws, item, tree, hosts), 'permissions': {'deny': outward.denied(ws)}, 'env': env}
 
 
@@ -732,6 +733,42 @@ def follow(run):
     return said
 
 
+WAIT_POLL_SECONDS = 10
+
+
+def now_stamp():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+
+
+def worker_stops(ws, items, since):
+    """(item, stamp, session) for each item whose worker's turn ended after `since`, read from the marks the Stop hook
+    leaves in the machine's state folder."""
+    out = []
+    for item in items:
+        try:
+            mark = json.loads((common.state_dir(ws) / f'worker-stop.{item}').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(mark, dict) and str(mark.get('at', '')) > since:
+            out.append((item, mark['at'], mark.get('session', '')))
+    return out
+
+
+def wait(run, since, minutes):
+    """Block until a worker of this run ends a turn, or the minutes pass. Run in the background, its exit wakes the
+    controller, which a background worker cannot do itself."""
+    deadline = time.monotonic() + minutes * 60
+    while True:
+        stops = worker_stops(run.ws, list(run.ledger()), since)
+        if stops or time.monotonic() >= deadline:
+            break
+        time.sleep(WAIT_POLL_SECONDS)
+    if not stops:
+        return [f'no worker turn ended in {minutes} minutes: run.py state, then wait again']
+    return [f"{item}: its worker's turn ended at {at} (session {session or 'unknown'}): read sessions/{item}/ and "
+            f'run.py state, then wait again with --since {at}' for item, at, session in stops]
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0], allow_abbrev=False)
     p.add_argument('--ws', required=True)
@@ -748,6 +785,9 @@ def main(argv=None):
     sub.add_parser('confirm').add_argument('item')
     sub.add_parser('follow')
     sub.add_parser('rails')
+    w = sub.add_parser('wait')
+    w.add_argument('--since')
+    w.add_argument('--minutes', type=int, default=50)
     a = p.parse_args(argv)
     try:
         run = Run(a.ws, a.run)
@@ -781,6 +821,8 @@ def main(argv=None):
             lacks = confirm(run, a.item)
             print('\n'.join(lacks) if lacks else f'{a.item}: every row of the close-out checklist is there')
             return 1 if lacks else 0
+        elif a.cmd == 'wait':
+            print('\n'.join(wait(run, a.since or now_stamp(), a.minutes)))
         elif a.cmd == 'follow':
             print('\n'.join(follow(run)) or 'the tracker already agrees with the phase log')
     except Refused as e:
