@@ -684,6 +684,10 @@ class Confirm(Case):
         self.assertIn(f'no check ran on {ref} at {head}', self.cmd('confirm', 'W-1', status=1))
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
         self.assertNotIn('no check ran', self.cmd('confirm', 'W-1'))
+        with mock.patch.object(run, 'slot_rows', return_value=[{'review': ref, 'checks': {}}]):
+            out = self.cmd('confirm', 'W-1', status=1)
+        self.assertIn(f'no check ran on {ref} at its head', out)
+        self.assertNotIn('None', out)
 
     def test_a_point_a_person_can_see_needs_a_session_other_than_the_writer(self):
         report = 'Committed 3f9c2ab on w-1-export.\nAcceptance 1: PROVEN, the CSV downloads. Evidence: the test log.\n'
@@ -692,7 +696,10 @@ class Confirm(Case):
         self.assertIn('Acceptance 2 was proven only by the session that wrote it', self.cmd('confirm', 'W-1', status=1))
         self.assertNotIn('Acceptance 1 was proven', self.cmd('confirm', 'W-1', status=1))
         report_file = self.ws / 'sessions/W-1/report.md'
-        for text, said in ((seen.format('visible text', 0, 'q1'), None),
+        common.append(self.ws, 'q1', {'kind': 'card', 'ev': 'start', 'subject': 'W-9'})
+        common.append(self.ws, 'lead', {'kind': 'run', 'ev': 'spawn', 'worker': 'h1'})
+        for text, said in ((seen.format('visible text', 0, 'q1'), None), (seen.format('screenshot', 0, 'h1'), None),
+                           (seen.format('screenshot', 0, 'ghost'), 'Acceptance 2 names ghost, a session the records do not show'),
                            (seen.format('screenshot', 2, 'q1'), 'Acceptance 2 has no console error count of zero'),
                            (seen.format('screenshot', 0, 'q1').replace(' Console errors: 0.', ''), 'Acceptance 2 has no console error count of zero')):
             report_file.write_text(report + text)

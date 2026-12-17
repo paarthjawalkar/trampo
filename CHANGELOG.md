@@ -8,7 +8,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Changed
 - `run.py confirm` holds an item whose review request reports no checks at its head commit ("no check ran on <review> at <head>"). An empty list of checks counted as fine before, so a build that never ran let an item close.
-- `run.py confirm` holds an item whose report marks a point a person can see (evidence a screenshot or visible text) PROVEN only by the session that wrote the code ("<point> was proven only by the session that wrote it"), or with no console error count of zero. The report line carries `Console errors: <count>` and `Seen by: <session id>`; the run brief template says so. A session counts as the writer when a session started on the item has that id.
+- `run.py confirm` holds an item whose report marks a point a person can see (evidence a screenshot or visible text) PROVEN only by the session that wrote the code ("<point> was proven only by the session that wrote it"), or with no console error count of zero. The report line is one line carrying `Console errors: <count>` and `Seen by: <session>`; the run brief template says so. A session counts as the writer when a session started on the item has that id, and `Seen by` must name a session id with events in the telemetry or a worker id a spawn event records ("<point> names <id>, a session the records do not show"). A status row with no head reads "no check ran on <review> at its head".
 
 ## [0.9.1] - 2026-12-17
 

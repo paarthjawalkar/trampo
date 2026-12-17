@@ -805,6 +805,7 @@ def confirm(run, item):
     if re.search(r'\bNOT PROVEN\b', said):
         lacks.append('the report holds an acceptance point marked NOT PROVEN')
     wrote = {e.get('sid') for e in events if e.get('ev') == 'start' and e.get('subject') == item}
+    shown = {e.get('sid') for e in events} | {e.get('worker') for e in events if e.get('ev') == 'spawn'}
     for point, rest in SEEN_POINT.findall(said):
         if not SEEN_EVIDENCE.search(rest):
             continue
@@ -812,6 +813,8 @@ def confirm(run, item):
         errors = re.search(r'Console errors: *(\d+)', rest)
         if not by or by.group(1) in wrote:
             lacks.append(f'{point} was proven only by the session that wrote it')
+        elif by.group(1) not in shown:
+            lacks.append(f'{point} names {by.group(1)}, a session the records do not show')
         elif not errors or int(errors.group(1)):
             lacks.append(f'{point} has no console error count of zero')
     if row.get('review'):
@@ -822,7 +825,7 @@ def confirm(run, item):
             bad = [f'{n} is {s}' + ('' if s in ('failed', 'pending') else ' (the slot gives passed, failed or pending: its '
                                     'adapter maps the host\'s own words)') for n, s in (rows[0].get('checks') or {}).items() if s != 'passed']
             lacks += [f"checks not passed on {row['review']}: {', '.join(bad)}"] if bad else []
-            lacks += [f"no check ran on {row['review']} at {rows[0].get('head')}"] if not rows[0].get('checks') else []
+            lacks += [f"no check ran on {row['review']} at {rows[0].get('head') or 'its head'}"] if not rows[0].get('checks') else []
             lacks += [f"{rows[0].get('open_findings')} findings still open on {row['review']}"] if rows[0].get('open_findings') else []
     else:
         lacks.append('the run ledger names no review request for this item')
