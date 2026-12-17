@@ -6,6 +6,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+- `event.py report` prints a "review:" line: the items that reached Ready for release in the window, the rounds after the first push (median and most) and the important findings that got past the self review, by class, or "review: none in this window". Rounds are read from the runs' phase logs; escapes are the rows of `memory/review/findings.md` on those items that the self review did not catch, at BLOCKER or MAJOR or a severity the scale does not know.
+- `memory/review/findings.md` has a Severity column, and the card mode and run brief ask for it. A workspace made before this adds the column to its own copy; a row without it counts as important.
+- A change whose diff is over 400 changed lines, or whose colour questions answered yes to `personal-data` or `agent-controls`, gets a second, independent self review before the push (card mode step 3, and the run brief template). A workspace made before this keeps its own `modes/card.md`: copy step 3 into it.
+
 ### Changed
 - A new workspace's `memory/review/standards.md` holds a starter pack from the first review: a security floor (secrets, sign-in, untrusted input, money) at BLOCKER, correctness and error handling and a test for each changed branch at MAJOR, and the code principles in their priority order at MINOR. The review mode tells the reviewer to read `practices/skills/code-principles` when the practices module is installed.
 - The review agent posts only a summary for its first 10 reviews, with the count of findings by severity and a line saying findings are held while it starts out, and records nothing as posted for them. From the eleventh review on it posts findings as before. The security pass and security findings post from the first review.
