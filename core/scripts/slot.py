@@ -44,6 +44,7 @@ OPTIONAL = {('tracker', 'attachments'): "a session reads the item's own text and
             ('findings', 'recheck'): 'each source is read again on its own schedule',
             ('findings', 'at'): 'the review of a change to a dependency manifest is not a pass, as its findings at head '
                                 'cannot be set against its base',
+            ('code-host', 'merge'): 'a person merges on the code host, and the run records it',
             ('code-host', 'diff'): "the review agent says on every change that its security pass is not a pass, as the "
                                    "worker's own diff decides nothing"}
 DEPLOY = ('deploy', 'at', 'build', 'last_good')
@@ -374,6 +375,44 @@ def settle_refusal(args, today):
     return None
 
 
+def head_of(ws, review):
+    """The head commit the code host reports for the review request now, or None when it cannot be read."""
+    try:
+        r = subprocess.run([str(Path(ws) / 'slots' / 'code-host'), 'status', review], cwd=ws, capture_output=True, text=True,
+                           timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+        row = json.loads(r.stdout.splitlines()[0]) if r.returncode == 0 and r.stdout.strip() else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+        return None
+    head = row.get('head') if isinstance(row, dict) else None
+    return head if isinstance(head, str) and FINDING_ID.fullmatch(head) else None
+
+
+def merge_check(ws, args):
+    """(why `merge <review>` must not run, or None; the approval it spends; the head it merges at). One review id, never an
+    option or a path, an approver's approval naming it that no merge has used, and the review still at the head the
+    approver saw: a commit pushed after the approval was never approved. Every way into the verb ends here."""
+    import event
+    if len(args) != 1 or not FINDING_ID.fullmatch(args[0]):
+        return 'merge needs one review request id of at most 80 letters, digits and _#.:-, never an option or a path', None, None
+    review = args[0]
+    given = event.merge_yes(ws, review)
+    if given is None:
+        return (f"merge needs an approver's yes naming the review request {review} that no merge has used yet: they type it in a "
+                'session and the gate hook records it, with the head commit they saw, when the merge command is run. Nothing was merged'), None, None
+    head = head_of(ws, review)
+    if head is None:
+        return (f'the head commit of {review} could not be read from the code-host slot (status), and a yes binds to the head the '
+                'approver saw. Nothing was merged'), None, None
+    if given.get('head') != head:
+        return (f"the yes for {review} was given at {given.get('head') or 'a head that was not recorded'} and {review} is now at {head}: "
+                'a new yes is needed. Nothing was merged'), None, None
+    return None, given, head
+
+
+def merge_refusal(ws, args):
+    return merge_check(ws, args)[0]
+
+
 def at_refusal(args):
     """Why `at <commit>` must not run, or None: one commit id, a name of letters, digits and _#.:-, never an option."""
     if len(args) == 1 and FINDING_ID.fullmatch(args[0]):
@@ -489,7 +528,13 @@ def main(argv=None):
         why = at_refusal(call[1:])
     if name == 'packages' and call[0] == 'versions':
         why = versions_refusal(call[1:])
+    spending = None
+    if name == 'code-host' and call[0] == 'merge':
+        why, given, head = merge_check(ws, call[1:])
+        spending = (given, head)
     fetching, to_run = name == 'tracker' and call[0] == 'fetch', list(call)
+    if spending and not why:
+        to_run.append(spending[1])
     if fetching:
         why = fetch_refusal(ws, call[1:])
     if name == 'tracker' and call[0] == 'attach':
@@ -529,6 +574,9 @@ def main(argv=None):
     except OSError as e:
         print(f'the {name} slot could not be run ({e}): {rel} must be a program the machine can start', file=sys.stderr)
         return 2
+    if spending and r.returncode == 0:
+        import event
+        event.spend_merge_yes(ws, *spending)
     said, unranked = r.stdout, set()
     if fetching:
         row, why = fetched_row(ws, call[1:]) if r.returncode == 0 else (None, None)

@@ -77,10 +77,12 @@ class Dispatch(test_run.Case):
         self.cmd('dispatch', 'W-1', '--brief', self.brief(), '--worktree', str(self.tree))
         deny = json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())['permissions']['deny']
         for slot, verb in (('tracker', 'comment'), ('tracker', 'move'), ('tracker', 'create'), ('ask', 'ask'), ('ask', 'notify'),
-                           ('code-host', 'open-review'), ('code-host', 'comment')):
+                           ('code-host', 'open-review'), ('code-host', 'comment'), ('code-host', 'merge')):
             self.assertTrue([d for d in deny if f'slot.py * {slot} {verb}' in d], (slot, verb, deny))
         self.assertIn('mcp__tracker__add_comment', deny)
         self.assertIn('mcp__chat__send_message', deny)
+        self.assertIn('Bash(*slot.py * code-host merge*)', deny)
+        self.assertIn('Bash(*slots/code-host merge*)', deny)
         self.assertFalse([d for d in deny if re.search(r' (read|list|poll|status|findings)\b', d)], deny)
 
     def test_a_dispatched_worker_starts_with_its_own_block_of_ports_and_the_start_check_accepts_it(self):

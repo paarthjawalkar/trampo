@@ -41,6 +41,7 @@ KINDS = ('adhoc', 'card', 'triage', 'run', 'review', 'monitor')
 EVS = ('start', 'touch', 'block', 'clear', 'spawn', 'end', 'usage', 'wrong', 'finding')
 # Written only by the code that checks them: the gate hook records a person's yes, the journal its own writes
 OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", 'write': 'event.py journal', 'remove': 'event.py journal',
+              'spend': 'slot.py, when a merge uses an approver\'s yes',
               'settle': 'the rule book, when an approved rule settles findings or a rule runs dry (findings_rules.py)'}
 # `untagged` is what the prompt hook writes before the close gives a touch its cause
 CAUSES = ('criteria', 'direction', 'verification', 'tooling', 'collision', 'approval-gate', 'prompt', 'intake', 'other', 'untagged')
@@ -240,6 +241,8 @@ VERDICTS = ('PASS', 'FAIL', 'CANNOT-VERIFY')
 # any reason reads as a skip: older records say "no local path", newer ones "no way to check it now"
 SKIPPED = re.compile(r'SKIPPED: *(\S.*)')
 SKIP_GATE = 'close a card with QA skipped'
+OWNER_GATE = 'validate an item as its owner'
+MERGE_GATE = 'merge a review request'
 
 
 def qa_verdict(ws, subject):
@@ -270,13 +273,47 @@ def qa_head(ws, subject):
     return (heads[-1].lower() if heads else None), last[-1].group(1).strip()
 
 
-def skip_approved(ws, subject):
-    """Whether an approver's yes to closing this card with QA skipped is on record. Only the gate hook writes approve
-    lines, so this is the same trust as any other approval."""
+def approvals_of(ws, gate, key):
+    """Every approver's yes to `gate` naming `key` on record, oldest first. Only the gate hook writes approve lines, so
+    this is the same trust as any other approval."""
     import approval
     approvers = common.listed(approval.approved_config(ws), 'approvers')
-    return any(e.get('ev') == 'approve' and e.get('gate') == SKIP_GATE and e.get('key') == subject
-               and any(common.same(e.get('by') or '', a) for a in approvers) for e in load_events(ws)[0])
+    return [e for e in load_events(ws)[0] if e.get('ev') == 'approve' and e.get('gate') == gate and e.get('key') == key
+            and any(common.same(e.get('by') or '', a) for a in approvers)]
+
+
+def approver_of(ws, gate, key):
+    """The approver who gave the latest yes to `gate` naming `key`, or None."""
+    given = approvals_of(ws, gate, key)
+    return given[-1].get('by') if given else None
+
+
+def merge_yes(ws, review):
+    """The newest approver's yes to merging this review request that no merge has used, or None. It carries the head commit
+    the approver saw."""
+    spent = {e.get('approval') for e in load_events(ws)[0] if e.get('ev') == 'spend' and e.get('key') == review}
+    left = [e for e in approvals_of(ws, MERGE_GATE, review) if e.get('event_id') not in spent]
+    return left[-1] if left else None
+
+
+def spent_merge_approver(ws, review, head):
+    """The approver whose yes a merge of this review request used, or None: the spend must be at the head the yes was given
+    at and at the head the code host reports now."""
+    spent = [e for e in load_events(ws)[0] if e.get('ev') == 'spend' and e.get('key') == review and e.get('head') == head]
+    by = [y.get('by') for y in approvals_of(ws, MERGE_GATE, review)
+          if y.get('head') == head and any(e.get('approval') == y.get('event_id') for e in spent)]
+    return by[-1] if by else None
+
+
+def spend_merge_yes(ws, given, head):
+    """A merge used this yes: it never opens another one. Only the slot runner writes it."""
+    return common.append(ws, given['sid'], {'ev': 'spend', 'kind': 'run', 'gate': MERGE_GATE, 'key': given['key'],
+                                            'approval': given['event_id'], 'head': head})
+
+
+def skip_approved(ws, subject):
+    """Whether an approver's yes to closing this card with QA skipped is on record."""
+    return approver_of(ws, SKIP_GATE, subject) is not None
 
 
 def qa_problem(ws, subject):

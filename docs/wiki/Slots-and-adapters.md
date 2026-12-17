@@ -24,13 +24,13 @@ flowchart LR
 | --- | --- | --- |
 | `tracker` | where the team's work items live | `list`, `read`, `search`, `claim`, `assign`, `move`, `comment`, `create`, `attachments`, `fetch`, `attach` |
 | `ask` | how a person who is not at the keyboard is asked, answers, and is told things | `ask`, `poll`, `withdraw`, `notify` |
-| `code-host` | where the team's code is reviewed and built | `list`, `status`, `findings`, `open-review`, `describe`, `comment`, `resolve`, and optionally `deploys` and `diff` |
+| `code-host` | where the team's code is reviewed and built | `list`, `status`, `findings`, `open-review`, `describe`, `comment`, `resolve`, and optionally `deploys`, `diff` and `merge` |
 | `monitoring` | where alarms, logs and metrics are read. Read-only | `alarms`, `alarm`, `checks`, `query` |
 | `evidence` | where a file derived from production is kept, by key, version and sha256 | `put`, `get` |
 | `findings` | what the team has found and still has to decide, from a scanner, an imported report or a sheet | `sources`, `list`, `read`, and optionally `settle`, `recheck` and `at` |
 | `packages` | a package's published versions, read by the findings agent's tick for a worker that reaches no host; the security setup needs it | `versions` |
 
-Merging and approving are not verbs of the code-host slot: a person does them.
+Approving is not a verb of the code-host slot: a person does it. `merge` is optional and runs only on an approver's yes naming the review request and its head commit ("Yes, merge <review> at <head>"); a person merging on the code host stays allowed, and the run records either.
 
 A workspace uses only the slots the core and the parts of its modes declare in their `module.md`, each needed or
 optional, and the team's own. A team with no code host never has a code-host slot copied, called or warned on.

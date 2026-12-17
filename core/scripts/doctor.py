@@ -231,6 +231,13 @@ def extra_checks(ws, cfg, events, files):
               'honest answer and not a backstop. Until an approver names what stops the action outside the hook, a reworded '
               'command is stopped by nothing'
               for g in gated if NO_BACKSTOP.fullmatch(str(backstops.get(g) or '').strip())]
+    import run
+    on, bad = run.owner_gate(ws)
+    if bad:
+        fails.append(bad)
+    elif str(cfg.get('owner_validation', 'on')).strip().lower() == 'off' and on:
+        warns.append('owner validation is off with no recorded decision: the gate stays on until an approver records why under '
+                     'decisions: owner_validation: in workspace.yaml')
     fails += [f'slots/{name}.yaml: {why}. The {name} slot is refused until a person fixes its contract'
               for name in team_names(ws) for why in team_slot(ws, name)[1]]
     return fails + approval.unapproved_control_writes(ws, events), warns
