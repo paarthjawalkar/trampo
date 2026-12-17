@@ -12,6 +12,7 @@ import agent  # noqa: E402
 import common  # noqa: E402
 import event  # noqa: E402
 import review_agent  # noqa: E402
+import run  # noqa: E402
 from test_agent import ReviewAgentWorld  # noqa: E402
 
 LESSONS = 'memory/review/lessons.md'
@@ -204,6 +205,28 @@ class Promote(ReviewAgentWorld):
         promoted = [(e['subject'], e['note']) for e in common.load_events(self.bot)[0] if e.get('ev') == 'promoted']
         self.assertEqual(promoted, [('correctness', 'check')])
         self.assertEqual(len(self.told()), 2)
+
+    def test_findings_left_undecided_when_a_change_closes_carry_their_category_and_lead_to_a_suppression(self):
+        self.go()
+        ref = self.changes[0]
+        self.diff.write_text('--- a/app.py\n+++ b/app.py\n@@ -1,50 +1,50 @@\n' + ''.join(f' line {n}\n' for n in range(1, 51)))
+        self.reviewed(ref, *[self.finding(line=11 + 4 * n, category='edge-case', title=f'Case {n} returns early', body=f'Branch {n} leaves before it saves.') for n in range(10)])
+        self.go()
+        run.slot_rows(self.lead, 'code-host', 'sim-rule', 'approvals', '0')
+        run.slot_rows(self.lead, 'code-host', 'sim-rule', 'checks', 'off')
+        run.slot_rows(self.lead, 'code-host', 'sim-merge', ref)
+        self.go()
+        self.promote()
+        ignored = [e.get('category') for e in common.load_events(self.bot)[0] if e.get('ev') == 'finding' and e['verdict'] == 'ignored']
+        self.assertEqual(ignored, ['edge-case'] * 10)
+        (entry,) = self.entries('suppression')
+        self.assertIn('| suppress | edge-case | * | * | 10 of 10', entry)
+
+    def test_a_promotion_in_a_form_that_is_not_check_standard_or_suppression_is_refused_and_writes_nothing(self):
+        before = common.load_events(self.bot)[0]
+        with self.assertRaises(ValueError):
+            event.write_promoted(self.bot, 'change-x', 'naming', 'banana')
+        self.assertEqual(common.load_events(self.bot)[0], before)
 
     def test_a_promoted_event_is_never_written_by_hand(self):
         with self.assertRaises(SystemExit) as r:
