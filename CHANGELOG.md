@@ -7,7 +7,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Fixed
-- A sync whose `git worktree add` is refused (a sandboxed worker at park) no longer leaves a waiting replay behind. The record and the empty folder are removed before the sync stops, and a record that points at an empty folder is cleared like one whose folder is gone. A folder that holds anything still stops the sync, so a half-resolved conflict is never deleted. Before, every later sync stopped with "a replay is already waiting" until someone ran `sync.py <workspace> --abort`.
+- A sync whose replay setup fails (a sandboxed worker at park refused `git worktree add` or the checkout, or an interrupt) no longer leaves a waiting replay behind. The record and the folder are removed before the sync stops, and a record that points at an empty folder is cleared like one whose folder is gone. A folder that holds anything, or that cannot be listed, still stops the sync, so a half-resolved conflict is never deleted. Before, every later sync stopped with "a replay is already waiting" until someone ran `sync.py <workspace> --abort`.
 
 ## [0.9.2] - 2026-12-17
 
