@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-17
+
 ### Added
 - A worker dispatched from a session the runtime gave a messaging address takes messages from other sessions (`crossSessionInbound: accept` in its settings). Its controller's notes were held, because the controller prompts and the worker does not, and expired unread. The runtime cannot limit this to one sender, so any session on the machine can message such a worker; its goal names the dispatching session and tells it to follow only messages the runtime marks as sent from there. A controller that restarts dispatches again to be heard. A worker dispatched before this upgrade keeps the runtime's hold: dispatch it again to message it.
 - `run.py wait` exits when any worker of the run ends a turn, naming the item. A controller keeps it running in the background, so a worker that finishes or parks wakes it; before, nothing told the controller. A worker's Stop hook leaves the mark, and dispatch now sets `TRAMPO_WORKER` to the item id. A worker dispatched before this upgrade but not yet started is refused by the start check: dispatch it again.
