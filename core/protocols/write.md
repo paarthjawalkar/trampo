@@ -45,8 +45,8 @@ hooks. The fields and their lists are in `schemas/event.schema.json`.
 - `--fp <system>:<failure-class>` and `--prior found|missed|none` type a failure so a repeat is found by its class.
   `event.py report` prints sessions, touches by cause, prompts by origin, blocks, outcomes, review findings and repeated classes;
   `event.py waiting` lists every block nobody has cleared.
-- A review agent writes one `finding` line per finding it posted and per person's accept or reject, and one per change
-  it could not review (`--verdict posted|accepted|rejected|not-reviewed`).
+- A review agent writes one `finding` line per finding it posted and per person's accept, accept risk or reject, per later head that fixed one and per miss, and one per change
+  it could not review (verdict posted, accepted, accepted-risk, fixed, rejected, ignored, missed or not-reviewed; only the review agent writes it).
 
 ## Sensitive data
 

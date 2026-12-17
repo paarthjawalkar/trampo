@@ -51,6 +51,9 @@ SEEDS = Path(__file__).resolve().parent.parent / 'seeds'
 # a person's word on one of the agent's findings: "reject F2: why", "accept F1"; correct and overrule are rejections
 DECIDED = re.compile(r'^\s*(accept|reject|overrule|correct)\w*\s+([\w.-]+)[\s:.,-]*(.*)', re.I | re.S)
 SPOT = re.compile(r'\(([^()\s]+):(\d+)\)\s*$')
+# accepting a finding's risk needs a reason: without one the reply decides nothing
+RISK = re.compile(r'^\s*accept[\s-]+risk\s+([\w.-]+)[\s:.,-]*(.*)', re.I | re.S)
+SNAPS_KEPT, SNAP_LINES = 8, 20000
 POST_CAP = 12
 HELD_REVIEWS = 10
 REPORT_MAX = 8 * 1024 * 1024
@@ -106,6 +109,9 @@ def subject_of(ref):
 
 
 def log(ws, rec, ev, **fields):
+    if ev == 'finding':
+        event.write_finding(ws, rec['sid'], **fields)
+        return Path(ws) / 'telemetry' / 'events' / f"{rec['sid']}.jsonl"
     return ledger(ws, rec['sid'], KIND, ev, **fields)
 
 
@@ -132,6 +138,48 @@ def no_head(ws, name, ref, now):
     tell(ws, name, [f'no-head:{ref}'], f'the code-host adapter gives no head commit, so commits added after a review of '
          f'{ref} are not reviewed. The adapter needs to return head on list and status.', now, every=float('inf'))
     return [f'{ref}: the adapter gives no head, said on the change and told', *said]
+
+
+def line_key(text):
+    return hashlib.sha1(review_check.norm(text).encode('utf-8')).hexdigest()[:10]
+
+
+def cited(rec, f):
+    """The line keys of the lines a finding cites, from line to end_line, as the worktree holds them."""
+    lines = review_check.held_lines(rec['tree'], f['path'])
+    return [line_key(l) for l in lines[f['line'] - 1:int(f.get('end_line') or f['line'])]] if lines else []
+
+
+def snapshot(rec):
+    """{path: line keys in file order} of the files a change touches, as the worktree holds them at the head just reviewed."""
+    out, room = {}, SNAP_LINES
+    for path in rec.pop('paths', []):
+        lines = review_check.held_lines(rec['tree'], path)
+        if lines is not None and len(lines) <= room:
+            out[path], room = [line_key(l) for l in lines], room - len(lines)
+    return out
+
+
+def holds(file_keys, keys):
+    return bool(keys) and any(file_keys[k:k + len(keys)] == keys for k in range(len(file_keys) - len(keys) + 1))
+
+
+def earliest_same(rec, spot):
+    """The first earlier reported head whose copy of the cited file holds the cited lines, in a row, as they read now, or None."""
+    for head, files in rec.get('snaps', {}).items():
+        if head != rec.get('head') and holds(files.get(spot['path'], []), spot.get('keys') or []):
+            return head
+
+
+def fixed_by_later_head(rec, text):
+    """Whether a later head than the one a finding was posted at no longer holds the lines it cites, in a row. Unknown, so no,
+    when the head, the worktree, the file or the lines are not there to compare."""
+    spot = SPOT.search(text)
+    p = rec.get('posted', {}).get(spot[0].strip('() ')) if spot else None
+    if not p or not p.get('keys') or not p.get('head') or not rec.get('head') or p['head'] == rec['head'] or not rec.get('tree'):
+        return False
+    lines = review_check.held_lines(rec['tree'], p['path'])
+    return lines is not None and not holds([line_key(l) for l in lines], p['keys'])
 
 
 def lesson(ws, rec, finding, why, now):
@@ -163,20 +211,27 @@ def outcomes(ws, name, cfg, rec, now):
             seen[i] = 'posted'
             touched.append(log(ws, rec, 'finding', verdict='posted', subject=rec['subject'], refs=ref_of(i),
                                rank=severity.RANKS[rank(mine[i])]))
+            spot = SPOT.search(str(mine[i].get('text') or ''))
+            earlier = posted.get(spot[0].strip('() ') if spot else '', {}).get('missed')
+            if earlier:
+                touched.append(log(ws, rec, 'finding', verdict='missed', subject=rec['subject'], refs=ref_of(i), note=earlier))
     for r in rows:
-        m = DECIDED.match(str(r.get('text') or ''))
-        i = m[2].rstrip('.') if m else None
+        text = str(r.get('text') or '')
+        risk, m = RISK.match(text), DECIDED.match(text)
+        word, i, reason = ('accept-risk', risk[1], risk[2].strip()) if risk else (m[1].lower(), m[2], m[3]) if m else (None, '', '')
+        i = i.rstrip('.')
         # a rejection keeps a finding from being raised again, so the change's author deciding would silence its own review
-        if r in by_me or not m or seen.get(i) != 'posted' or not rec.get('author') or same(r.get('by') or '', rec['author']):
+        if (r in by_me or not word or seen.get(i) != 'posted' or not rec.get('author') or same(r.get('by') or '', rec['author'])
+                or word == 'accept-risk' and not reason):
             continue
-        verdict = 'accepted' if m[1].lower() == 'accept' else 'rejected'
+        verdict = {'accept': 'accepted', 'accept-risk': 'accepted-risk'}.get(word, 'rejected')
         seen[i] = verdict
         touched.append(log(ws, rec, 'finding', verdict=verdict, subject=rec['subject'], refs=ref_of(i)))
         if verdict == 'rejected':
             spot = SPOT.search(str(mine[i].get('text') or ''))
             if spot and spot[0].strip('() ') in posted:
                 posted[spot[0].strip('() ')]['refuted'] = True
-            touched.append(lesson(ws, rec, mine[i], m[3] or 'no reason given', now))
+            touched.append(lesson(ws, rec, mine[i], reason or 'no reason given', now))
             if severity.RANKS[rank(mine[i])] == 'critical':
                 label = shown(str(mine[i].get('severity')).upper(), 20)
                 tell(ws, name, [f'refuted-blocker:{rec["ref"]}:{i}'], f'a person rejected its {label} {shown(i, 20)} on {rec["ref"]}, '
@@ -186,6 +241,10 @@ def outcomes(ws, name, cfg, rec, now):
         if seen[i] == 'posted' and r.get('state') == 'resolved':
             seen[i] = 'accepted'
             touched.append(log(ws, rec, 'finding', verdict='accepted', subject=rec['subject'], refs=ref_of(i)))
+    for i, r in mine.items():
+        if seen[i] == 'posted' and fixed_by_later_head(rec, str(r.get('text') or '')):
+            seen[i] = 'fixed'
+            touched.append(log(ws, rec, 'finding', verdict='fixed', subject=rec['subject'], refs=ref_of(i)))
     if len(by_me) > int(cfg.get('max_comments', 20)) and not rec.get('ceiling'):
         rec['ceiling'] = True
         mark(ws, name, 'pause', stamp(now))
@@ -339,8 +398,10 @@ def checked(ws, rec, findings, diff, labels, now, hold=False):
                f"{len(rows)} findings.{holding} {' '.join(unchecked + passed)} This is not an approval.")
     paragraphs = [f"severity: {said(f)}\n{shown(f.get('category'), 30)}: {shown(f.get('title'), 160)}. "
                   f"{shown(f.get('body'), 1200)} ({shown(f.get('path'), 160)}:{f['line']})" for f in kept] + found
+    rec['paths'] = sorted(review_check.changed(diff))
     remember = {f"{f['path']}:{f['line']}": {'path': f['path'], 'line': f['line'], 'category': f.get('category'),
-                                             'quote': f.get('evidence_quote', '')} for f in kept}
+                                             'quote': f.get('evidence_quote', ''), 'head': rec.get('head'), 'keys': cited(rec, f)}
+                for f in kept}
     return summary, paragraphs, remember, files
 
 
@@ -444,7 +505,16 @@ def report(ws, name, ref, said, pool, recs, now):
         if not post(ws, ref, name, f'severity: note\n{summary}\n') or (paragraphs and not post(ws, ref, name, '\n\n'.join(paragraphs) + '\n')):
             why = 'the code host refused the comment'
         else:
-            rec.setdefault('posted', {}).update(remember)
+            posted = rec.setdefault('posted', {})
+            for key, spot in remember.items():
+                earlier = earliest_same(rec, spot) if key not in posted else None
+                spot.update({'missed': earlier} if earlier else {})
+            posted.update(remember)
+            if rec.get('head'):
+                snaps = rec.setdefault('snaps', {})
+                snaps[rec['head']] = snapshot(rec)
+                for old in list(snaps)[:-SNAPS_KEPT]:
+                    del snaps[old]
             rec.update(state='reviewed', at=now)
             again = rec.pop('again', 0)
             if again:
