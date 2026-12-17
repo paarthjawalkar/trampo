@@ -174,6 +174,37 @@ class Promote(ReviewAgentWorld):
         self.assertIn('checks 1', self.moved(day, '9999-01-01'))
         self.assertNotIn('checks 1', ' '.join(event.report(self.bot, '2000-01-01', '2000-01-02')))
 
+    def test_exactly_70_percent_of_a_larger_class_is_not_proposed_and_one_more_is(self):
+        self.label('naming', rejected=60, ignored=3, fixed=27)
+        self.promote()
+        self.assertEqual(self.entries('suppression'), [])
+        self.label('naming', ignored=1)
+        self.label('lint', fixed=72, rejected=18)
+        self.promote()
+        self.assertEqual(len(self.entries('suppression')), 1)
+        self.assertEqual(len(self.entries('check')), 1)
+
+    def unreadable(self, status, cls, kind):
+        f = self.bot / LESSONS
+        f.write_text(self.lessons() + f'\n## candidate: by hand\nStatus: {status}\nClass: {cls}\nKind: {kind}\nCounts: 10 of 10\n')
+
+    def told(self):
+        return [n for n in self.notes() if 'could not be read' in n]
+
+    def test_a_hand_edited_candidate_that_does_not_read_cleanly_is_skipped_told_once_and_stops_nothing(self):
+        self.label('correctness', fixed=10)
+        self.promote()
+        self.accepted('check', 'correctness')
+        self.unreadable('accepted', 'Naming', 'check')
+        self.unreadable('accepted', 'naming', 'banana')
+        now = 1_800_000_000
+        self.go(now)
+        self.go(now + agent.DAY)
+        self.go(now + 2 * agent.DAY)
+        promoted = [(e['subject'], e['note']) for e in common.load_events(self.bot)[0] if e.get('ev') == 'promoted']
+        self.assertEqual(promoted, [('correctness', 'check')])
+        self.assertEqual(len(self.told()), 2)
+
     def test_a_promoted_event_is_never_written_by_hand(self):
         with self.assertRaises(SystemExit) as r:
             event.main(['emit', '--ws', str(self.bot), '--sid', 'x-1', '--kind', 'review', '--ev', 'promoted'])

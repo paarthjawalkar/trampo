@@ -57,9 +57,8 @@ SPOT = re.compile(r'\(([^()\s]+):(\d+)\)\s*$')
 RISK = re.compile(r'^\s*accept[\s-]+risk\s+([\w.-]+)[\s:.,-]*(.*)', re.I | re.S)
 LABELLED = ('fixed', 'accepted', 'accepted-risk', 'rejected', 'ignored')
 CLASS_MIN = 10
-CHECK_SHARE, SUPPRESS_SHARE = 0.8, 0.7
 NEVER_SUPPRESSED = 'security'
-CANDIDATE = re.compile(r'^Status: (.*)\nClass: (\S+)\nKind: (\w+)\nCounts: (.*)\n', re.M)
+CANDIDATE = re.compile(r'^Status: (.*)\nClass: (.*)\nKind: (.*)\nCounts: (.*)\n', re.M)
 NO_CHECK = re.compile(r'^declined\b.*\bno check can hold it\b', re.I)
 KIND_OF_TEXT = re.compile(r'^severity: \w+\n([^:\s]+):')
 SNAPS_KEPT, SNAP_LINES = 8, 20000
@@ -238,7 +237,14 @@ def promote(ws, name, now):
         if e.get('ev') == 'finding' and e.get('verdict') in LABELLED and e.get('category'):
             by.setdefault(e['category'], Counter())[e['verdict']] += 1
     text = memory_text(ws, LESSONS, SEEDS / LESSONS)
-    held = {(c, k): (status, counts) for status, c, k, counts in CANDIDATE.findall(text)}
+    held = {}
+    for status, c, k, counts in CANDIDATE.findall(text):
+        if event.category_of(c) == c and k in event.FORMS:
+            held[(c, k)] = (status, counts)
+        else:
+            tell(ws, name, [f'unreadable:{shown(c, 40)}:{shown(k, 20)}'], f'a review lessons candidate could not be read, class '
+                 f'{shown(c, 40)} and kind {shown(k, 20)}: a class is a lower-case word and a kind is check, standard or suppression. '
+                 'It is skipped until a person fixes it.', now, every=float('inf'))
     due = [('standard', c, counts, '') for (c, k), (status, counts) in held.items()
            if k == 'check' and NO_CHECK.match(status) and (c, 'standard') not in held]
     for c, n in sorted(by.items()):
@@ -246,9 +252,9 @@ def promote(ws, name, now):
         good, bad = sum(n[v] for v in event.PRECISE), n['rejected'] + n['ignored']
         if total < CLASS_MIN:
             continue
-        if good >= CHECK_SHARE * total and (c, 'check') not in held:
+        if 10 * good >= 8 * total and (c, 'check') not in held:
             due.append(('check', c, counts_text(n, total), ''))
-        if bad > SUPPRESS_SHARE * total and c != NEVER_SUPPRESSED and (c, 'suppression') not in held:
+        if 10 * bad > 7 * total and c != NEVER_SUPPRESSED and (c, 'suppression') not in held:
             due.append(('suppression', c, counts_text(n, total), f'{bad} of {total} labelled findings rejected or ignored'))
     moved = {(e.get('subject'), e.get('note')) for e in events if e.get('ev') == 'promoted'}
     accepted = [(c, k) for (c, k), (status, _) in held.items() if re.match(r'accepted\b', status, re.I) and (c, k) not in moved]
