@@ -11,8 +11,9 @@ this is the one place that acts on them, for the controller (`run.py publish`) a
 
 Under run: in workspace.yaml:
   outward_tools   the team's own tools that write to the tracker or the chat; every worker's start denies them
-  publish         a program under a control path, given `-- ITEM COMMIT`: shares the commit (a push and a review
-                  request, or a published document) and prints the review reference or the link as its last line
+  publish         a program under a control path, given `-- ITEM COMMIT`, and REPOSITORY after them when the team
+                  declares more than one: shares the commit (a push and a review request, or a published document) and
+                  prints the review reference or the link as its last line, as <repository>#<number> when given one
   deploy          a program under a control path, given `-- ITEM COMMIT ENV`: starts the commit on the test environment
                   and prints how to undo that as its last line
   test_env        that environment's name, and the name of its one lock
@@ -467,6 +468,7 @@ def deliver(ws, item, holder, tracker, now=None, sent=None):
         noted(ws, item, f'asked a person, as {key}; its claims are released, so hand over its work area again before the '
                         'next edit')
         return 'asked', key, [f'{item}: asked a person, as {key}']
+    root = None
     if files['area'] is not None:
         lines = [l.strip().removeprefix('- ').strip() for l in files['area'].splitlines() if l.strip()]
         try:
@@ -491,9 +493,23 @@ def deliver(ws, item, holder, tracker, now=None, sent=None):
     if sent is not None:
         sent['commit'] = commit
     if commit and mine.get('commit') != commit:
-        ok, said = act(ws, 'publish', item, commit)
+        team, repository = approval.approved_config(ws), ()
+        if len(common.listed(team, 'repositories')) > 1:
+            name = common.repository_name(root) if root else ''
+            if name not in common.repository_names(team) or not common.REVIEW_ID.fullmatch(f'{name}#0'):
+                why = (f'its work area names {shown(name, 80)}, which is not a repository the team declares' if root else
+                       f'its work area names no repository (sessions/{item}/{AREA})')
+                why += ', and with more than one repository the publish program is told which'
+                noted(ws, item, f'{commit} was not shared: {why}')
+                return 'failed', None, notes + [f'{item}: {commit} was not shared: {why}']
+            repository = (name,)
+        ok, said = act(ws, 'publish', item, commit, *repository)
         if ok is False:
             return 'failed', None, [f'{item}: {commit} was not shared: {said}']
+        unnamed = ok and said and common.review_unnamed(team, said)
+        if unnamed:
+            noted(ws, item, f'the publish program printed {said}: {unnamed}')
+            return 'failed', None, notes + [f'{item}: the publish program printed {said}: {unnamed}']
         mine.update(commit=commit, review=said if ok else None)
         save()
         notes.append(f'{item}: shared {commit}' + (f', {said}' if said else '') if ok else
