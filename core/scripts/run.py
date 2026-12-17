@@ -514,7 +514,7 @@ def sandbox(ws, item, tree, hosts=()):
     cfg = worker_config(ws)
     box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
            'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state),
-                                         *writable_dirs(cfg, keys)],
+                                         *writable_dirs(cfg, keys, ws)],
                           'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), *keys], 'denyRead': keys},
            'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
     sockets = [os.path.expanduser(s) for s in common.listed(cfg, 'unix_sockets')]
@@ -526,18 +526,26 @@ def sandbox(ws, item, tree, hosts=()):
     return box
 
 
-def writable_dirs(cfg, keys):
+def writable_dirs(cfg, keys, ws):
     """The extra folders the team opens to every worker's writes, refused when one is the home folder, holds it, or
-    overlaps a credential folder: a worker that may write there could read or plant a person's keys."""
+    overlaps a credential folder or the workspace: a worker that may write there could read or plant a person's keys, or
+    write the records and approvals the gates read. A relative path would resolve against whichever folder ran the
+    dispatch."""
     home = Path(os.path.realpath(Path.home()))
-    creds = [Path(os.path.realpath(os.path.expanduser(k))) for k in keys]
+    creds = [Path(os.path.realpath(os.path.expanduser(k))) for k in [*keys, '~/.ssh']]
+    ws = Path(os.path.realpath(ws))
     out = []
     for d in common.listed(cfg, 'writable_dirs'):
+        if not os.path.isabs(os.path.expanduser(d)):
+            raise Refused(f'run: writable_dirs lists {d}, which is not a full path: start it with / or ~')
         real = Path(os.path.realpath(os.path.expanduser(d)))
         if real == home or real in home.parents or real == Path(real.anchor):
             raise Refused(f'run: writable_dirs lists {d}, the home folder or one that holds it: name the one folder a tool writes')
         if any(real == c or c in real.parents or real in c.parents for c in creds):
-            raise Refused(f'run: writable_dirs lists {d}, which overlaps a folder under run: credential_dirs')
+            raise Refused(f'run: writable_dirs lists {d}, which overlaps ~/.ssh or a folder under run: credential_dirs')
+        if real == ws or ws in real.parents or real in ws.parents:
+            raise Refused(f'run: writable_dirs lists {d}, which overlaps the workspace: a worker writes there only under '
+                          'its own sessions/<item>/')
         out.append(str(real))
     return out
 

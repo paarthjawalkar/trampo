@@ -58,7 +58,8 @@ repositories: []
 # the findings agents run at once, on every machine together; items: the most of them the card agents take, items
 # first (the whole pool when left out). Leave both out for each agent to keep to its own cap. unix_sockets: the socket
 # files a worker's tools talk to, such as a container engine's. writable_dirs: folders outside the worktree a worker's
-# tools must write, such as a build cache; never the home folder, one holding it, or one overlapping credential_dirs.
+# tools must write, such as a build cache, each a full path; never the home folder, one holding it, or one
+# overlapping ~/.ssh, credential_dirs or the workspace.
 # tls_trust_service: true lets a worker reach the macOS certificate trust service, which Go programs (container
 # engines, cloud command lines) need to verify TLS; it loosens the sandbox, so set it only for such a tool.
 # run:

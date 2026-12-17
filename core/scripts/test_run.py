@@ -339,6 +339,15 @@ class Dispatch2(DispatchWorld):
             cfg = self.ws / 'workspace.yaml'
             cfg.write_text(cfg.read_text().split('run:\n')[0])
 
+    def test_a_writable_folder_never_opens_the_workspace_a_key_folder_or_a_relative_path(self):
+        for folder in (str(self.ws), str(self.ws / 'sessions/W-2'), str(self.ws.parent), '~/.ssh', '~/.ssh/keys', 'build/cache'):
+            self.team(f'run:\n  writable_dirs:\n    - {folder}\n')
+            with self.assertRaises(run.Refused, msg=folder) as said:
+                run.sandbox(self.ws, 'W-1', self.ws / 'tree')
+            self.assertIn('writable_dirs', str(said.exception))
+            cfg = self.ws / 'workspace.yaml'
+            cfg.write_text(cfg.read_text().split('run:\n')[0])
+
     def test_a_worker_starts_with_the_test_only_credential_environment_the_spawn_check_compares(self):
         self.ready()
         self.probes()
