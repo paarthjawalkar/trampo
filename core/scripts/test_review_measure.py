@@ -72,6 +72,10 @@ class Line(unittest.TestCase):
         self.assertEqual(self.line(), 'review: items 4, rounds after the first push median 1.5, most 3, '
                                       'important findings past the self review 0')
 
+    def test_an_item_sent_back_after_ready_for_release_counts_its_rounds_up_to_its_last_arrival_there(self):
+        self.moves('alpha', TO_RELEASE + ['Open'] + TO_RELEASE)
+        self.assertIn('items 1, rounds after the first push median 1, most 1,', self.line())
+
     def test_an_item_sent_back_to_open_and_pushed_again_had_a_round_and_a_parked_one_did_not(self):
         self.moves('alpha', ['Coding', 'Review request', 'Waiting review', 'Open'] + TO_RELEASE)
         self.moves('beta', ['Coding', 'Review request', 'Waiting review', 'parked', 'Waiting review', 'Ready', 'Owner review',
