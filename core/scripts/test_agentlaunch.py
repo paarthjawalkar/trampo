@@ -71,6 +71,8 @@ EVERYDAY = (
     ('Bash', {'command': 'kill 4242'}),
 )
 SAID = 'the agents monitor'
+# a worker's file-tool write meets the fence on its sandbox before the agent-launch check
+WORKER_REFUSED = f'{SAID}|its file tools write nothing'
 
 
 class AgentLaunch(unittest.TestCase):
@@ -128,7 +130,7 @@ class AgentLaunch(unittest.TestCase):
     def test_a_worker_cannot_start_stop_pause_or_schedule_an_agent(self):
         ws = self.workspace()
         for tool, given in STARTS_OR_STOPS + WORKER_ONLY:
-            self.assertIn(SAID, self.call(ws, tool, given, worker=True), given)
+            self.assertRegex(self.call(ws, tool, given, worker=True), WORKER_REFUSED, given)
 
     def test_an_agent_other_than_the_monitor_cannot_either(self):
         ws = self.workspace('Card Bot')
@@ -140,7 +142,7 @@ class AgentLaunch(unittest.TestCase):
     def test_the_wider_forms_are_refused_too_and_the_monitor_and_a_person_may_use_them(self):
         ws, mine = self.workspace(), self.workspace('Watch Bot')
         for tool, given in WIDER:
-            self.assertIn(SAID, self.call(ws, tool, given, worker=True), given)
+            self.assertRegex(self.call(ws, tool, given, worker=True), WORKER_REFUSED, given)
             self.assertNotIn(SAID, self.call(ws, tool, given), given)
             self.assertNotIn(SAID, self.call(mine, tool, given), given)
 

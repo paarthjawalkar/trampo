@@ -601,6 +601,19 @@ class Fence(DispatchWorld):
             self.assertIn('outside what its sandbox allows', self.write(outside), outside)
         self.assertNotIn('outside what its sandbox', self.write(self.ws / 'memory/shared/notes.md', item=None))
 
+    def test_a_worker_with_no_binding_or_no_workspace_found_writes_only_where_its_sandbox_does(self):
+        self.ready()
+        self.go()
+        self.assertIn('no dispatch binding', self.write(self.tree / 'src/app.py', item='W-7'))
+        away = Path(self.tmp.name) / 'away'
+        away.mkdir()
+        call = {'tool_name': 'Write', 'tool_input': {'file_path': str(away / 'x.txt'), 'content': 'x'}, 'cwd': str(away),
+                'session_id': 'w9', 'permission_mode': 'bypassPermissions'}
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: 'W-1'}):
+            self.assertIn('outside what its sandbox', hooks.gate_why(call) or '')
+            call['tool_input']['file_path'] = str(self.tree / 'src/app.py')
+            self.assertEqual(hooks.gate_why(call), None)
+
 
 class Confirm(Case):
     def setUp(self):
