@@ -44,6 +44,7 @@ OPTIONAL = {('tracker', 'attachments'): "a session reads the item's own text and
             ('findings', 'recheck'): 'each source is read again on its own schedule',
             ('findings', 'at'): 'the review of a change to a dependency manifest is not a pass, as its findings at head '
                                 'cannot be set against its base',
+            ('code-host', 'merge'): 'a person merges on the code host, and the run records it',
             ('code-host', 'diff'): "the review agent says on every change that its security pass is not a pass, as the "
                                    "worker's own diff decides nothing"}
 DEPLOY = ('deploy', 'at', 'build', 'last_good')
@@ -374,6 +375,18 @@ def settle_refusal(args, today):
     return None
 
 
+def merge_refusal(ws, args):
+    """Why `merge <review>` must not run, or None: one review id, never an option or a path, and an approver's yes naming
+    that review request on record. Every way into the verb ends here, so a merge is never run on a guess."""
+    import event
+    if len(args) != 1 or not FINDING_ID.fullmatch(args[0]):
+        return 'merge needs one review request id of at most 80 letters, digits and _#.:-, never an option or a path'
+    if event.approver_of(ws, event.MERGE_GATE, args[0]) is None:
+        return (f"merge needs an approver's yes naming the review request {args[0]}: they type it in a session and the gate hook "
+                'records it when the merge command is run. Nothing was merged')
+    return None
+
+
 def at_refusal(args):
     """Why `at <commit>` must not run, or None: one commit id, a name of letters, digits and _#.:-, never an option."""
     if len(args) == 1 and FINDING_ID.fullmatch(args[0]):
@@ -489,6 +502,8 @@ def main(argv=None):
         why = at_refusal(call[1:])
     if name == 'packages' and call[0] == 'versions':
         why = versions_refusal(call[1:])
+    if name == 'code-host' and call[0] == 'merge':
+        why = merge_refusal(ws, call[1:])
     fetching, to_run = name == 'tracker' and call[0] == 'fetch', list(call)
     if fetching:
         why = fetch_refusal(ws, call[1:])

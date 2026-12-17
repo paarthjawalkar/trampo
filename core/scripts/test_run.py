@@ -914,6 +914,7 @@ class OwnerValidation(Case):
     def setUp(self):
         super().setUp()
         self.cmd('plan', 'W-1')
+        self.slot('code-host', 'sim-rule', 'approvals', '0')
         draft = Path(self.tmp.name) / 'r.md'
         draft.write_text('Add the export\n\nCloses W-1.\n')
         self.ref = self.slot('code-host', 'open-review', 'w-1-export', str(draft))[0]['review']
@@ -966,8 +967,10 @@ class OwnerValidation(Case):
         self.assertIn('is PASS', self.sheet())
 
     def yes(self, *said, who='Robin Vale', review=None):
-        data = {'tool_name': 'Bash', 'cwd': str(self.ws), 'session_id': self.sitting,
-                'tool_input': {'command': f'python3 core/scripts/run.py --ws . --run export validate {review or self.ref}'},
+        return self.says(f'python3 core/scripts/run.py --ws . --run export validate {review or self.ref}', *said, who=who)
+
+    def says(self, command, *said, who='Robin Vale'):
+        data = {'tool_name': 'Bash', 'cwd': str(self.ws), 'session_id': self.sitting, 'tool_input': {'command': command},
                 'transcript_path': testenv.sitting(self.ws, self.sitting, *said)}
         testenv.sh(self.ws, 'git', 'config', 'user.name', who)
         try:
@@ -992,6 +995,78 @@ class OwnerValidation(Case):
         self.move('Ready for release')
         self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Ready for release')
         self.assertTrue(any(e.get('gate') == event.OWNER_GATE and e.get('key') == self.ref for e in common.load_events(self.ws)[0]))
+
+    def at_ready_for_release(self):
+        self.team_off('the owner reviews every change on the code host, 2026-12-17')
+        self.move('Ready')
+        self.move('Ready for release')
+
+    def merge_call(self, review=None):
+        return f'python3 core/scripts/slot.py . code-host merge {review or self.ref}'
+
+    def state_of(self):
+        return self.slot('code-host', 'status', self.ref)[0]['state']
+
+    def test_the_slot_merges_nothing_without_an_approvers_yes_naming_the_review(self):
+        import slot
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = slot.main([str(self.ws), 'code-host', 'merge', self.ref])
+        self.assertNotEqual(code, 0)
+        self.assertIn(f"approver's yes naming the review request {self.ref}", err.getvalue())
+        self.assertEqual(self.state_of(), 'open')
+        self.assertIn('needs a yes', self.says(self.merge_call(), ('human', 'carry on')))
+        self.assertIn('needs a yes', self.says(self.merge_call(), ('human', 'Yes, merge R99.')))
+        self.assertIn('not an approver', self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.'), who='Sam Okoro'))
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertNotEqual(slot.main([str(self.ws), 'code-host', 'merge', self.ref]), 0)
+        self.assertEqual(self.state_of(), 'open')
+
+    def test_the_slot_merges_on_an_approvers_yes_naming_that_review(self):
+        import slot
+        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(slot.main([str(self.ws), 'code-host', 'merge', self.ref]), 0)
+        self.assertEqual(self.state_of(), 'merged')
+
+    def test_the_run_merges_nothing_without_a_yes_whatever_the_slot_does(self):
+        self.at_ready_for_release()
+        with mock.patch('slot.main', return_value=0) as called:
+            with self.assertRaises(run.Refused) as said:
+                run.merge(run.Run(self.ws, 'export'), 'W-1')
+        called.assert_not_called()
+        self.assertIn(f"approver's yes naming the review request {self.ref}", str(said.exception))
+        self.assertIn(f"approver's yes naming the review request {self.ref}", self.cmd('merge', 'W-1', status=1))
+        self.assertEqual(self.state_of(), 'open')
+        self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Ready for release')
+
+    def test_a_merge_on_a_yes_is_recorded_as_a_move_to_merged_naming_who_said_yes(self):
+        self.at_ready_for_release()
+        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        self.cmd('merge', 'W-1')
+        self.assertEqual(self.state_of(), 'merged')
+        self.assertIn("W-1 Ready for release -> Merged  merged on the code host on Robin Vale's yes",
+                      (self.ws / 'sessions/export/phase-log.md').read_text())
+
+    def test_a_hand_merge_is_recorded_when_the_controller_next_reads_the_item(self):
+        self.at_ready_for_release()
+        self.assertNotIn('Merged', (self.ws / 'sessions/export/phase-log.md').read_text())
+        self.slot('code-host', 'sim-merge', self.ref)
+        self.assertEqual(self.state_of(), 'merged')
+        self.assertIn('W-1: Merged', self.cmd('state'))
+        self.assertIn('W-1 Ready for release -> Merged  merged on the code host by a person',
+                      (self.ws / 'sessions/export/phase-log.md').read_text())
+        self.cmd('state')
+        self.assertEqual((self.ws / 'sessions/export/phase-log.md').read_text().count('-> Merged'), 1)
+
+    def test_a_move_of_an_item_named_like_a_path_is_refused_and_writes_no_sheet_outside_sessions(self):
+        for name, stray in (('..', self.ws / 'validation.md'), ('.', self.ws / 'sessions/validation.md')):
+            said = self.move('Ready', item=name, status=1)
+            self.assertIn('a move names its item', said)
+            self.assertFalse(stray.exists(), stray)
+        with self.assertRaises(run.Refused):
+            run.write_sheet(run.Run(self.ws, 'export'), '..')
+        self.assertFalse((self.ws / 'validation.md').exists())
 
     def team_off(self, decision=''):
         cfg = self.ws / 'workspace.yaml'

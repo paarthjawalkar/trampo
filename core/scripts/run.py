@@ -225,7 +225,7 @@ def apply(run, batch):
             item, to = str(r.get('item') or ''), str(r.get('to') or '')
             was = str(r.get('from') or phases.get(item) or 'Open')
             why = cell(r.get('why') or '')
-            if not re.fullmatch(r'[\w.-]+', item) or to not in (*LADDER, *OFF_LADDER):
+            if not (re.fullmatch(r'[\w.-]+', item) and ITEM_ID.fullmatch(item)) or to not in (*LADDER, *OFF_LADDER):
                 raise Refused(f"{where}: a move names its item and a phase of the ladder ({', '.join(LADDER)}) or one of "
                               f"{', '.join(OFF_LADDER)}")
             if not why:
@@ -823,6 +823,8 @@ def validation_sheet(ws, item, row):
 
 def write_sheet(run, item):
     f = run.ws / 'sessions' / item / 'validation.md'
+    if not ITEM_ID.fullmatch(item) or (run.ws / 'sessions').resolve() not in f.resolve().parents:
+        raise Refused(f'{shown(item, 60)!r} is not an item name, so no sheet is written for it')
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(validation_sheet(run.ws, item, run.ledger().get(item, {})), encoding='utf-8')
     if common.storage_of(run.ws) == 'git':
@@ -867,6 +869,9 @@ def merge(run, item):
     review = run.ledger().get(item, {}).get('review')
     if run.phases().get(item) != 'Ready for release' or not review:
         raise Refused(f'{item} is not at Ready for release with a review request, so there is nothing to merge')
+    why = slot.merge_refusal(run.ws, [review])
+    if why:
+        raise Refused(why)
     err, out = io.StringIO(), io.StringIO()
     with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
         code = slot.main([str(run.ws), 'code-host', 'merge', review])

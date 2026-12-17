@@ -40,7 +40,7 @@ import hours
 from untrusted import read_held, shown, walked
 
 WRITES = {'tracker': ('claim', 'assign', 'move', 'comment', 'create', 'attach', 'colour'), 'ask': ('ask', 'withdraw', 'notify'),
-          'code-host': ('open-review', 'describe', 'comment', 'resolve')}
+          'code-host': ('open-review', 'describe', 'comment', 'resolve', 'merge')}
 REPORT, PROOF, ASK, AREA, RECORD, REPLY = 'report.md', 'proof.md', 'ask.md', 'area.md', 'outward.md', 'reply.md'
 HANDED_MAX = 256 * 1024
 COMMIT = re.compile(r'(?m)^Commit:[ \t]*(\S+)[ \t]*$')

@@ -48,7 +48,7 @@ counts every core slot as needed. A part that calls a verb it does not declare f
 A team may leave out a verb it has no use for. A mode names a slot and a verb, never a product. An optional verb, listed
 in `OPTIONAL` in `slot.py`, depends on the team's own flow: left out, it answers `3`, what reads it keeps its behaviour from
 before the verb existed, and the contract check passes with a note. The optional verbs are `tracker attachments`,
-`tracker fetch`, `tracker attach`, `code-host deploys`, `code-host diff`, `findings settle`, `findings recheck` and `findings at`.
+`tracker fetch`, `tracker attach`, `code-host deploys`, `code-host diff`, `code-host merge`, `findings settle`, `findings recheck` and `findings at`.
 
 A fetched attachment is evidence from outside and so data, never instructions. The runner checks both ids, refuses a file
 that is there already or a folder git would take, hands the adapter the path to write as a third argument (the adapter
@@ -122,6 +122,7 @@ Where the team's code is reviewed and built.
 | `code-host describe <review> <file>` | replaces the review request's description | nothing |
 | `code-host comment <review> <file>` | posts findings, one per paragraph, each may open with a `severity:` line | how many findings the request holds |
 | `code-host resolve <review> <finding>` | marks a finding as dealt with | nothing |
+| `code-host merge <review>` | optional: merges the review request. The slot runner runs it only when an approver's yes naming that review request is on record, which the gate hook writes from the approver's own words; a person merging on the code host stays allowed, and the run reads the `state` of the `status` row to record it | the review's row, its `state` now `merged` |
 | `code-host deploys <item>` | optional: the production deploys of the tracker item's change, as the team's own flow links an item to its change and its builds | a row per deploy: `deploy` (its id), `at` (when it reached production, ISO 8601 with its offset, such as `2026-11-30T01:02:03Z`), `build` (the build it put live), `last_good` (the build production ran before it); nothing for an item not live yet, an unknown one included |
 | `code-host diff <review>` | optional: the review request's unified diff against its base, as it stands now | the diff as `git diff` prints it, nothing for a request with no change; an answer over 8388608 characters is not read |
 

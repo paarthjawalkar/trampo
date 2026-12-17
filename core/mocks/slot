@@ -366,7 +366,7 @@ def code_host(verb, args):
         elif verb == 'sim-rule':
             name, value = need(args, 2, 'code-host sim-rule <approvals|checks|agents|deploys|diff> <value>')
             db['rule'][name] = value.split(',') if name == 'agents' else int(value) if name == 'approvals' else value == 'on'
-        elif verb in ('sim-approve', 'sim-merge'):
+        elif verb in ('sim-approve', 'sim-merge', 'merge'):
             r, rule, who = review(need(args, 1, f'code-host {verb} <review>')[0]), db['rule'], me()
             if who in rule['agents']:
                 raise Refused(f'the branch rule refuses {who}: an agent neither approves nor merges')
