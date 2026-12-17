@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-18
+
 ### Fixed
 - A sync whose replay setup fails (a sandboxed worker at park refused `git worktree add` or the checkout, or an interrupt) no longer leaves a waiting replay behind. The record and the folder are removed before the sync stops, and a record that points at an empty folder is cleared like one whose folder is gone. A folder that holds anything, or that cannot be listed, still stops the sync, so a half-resolved conflict is never deleted. Before, every later sync stopped with "a replay is already waiting" until someone ran `sync.py <workspace> --abort`.
 - A staged copy of the runbooks index (`sessions/<item>/runbooks/README.md`, any case) is refused and told once, as a file that is not a system. Before, the promotion created `runbooks/systems/README.md` from it.
