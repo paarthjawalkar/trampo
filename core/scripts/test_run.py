@@ -1190,6 +1190,16 @@ class OwnerValidation(Case):
         self.cmd('state')
         self.assertIn('by a person', (self.ws / 'sessions/export/phase-log.md').read_text())
 
+    def test_a_spend_at_the_merged_head_names_nobody_when_the_yes_was_given_at_another(self):
+        self.at_ready_for_release()
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
+        given = event.merge_yes(self.ws, self.ref)
+        self.slot('code-host', 'sim-push', self.ref)
+        self.assertNotEqual(given['head'], self.head())
+        common.append(self.ws, given['sid'], {'ev': 'spend', 'gate': event.MERGE_GATE, 'key': self.ref, 'approval': given['event_id'],
+                                              'head': self.head()})
+        self.assertIsNone(event.spent_merge_approver(self.ws, self.ref, self.head()))
+
     def team_off(self, decision=''):
         cfg = self.ws / 'workspace.yaml'
         cfg.write_text(cfg.read_text() + 'owner_validation: off\n' + (f'decisions:\n  owner_validation: {decision}\n' if decision else ''))
