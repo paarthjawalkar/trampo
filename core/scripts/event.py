@@ -29,7 +29,7 @@ import statistics
 import sys
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import common
@@ -56,8 +56,9 @@ EFFORTS = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 WHATS = ('direction', 'action')
 SEVERITIES = ('safety', 'quality', 'velocity')
 # what became of one review finding: posted by the agent, then decided by a person or left undecided when the change
-# closed, or a change the agent could not review
-FINDING_VERDICTS = ('posted', 'accepted', 'rejected', 'ignored', 'not-reviewed')
+# closed, or a change the agent could not review. fixed: a later head changed the lines it cites. missed: first posted on
+# lines unchanged since a head the review had already been reported at
+FINDING_VERDICTS = ('posted', 'accepted', 'accepted-risk', 'fixed', 'rejected', 'ignored', 'missed', 'not-reviewed')
 NOTE_CAP, SUBTAG_CAP = 140, 40
 NOT_A_PERSON = ('loop', 'peer', 'notification')
 SPAWN_FIELDS = ('worker', 'model', 'effort')
@@ -730,6 +731,36 @@ def review_line(ws, since=None, until=None):
             + (f' ({by_class}{note})' if got else ''))
 
 
+PRECISE = ('fixed', 'accepted', 'accepted-risk')
+KNOWN_MIN, BAND_WINDOWS = 20, 4
+
+
+def precision(events, since, until):
+    """(findings fixed or accepted, findings with a known outcome) in the window; an ignored finding is in neither."""
+    got = Counter(e.get('verdict') for e in events if e.get('ev') == 'finding' and in_window(e, since, until))
+    good = sum(got[v] for v in PRECISE)
+    return good, good + got['rejected']
+
+
+def precision_text(events, since, until):
+    """Precision of the window, and the lowest and highest of the BAND_WINDOWS windows of its length before it that hold
+    enough findings of known outcome to read."""
+    good, known = precision(events, since, until)
+    if known < KNOWN_MIN:
+        return f'precision: too few to read ({known})'
+    text = f'precision {round(100 * good / known)}% ({good} of {known}, ignored left out)'
+    if not since:
+        return text
+    start = datetime.strptime(since, '%Y-%m-%d')
+    end = datetime.strptime(until, '%Y-%m-%d') if until else datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
+    span, day = end - start, lambda d: d.strftime('%Y-%m-%d')
+    rates = [100 * g / k for g, k in (precision(events, day(start - span * n), day(start - span * (n - 1)))
+                                       for n in range(1, BAND_WINDOWS + 1)) if k >= KNOWN_MIN]
+    if not rates:
+        return text + f', no window before it has {KNOWN_MIN} findings of known outcome'
+    return text + f', the {BAND_WINDOWS} windows before it: lowest {round(min(rates))}% and highest {round(max(rates))}%'
+
+
 def report(ws, since=None, until=None):
     everything = load_events(ws)[0]
     events = [e for e in everything if e.get('ev') != 'usage' and in_window(e, since, until)]
@@ -762,7 +793,8 @@ def report(ws, since=None, until=None):
     if verdicts:
         decided = verdicts['accepted'] + verdicts['rejected']
         out.append(f"review findings: posted {verdicts['posted']}, accepted {verdicts['accepted']}, rejected {verdicts['rejected']}, "
-                   f"ignored {verdicts['ignored']}, not reviewed {verdicts['not-reviewed']}; people accepted {verdicts['accepted']} of the {decided} they decided")
+                   f"ignored {verdicts['ignored']}, not reviewed {verdicts['not-reviewed']}; people accepted {verdicts['accepted']} of the {decided} they decided; "
+                   f"{precision_text(everything, since, until)}; missed {verdicts['missed']}")
     ranked = Counter(severity.RANKS[severity.rank(e['rank'], {}, set())] for e in events
                      if e.get('ev') == 'finding' and e.get('verdict') == 'posted' and 'rank' in e)
     if ranked:

@@ -219,11 +219,14 @@
       "enum": [
         "posted",
         "accepted",
+        "accepted-risk",
+        "fixed",
         "rejected",
         "ignored",
+        "missed",
         "not-reviewed"
       ],
-      "description": "on a finding: the review agent posted it, a person accepted or rejected it, the change closed with it undecided (ignored), or the agent could not review the change"
+      "description": "on a finding: the review agent posted it, a person accepted (or accepted the risk of) or rejected it, a later head fixed it, the change closed with it undecided (ignored), a later head first posted a finding the earlier head already held (missed), or the agent could not review the change"
     },
     "severity": {
       "enum": [
