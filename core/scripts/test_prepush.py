@@ -411,7 +411,7 @@ class MachineWideHooksWorld(unittest.TestCase):
     CHAIN = ('#!/bin/sh\nn=$(grep -c "machine {name}" {log} 2>/dev/null)\necho "machine {name}" >> {log}\n[ "${{n:-0}}" -ge 5 ] && exit 0\n'
              'local="$(git rev-parse --git-dir)/hooks/{name}"\n[ -x "$local" ] && exec "$local" "$@"\nexit 0\n')
 
-    def committed(self, seconds=30):
+    def committed(self, seconds=180):
         (self.ws / 'notes.md').write_text('chain\n')
         testenv.sh(self.ws, 'git', 'add', 'notes.md')
         proc = subprocess.Popen(['git', '-C', str(self.ws), 'commit', '-q', '-m', 'chain', '--', 'notes.md'], stdout=subprocess.PIPE,

@@ -253,7 +253,7 @@ def qa_verdict(ws, subject):
     return rel, ('SKIPPED' if last and SKIPPED.fullmatch(last) else 'SKIPPED with no reason' if last == 'SKIPPED' else last), True
 
 
-PASS_HEAD = re.compile(r'(?m)^## Pass\b.*\bhead +([0-9a-fA-F]{7,40})\b')
+PASS_HEAD = re.compile(r'(?m)^## Pass\b.*\bhead +`?([0-9a-fA-F]{7,40})\b')
 
 
 def qa_head(ws, subject):
@@ -562,7 +562,7 @@ def measures(ws, events, since='', asof=''):
         at = epoch(e.get('ts'))
         if u.get('measure') == 'wrong-place' and isinstance(u.get('count'), int) and str(e.get('ts', ''))[:10] >= since:
             wrong += u['count']
-        if u.get('verdict') and at is not None:
+        if u.get('verdict') and u.get('check') != 'release' and at is not None:
             for ref in e.get('refs') or []:
                 got[str(ref)] = min(got.get(str(ref), at), at)
     shares = []

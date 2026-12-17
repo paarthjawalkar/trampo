@@ -597,6 +597,20 @@ class CardAgent6(CardAgentWorld):
         (self.bot / 'slots/tracker').unlink()
         self.assertEqual(self.tick(), 'no-tracker')
 
+    def test_a_tracker_that_prints_rows_and_then_fails_is_not_used(self):
+        prog = self.bot / 'slots/tracker'
+        prog.write_text('#!/bin/sh\necho \'{"id": "x1", "state": "open", "assignee": "Tin Agent"}\'\nexit 3\n')
+        prog.chmod(0o755)
+        self.assertIsNone(run.slot_rows(self.bot, 'tracker', 'list'))
+        self.assertEqual(self.tick(), 'no-tracker')
+        self.assertEqual(self.sent(), [])
+
+    def test_the_later_of_two_printed_session_ids_wins(self):
+        first, second = '11111111-2222-3333-4444-55555555555a', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+        self.assertEqual(agent.printed_session([first, second]), second)
+        self.assertEqual(agent.printed_session([second, first]), first)
+        self.assertEqual(agent.printed_session(['deadbeef01', 'cafebabe02']), 'cafebabe02')
+
 
 class Loop(World):
     SCRIPT = HERE.parent.parent / 'modules/mode-agents/loop/agent-loop.sh'
@@ -627,6 +641,24 @@ class Loop(World):
         agent.mark(self.bot, 'card-agent', 'lock').mkdir(parents=True)
         self.assertEqual(self.go().returncode, 0)
         self.assertEqual(self.sent(), [])
+
+
+class LoopColours(World):
+    graded = False
+    SCRIPT = Loop.SCRIPT
+    go = Loop.go
+
+    def test_a_tick_run_as_its_own_process_takes_only_the_green_item_and_tells_the_others_once(self):
+        green, amber, ungraded = self.items
+        colours.write(self.bot, green, 'in', 'green', 'person', 'r1')
+        colours.write(self.bot, amber, 'in', 'amber', 'person', 'r1')
+        for _ in range(2):
+            r = self.go()
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sent(), [green])
+        told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes')]
+        for item in (amber, ungraded):
+            self.assertEqual(len([t for t in told if f'leaves {item} alone' in t]), 1, told)
 
 
 class Monitor(World):
@@ -2938,6 +2970,19 @@ class ProofWorker4(ProofWorkerWorld):
         self.ftick()
         self.assertEqual(self.proofs()[b], ('candidate', 'major', self.proofs()[b][2], False))
         self.assertFalse([n for n in self.notes() if 'gadget' in n and 'major change' in n])
+
+    def test_an_escalation_and_a_major_change_with_no_impact_both_read_no_impact_given(self):
+        self.setup(AUDIT.format(cap=10).replace('  - no-item-work\n', '  - no-item-work\n  - no-major-upgrade\n'))
+        e, m = self.found('app', 'critical'), self.found('app', 'high')
+        self.ftick()
+        self.report(e, verdict='escalate', evidence=None)
+        self.report(m, verdict='candidate', change='widget 3.0.0', size='major', impact='')
+        self.ftick()
+        escalated = self.about(e)
+        major = [n for n in self.notes() if 'major change' in n]
+        self.assertEqual((len(escalated), len(major)), (1, 1))
+        self.assertIn('no impact given', escalated[0])
+        self.assertIn('no impact given', major[0])
 
     def test_a_setup_that_is_not_one_of_code_starts_its_worker_with_the_cited_source_brief_and_its_method(self):
         import findings_setup

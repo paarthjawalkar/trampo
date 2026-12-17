@@ -24,6 +24,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - A note written with `cd <folder> && cat >> <file> <<'EOF'` had its text read as commands, because the gates only treated a heredoc fed to `cat` as data when `cat` started the line. The part in front of `<<` decides now.
 - `run.py state` said "gate hook not seen" for a worker that ran under the gates but opened no record of its own. The gate now marks each session it runs in, and state finds the worker by the session id in the ledger's worker column.
 - A dispatched worker was never told to open its item's record, so `run.py confirm` could not find a session ended done and the item could not close. The dispatch goal and the brief template now tell the worker to open the record (kind card, subject the item) or carry on an earlier worker's, and to close it done with how the goal was checked, or parked.
+- A major change a finding worker reports with no impact now reads "no impact given" in the ask, as an escalation with no impact does (it said "not given").
+- The push-proof check reads a QA pass head written in backticks, as in head `abc1234`, so a push of that commit is checked and logged as checked and not as having no pass.
+- The measures line no longer counts a card agent's release check verdict as a finding verdict when the check's ref is also a finding id.
 
 ## [0.9.0] - 2026-12-16
 

@@ -439,7 +439,7 @@ def proved(ws, name, cfg, setup, pool, proofs, rows, now):
         recs = [read[u][0] for u in units]
         asks.append((units, f"{', '.join(units)} in {source}: a major change of {package}, "
                             f"{' or '.join(dict.fromkeys(r['change'] for r in recs))}, waits for a person's yes under {MAJOR}; "
-                            f"impact: {'; '.join(dict.fromkeys(r['impact'] or 'not given' for r in recs))}", '', ''))
+                            f"impact: {'; '.join(dict.fromkeys(r['impact'] or 'no impact given' for r in recs))}", '', ''))
     held, wanted = set(), {u for units, *_ in asks for u in units}
     for units, text, kind, research in asks:
         if not (put(ws, name, units[0], kind, text, now, research) if kind else reached(ws, name, [f'proof:{u}' for u in units], text, now)):
