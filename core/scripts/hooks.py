@@ -491,6 +491,15 @@ def review_yes_why(ws, data, cmd):
             given = event.merge_yes(ws, key)
             if given and given.get('head') == head:
                 continue
+            words = f'Yes, merge {key} at {head[:12]}'
+            said, _, _, _, _ = approval.decide(ws, key, transcript_of(data), cmd)
+            if said:
+                return f'{gate}: {said}'
+            latest = [t for t in approval.typed(transcript_of(data)) if approval.verdict(t['text'], key)][-1:]
+            named = {m for m in re.findall(r'(?<![0-9a-fA-F])[0-9a-fA-F]{7,40}(?![0-9a-fA-F])', latest[0]['text'])} if latest else set()
+            if not any(head.lower().startswith(m.lower()) for m in named):
+                return (f'{gate}: a merge yes names the head commit it is given at, at least 7 characters of it, so that nobody '
+                        f'approves a commit pushed after they looked. {key} is at {head} now: an approver types, for example, "{words}"')
             fields = {'head': head, 'used': {x for e in event.approvals_of(ws, gate, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
         else:
             continue

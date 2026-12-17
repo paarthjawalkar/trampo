@@ -1017,14 +1017,14 @@ class OwnerValidation(Case):
         self.assertEqual(self.state_of(), 'open')
         self.assertIn('needs a yes', self.says(self.merge_call(), ('human', 'carry on')))
         self.assertIn('needs a yes', self.says(self.merge_call(), ('human', 'Yes, merge R99.')))
-        self.assertIn('not an approver', self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.'), who='Sam Okoro'))
+        self.assertIn('not an approver', self.says(self.merge_call(), ('human', self.words()), who='Sam Okoro'))
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             self.assertNotEqual(slot.main([str(self.ws), 'code-host', 'merge', self.ref]), 0)
         self.assertEqual(self.state_of(), 'open')
 
     def test_the_slot_merges_on_an_approvers_yes_naming_that_review(self):
         import slot
-        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(slot.main([str(self.ws), 'code-host', 'merge', self.ref]), 0)
         self.assertEqual(self.state_of(), 'merged')
@@ -1042,7 +1042,7 @@ class OwnerValidation(Case):
 
     def test_a_merge_on_a_yes_is_recorded_as_a_move_to_merged_naming_who_said_yes(self):
         self.at_ready_for_release()
-        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
         self.cmd('merge', 'W-1')
         self.assertEqual(self.state_of(), 'merged')
         self.assertIn("W-1 Ready for release -> Merged  merged on the code host on Robin Vale's yes",
@@ -1071,6 +1071,35 @@ class OwnerValidation(Case):
     def head(self):
         return self.slot('code-host', 'status', self.ref)[0]['head']
 
+    def words(self):
+        return f'Yes, merge {self.ref} at {self.head()[:12]}.'
+
+    def test_a_yes_naming_only_the_review_records_nothing_and_merges_nothing(self):
+        said = self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.'))
+        self.assertIn(f'Yes, merge {self.ref} at {self.head()[:12]}', said)
+        self.assertEqual(self.merge_slot()[0], 2)
+        self.assertEqual(self.state_of(), 'open')
+        self.assertFalse([e for e in common.load_events(self.ws)[0] if e.get('gate') == event.MERGE_GATE])
+
+    def test_a_yes_naming_a_head_the_review_is_no_longer_at_records_nothing(self):
+        old = self.words()
+        self.slot('code-host', 'sim-push', self.ref)
+        said = self.says(self.merge_call(), ('human', old))
+        self.assertIn(f'Yes, merge {self.ref} at {self.head()[:12]}', said)
+        self.assertFalse([e for e in common.load_events(self.ws)[0] if e.get('gate') == event.MERGE_GATE])
+        self.assertEqual(self.merge_slot()[0], 2)
+        self.assertEqual(self.state_of(), 'open')
+
+    def test_a_hand_merge_after_a_yes_at_another_head_is_recorded_as_a_persons(self):
+        self.at_ready_for_release()
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
+        self.slot('code-host', 'sim-push', self.ref)
+        self.slot('code-host', 'sim-merge', self.ref)
+        self.cmd('state')
+        log = (self.ws / 'sessions/export/phase-log.md').read_text()
+        self.assertIn('Merged  merged on the code host by a person', log)
+        self.assertNotIn("Robin Vale's yes", log)
+
     def merge_slot(self):
         import slot
         with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
@@ -1078,8 +1107,8 @@ class OwnerValidation(Case):
         return code, err.getvalue()
 
     def test_a_yes_given_at_one_head_merges_nothing_once_the_review_has_moved(self):
-        before = self.head()
-        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        before, old = self.head(), self.words()
+        self.assertIsNone(self.says(self.merge_call(), ('human', old)))
         self.slot('code-host', 'sim-push', self.ref)
         after = self.head()
         self.assertNotEqual(before, after)
@@ -1089,15 +1118,15 @@ class OwnerValidation(Case):
         self.assertIn(after, said)
         self.assertIn('a new yes is needed', said)
         self.assertEqual(self.state_of(), 'open')
-        self.assertIn('already used', self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        self.assertIn(f'at {after[:12]}', self.says(self.merge_call(), ('human', old)))
         self.assertEqual(self.merge_slot()[0], 2)
-        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.'), ('human', f'Yes, merge {self.ref} at its new head.')))
+        self.assertIsNone(self.says(self.merge_call(), ('human', old), ('human', self.words())))
         self.assertEqual(self.merge_slot()[0], 0)
         self.assertEqual(self.state_of(), 'merged')
 
     def test_a_yes_at_the_current_head_merges_and_the_adapter_is_given_that_head(self):
         import subprocess
-        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
         calls, original = [], subprocess.run
 
         def spy(cmd, *a, **k):
@@ -1109,12 +1138,12 @@ class OwnerValidation(Case):
         self.assertEqual(self.state_of(), 'merged')
 
     def test_the_same_yes_used_a_second_time_merges_nothing(self):
-        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
         self.assertEqual(self.merge_slot()[0], 0)
         code, said = self.merge_slot()
         self.assertNotEqual(code, 0)
         self.assertIn(f"approver's yes naming the review request {self.ref}", said)
-        self.assertIn('already used', self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        self.assertIn('already used', self.says(self.merge_call(), ('human', self.words())))
 
     def test_an_adapter_merges_only_at_the_head_it_is_given(self):
         import subprocess

@@ -856,7 +856,7 @@ def record_merges(run):
             continue
         rows = slot_rows(run.ws, 'code-host', 'status', review)
         if rows and rows[0].get('state') == 'merged':
-            who = event.approver_of(run.ws, event.MERGE_GATE, review)
+            who = event.spent_merge_approver(run.ws, review)
             moves.append({'op': 'move', 'item': item, 'to': 'Merged',
                           'why': f"merged on the code host on {who}'s yes" if who else 'merged on the code host by a person'})
     if moves:

@@ -299,6 +299,14 @@ def merge_yes(ws, review):
     return left[-1] if left else None
 
 
+def spent_merge_approver(ws, review):
+    """The approver whose yes a merge of this review request used, or None."""
+    spent = [e['usage'].get('approval') for e in load_events(ws)[0] if e.get('ev') == 'usage' and isinstance(e.get('usage'), dict)
+             and e['usage'].get('measure') == MERGE_MEASURE and e.get('refs') == [review]]
+    by = [e.get('by') for e in approvals_of(ws, MERGE_GATE, review) if e.get('event_id') in spent]
+    return by[-1] if by else None
+
+
 def spend_merge_yes(ws, given, head):
     """A merge used this yes: it never opens another one."""
     return common.append(ws, given['sid'], {'ev': 'usage', 'kind': 'run', 'refs': [given['key']],

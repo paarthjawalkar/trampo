@@ -30,7 +30,7 @@ flowchart LR
 | `findings` | what the team has found and still has to decide, from a scanner, an imported report or a sheet | `sources`, `list`, `read`, and optionally `settle`, `recheck` and `at` |
 | `packages` | a package's published versions, read by the findings agent's tick for a worker that reaches no host; the security setup needs it | `versions` |
 
-Approving is not a verb of the code-host slot: a person does it. `merge` is optional and runs only on an approver's yes naming the review request; a person merging on the code host stays allowed, and the run records either.
+Approving is not a verb of the code-host slot: a person does it. `merge` is optional and runs only on an approver's yes naming the review request and its head commit ("Yes, merge <review> at <head>"); a person merging on the code host stays allowed, and the run records either.
 
 A workspace uses only the slots the core and the parts of its modes declare in their `module.md`, each needed or
 optional, and the team's own. A team with no code host never has a code-host slot copied, called or warned on.
