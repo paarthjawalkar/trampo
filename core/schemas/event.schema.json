@@ -60,9 +60,10 @@
         "remove",
         "spend",
         "settle",
-        "finding"
+        "finding",
+        "promoted"
       ],
-      "description": "approve is written only by the gate hook; write and remove only by the journal; spend only by the slot runner, when a merge uses an approver's yes; settle only by the rule book; finding only by the review agent"
+      "description": "approve is written only by the gate hook; write and remove only by the journal; spend only by the slot runner, when a merge uses an approver's yes; settle only by the rule book; finding and promoted only by the review agent"
     },
     "subject": {
       "type": "string",
@@ -244,6 +245,11 @@
         "low"
       ],
       "description": "on a finding: where it stands on the one severity scale a team maps its own labels onto"
+    },
+    "category": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,39}$",
+      "description": "on a finding: the category the reviewer gave it, the class the review agent's daily pass counts"
     },
     "core_version": {
       "type": "string",
