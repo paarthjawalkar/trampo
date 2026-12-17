@@ -47,6 +47,22 @@ class Basics(Case):
     def test_a_seeded_workspace_is_clean(self):
         self.assertEqual(self.check(), ([], []))
 
+    def test_owner_validation_off_with_no_recorded_decision_is_reported(self):
+        head = f'storage: git\ncore_version: {testenv.VERSION}\n'
+        self.put('workspace.yaml', head + 'owner_validation: off\n')
+        fails, warns = self.check()
+        self.assertIn_any('owner validation is off with no recorded decision', warns)
+        self.assertEqual(fails, [])
+        self.put('workspace.yaml', head + 'owner_validation: off\ndecisions:\n  owner_validation: the owner reviews on the code host\n')
+        self.assertEqual(self.check(), ([], []))
+        self.put('workspace.yaml', head + 'owner_validation: maybe\n')
+        self.assertIn_any('owner_validation is', self.check()[0])
+
+    def test_the_seed_turns_the_owner_validation_gate_on(self):
+        import common
+        seed = (HERE.parent / 'seeds' / 'workspace.yaml').read_text()
+        self.assertEqual(common.parse_yaml(seed).get('owner_validation'), 'on')
+
     def test_the_version_pin_and_the_storage_kind_are_failures(self):
         self.put('workspace.yaml', 'storage: tape\ncore_version: 0.0.1\n')
         fails, _ = self.check()

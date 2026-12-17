@@ -34,6 +34,14 @@ approvers: []
 # own areas file on that machine.
 repositories: []
 
+# The owner validation gate: an item that reaches Ready stops at Owner review, with a sheet of what to open, do and see, and
+# moves to Ready for release only on an approver's yes naming its review request. It is switched off only by writing why,
+# as the decision, under decisions: and then setting `owner_validation: off`; with no decision the gate stays on and the
+# health check says so.
+owner_validation: on
+# decisions:
+#   owner_validation: <who decided to switch it off, when and why>
+
 # Gated actions, one per line: `<plain name>: <pattern over the words of a shell command>`. The gate hook asks for an
 # approver's yes before a matching command runs. Each gate names its backstop, the control outside the hook.
 # gated_commands:

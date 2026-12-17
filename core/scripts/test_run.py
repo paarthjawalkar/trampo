@@ -993,6 +993,24 @@ class OwnerValidation(Case):
         self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Ready for release')
         self.assertTrue(any(e.get('gate') == event.OWNER_GATE and e.get('key') == self.ref for e in common.load_events(self.ws)[0]))
 
+    def team_off(self, decision=''):
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text() + 'owner_validation: off\n' + (f'decisions:\n  owner_validation: {decision}\n' if decision else ''))
+
+    def test_the_gate_is_off_only_with_the_decision_row(self):
+        self.team_off()
+        self.move('Ready')
+        self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Owner review')
+        self.assertIn(f'yes naming the review request {self.ref}', self.move('Ready for release', status=1))
+
+    def test_with_the_decision_row_an_item_goes_from_ready_to_ready_for_release(self):
+        self.team_off('the owner reviews every change on the code host, 2026-12-17')
+        self.move('Ready')
+        self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Ready')
+        self.assertIsNone(self.sheet())
+        self.move('Ready for release')
+        self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Ready for release')
+
 
 if __name__ == '__main__':
     unittest.main()
