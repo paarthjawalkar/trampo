@@ -382,7 +382,7 @@ def runbook_line(ws, sid):
                   + ('' if (Path(ws) / 'runbooks').is_dir() else ', or "runbook: left in <where>" since there is no runbooks folder'))
 
 
-SYSTEM_FILE = re.compile(r'\w[\w.-]*\.md')
+SYSTEM_FILE = re.compile(r'(?!(?i:readme)\.md\Z)\w[\w.-]*\.md')
 FLOW_FILE = re.compile(r'\w[\w.-]{0,79}\.md')
 SAFE_ITEM = re.compile(r'[\w.-]+')
 # a staged runbook fact file: anything bigger is not a card's notes
