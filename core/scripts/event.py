@@ -272,13 +272,37 @@ def qa_head(ws, subject):
     return (heads[-1].lower() if heads else None), last[-1].group(1).strip()
 
 
-def approver_of(ws, gate, key):
-    """The approver whose yes to `gate` naming `key` is on record, or None. Only the gate hook writes approve lines, so
+def approvals_of(ws, gate, key):
+    """Every approver's yes to `gate` naming `key` on record, oldest first. Only the gate hook writes approve lines, so
     this is the same trust as any other approval."""
     import approval
     approvers = common.listed(approval.approved_config(ws), 'approvers')
-    return next((e.get('by') for e in load_events(ws)[0] if e.get('ev') == 'approve' and e.get('gate') == gate and e.get('key') == key
-                 and any(common.same(e.get('by') or '', a) for a in approvers)), None)
+    return [e for e in load_events(ws)[0] if e.get('ev') == 'approve' and e.get('gate') == gate and e.get('key') == key
+            and any(common.same(e.get('by') or '', a) for a in approvers)]
+
+
+def approver_of(ws, gate, key):
+    """The approver who gave the latest yes to `gate` naming `key`, or None."""
+    given = approvals_of(ws, gate, key)
+    return given[-1].get('by') if given else None
+
+
+MERGE_MEASURE = 'merge'
+
+
+def merge_yes(ws, review):
+    """The newest approver's yes to merging this review request that no merge has used, or None. It carries the head commit
+    the approver saw."""
+    spent = {e['usage'].get('approval') for e in load_events(ws)[0]
+             if e.get('ev') == 'usage' and isinstance(e.get('usage'), dict) and e['usage'].get('measure') == MERGE_MEASURE}
+    left = [e for e in approvals_of(ws, MERGE_GATE, review) if e.get('event_id') not in spent]
+    return left[-1] if left else None
+
+
+def spend_merge_yes(ws, given, head):
+    """A merge used this yes: it never opens another one."""
+    return common.append(ws, given['sid'], {'ev': 'usage', 'kind': 'run', 'refs': [given['key']],
+                                            'usage': {'measure': MERGE_MEASURE, 'step': 'spent', 'approval': given['event_id'], 'head': head}})
 
 
 def skip_approved(ws, subject):

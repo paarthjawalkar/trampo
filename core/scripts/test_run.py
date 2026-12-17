@@ -1068,6 +1068,60 @@ class OwnerValidation(Case):
             run.write_sheet(run.Run(self.ws, 'export'), '..')
         self.assertFalse((self.ws / 'validation.md').exists())
 
+    def head(self):
+        return self.slot('code-host', 'status', self.ref)[0]['head']
+
+    def merge_slot(self):
+        import slot
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+            code = slot.main([str(self.ws), 'code-host', 'merge', self.ref])
+        return code, err.getvalue()
+
+    def test_a_yes_given_at_one_head_merges_nothing_once_the_review_has_moved(self):
+        before = self.head()
+        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        self.slot('code-host', 'sim-push', self.ref)
+        after = self.head()
+        self.assertNotEqual(before, after)
+        code, said = self.merge_slot()
+        self.assertNotEqual(code, 0)
+        self.assertIn(before, said)
+        self.assertIn(after, said)
+        self.assertIn('a new yes is needed', said)
+        self.assertEqual(self.state_of(), 'open')
+        self.assertIn('already used', self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        self.assertEqual(self.merge_slot()[0], 2)
+        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.'), ('human', f'Yes, merge {self.ref} at its new head.')))
+        self.assertEqual(self.merge_slot()[0], 0)
+        self.assertEqual(self.state_of(), 'merged')
+
+    def test_a_yes_at_the_current_head_merges_and_the_adapter_is_given_that_head(self):
+        import subprocess
+        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        calls, original = [], subprocess.run
+
+        def spy(cmd, *a, **k):
+            calls.append([str(c) for c in cmd])
+            return original(cmd, *a, **k)
+        with mock.patch.object(subprocess, 'run', spy):
+            self.assertEqual(self.merge_slot()[0], 0)
+        self.assertIn(['merge', self.ref, self.head()], [c[1:] for c in calls])
+        self.assertEqual(self.state_of(), 'merged')
+
+    def test_the_same_yes_used_a_second_time_merges_nothing(self):
+        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+        self.assertEqual(self.merge_slot()[0], 0)
+        code, said = self.merge_slot()
+        self.assertNotEqual(code, 0)
+        self.assertIn(f"approver's yes naming the review request {self.ref}", said)
+        self.assertIn('already used', self.says(self.merge_call(), ('human', f'Yes, merge {self.ref}.')))
+
+    def test_an_adapter_merges_only_at_the_head_it_is_given(self):
+        import subprocess
+        r = subprocess.run([str(self.ws / 'slots' / 'code-host'), 'merge', self.ref, '0' * 40], cwd=self.ws, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.state_of(), 'open')
+
     def team_off(self, decision=''):
         cfg = self.ws / 'workspace.yaml'
         cfg.write_text(cfg.read_text() + 'owner_validation: off\n' + (f'decisions:\n  owner_validation: {decision}\n' if decision else ''))

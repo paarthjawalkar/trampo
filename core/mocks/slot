@@ -375,6 +375,8 @@ def code_host(verb, args):
                     raise Refused('the branch rule refuses an author approving their own change')
                 r['approvals'] = sorted({*r['approvals'], who})
             else:
+                if verb == 'merge' and len(args) > 1 and args[1] != line(r)['head']:
+                    raise Refused(f"the review request is at {line(r)['head']}, not {args[1]}: the merge is only at the commit it was approved at")
                 blockers = [f['id'] for f in r['findings'] if f['state'] == 'open' and f['severity'] == 'blocker']
                 failing = [n for n, s in r['checks'].items() if s != 'passed'] if rule['checks'] else []
                 if len(r['approvals']) < rule['approvals'] or failing or blockers:
