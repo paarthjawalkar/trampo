@@ -705,8 +705,9 @@ def worker_reach_why(ws, data, path):
                   and inside(ws, b.get('workspace'))), None)
     if not bound:
         return None
-    box = run.sandbox(ws, item, bound['worktree'], bound.get('hosts') or [])['filesystem']['allowWrite']
-    if any(inside(path, os.path.expanduser(top)) for top in box):
+    box = run.sandbox(ws, item, bound['worktree'], bound.get('hosts') or [])['filesystem']
+    if any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
+            not any(inside(path, os.path.expanduser(top)) for top in box['denyWrite']):
         return None
     return (f'{path} is outside what its sandbox allows the worker on {item} to write: its worktree, sessions/{item}/ and '
             'the folders under run: writable_dirs. Write there, or park with what you needed to write')

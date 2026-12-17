@@ -515,7 +515,7 @@ def sandbox(ws, item, tree, hosts=()):
     box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
            'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state),
                                          *writable_dirs(cfg, keys)],
-                          'denyWrite': ['~/.ssh', str(state / 'ask'), *keys], 'denyRead': keys},
+                          'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), *keys], 'denyRead': keys},
            'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
     sockets = [os.path.expanduser(s) for s in common.listed(cfg, 'unix_sockets')]
     if sockets:
@@ -654,7 +654,9 @@ def dispatch(run, item, brief, worktree):
     work.mkdir(parents=True, exist_ok=True)
     (run.ws / 'sessions' / item).mkdir(parents=True, exist_ok=True)
     record = (run.ws / 'sessions' / item).resolve()
-    told = keep_item(run.ws, item, item_text(run.ws, item))
+    told, why = keep_item(run.ws, item, item_text(run.ws, item))
+    if not told:
+        print(f'{item}: the worker gets no copy of its item, because {why}: put what it needs in the brief', file=sys.stderr)
     (work / f'{item}.settings.json').write_text(json.dumps(settings(run.ws, item, tree, hosts, ports, controller), indent=1), encoding='utf-8')
     goal = (f'/goal Read {Path(brief).resolve()} as a file and do what it says. Done when the end state under "Done when" in '
             'that file is stated in this conversation with its evidence, or a clean park is stated: what is missing, who owns '
@@ -685,7 +687,8 @@ def item_text(ws, item):
         return None
     row = rows[0]
     approvers = common.listed(approval.approved_config(ws), 'approvers')
-    said = [c for c in row.get('comments') or [] if isinstance(c, dict)]
+    given = row.get('comments')
+    said = [c for c in given if isinstance(c, dict)] if isinstance(given, list) else []
     kept = [c for c in said if any(common.same(str(c.get('by') or ''), a) for a in approvers)]
     out = [f"# {item}: {row.get('title') or ''}".rstrip(), '', str(row.get('body') or '').strip()]
     if kept:
@@ -696,13 +699,13 @@ def item_text(ws, item):
 
 
 def keep_item(ws, item, text):
-    """Writes the item's text where its worker reads it, or removes an earlier copy when there is none, and says whether a
-    copy is there. The worker can write the folder, so it is opened without following a link and the file written only
-    when it is a regular file with one name. It is never committed: an item can say more than the workspace may share."""
+    """Writes the item's text where its worker reads it, or removes an earlier copy when there is none: (whether a copy is
+    there, why not). No worker may write the folder, and it is still opened without following a link and the file written
+    only when it is a regular file with one name. It is never committed: an item can say more than the workspace may share."""
     try:
-        fd = walked(Path(ws), ITEM_FOLDER, make=True)
-    except OSError:
-        return False
+        fd = walked(Path(ws).resolve(), ITEM_FOLDER, make=True)
+    except OSError as e:
+        return False, f'its folder .trampo/state/items could not be opened ({e.strerror})'
     name = f'{item}.md'
     try:
         if text is None:
@@ -710,17 +713,17 @@ def keep_item(ws, item, text):
                 os.unlink(name, dir_fd=fd)
             except FileNotFoundError:
                 pass
-            return False
+            return False, 'the tracker slot gave no row for it'
         f = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=fd)
-        with os.fdopen(f, 'w', encoding='utf-8') as held:
+        with os.fdopen(f, 'w', encoding='utf-8', errors='replace') as held:
             st = os.fstat(f)
             if not (stat.S_ISREG(st.st_mode) and st.st_nlink == 1):
-                return False
+                return False, f'.trampo/state/items/{name} is not a regular file with one name'
             held.truncate(0)
             held.write(text)
-        return True
-    except OSError:
-        return False
+        return True, None
+    except OSError as e:
+        return False, f'.trampo/state/items/{name} could not be written ({e.strerror})'
     finally:
         os.close(fd)
 

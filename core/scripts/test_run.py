@@ -784,6 +784,23 @@ class ItemText(DispatchWorld):
         self.assertTrue(str(self.item().relative_to(self.ws)).startswith('.trampo/state/'))
         self.assertIn('.trampo/state/', (self.ws / '.gitignore').read_text())
 
+    def test_no_worker_may_write_any_items_copy_by_shell_or_file_tool(self):
+        self.ready()
+        self.go()
+        written = json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())
+        self.assertIn(str(self.item().parent.resolve()), written['sandbox']['filesystem']['denyWrite'])
+        call = {'tool_name': 'Write', 'tool_input': {'file_path': str(self.ws / '.trampo/state/items/W-2.md'), 'content': 'x'},
+                'cwd': str(self.tree), 'session_id': 'w9', 'permission_mode': 'bypassPermissions'}
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: 'W-1'}):
+            self.assertIn('outside what its sandbox', hooks.gate_why(call) or '')
+
+    def test_odd_tracker_text_neither_stops_dispatch_nor_hides_why_a_copy_is_missing(self):
+        with mock.patch.object(run, 'slot_rows', return_value=[{'title': 'x', 'body': '\ud800', 'comments': 5}]):
+            self.assertEqual(run.keep_item(self.ws, 'W-1', run.item_text(self.ws, 'W-1')), (True, None))
+        self.ready()
+        (self.ws / 'slots/tracker').rename(self.ws / 'slots/tracker.off')
+        self.assertIn('the worker gets no copy of its item, because the tracker slot gave no row', self.go())
+
     def test_a_link_planted_where_the_copy_goes_is_never_written_through(self):
         target = Path(self.tmp.name) / 'target.txt'
         target.write_text('kept\n')
@@ -795,7 +812,7 @@ class ItemText(DispatchWorld):
         self.assertNotIn('items/W-1.md', self.goal())
         self.item().unlink()
         os.link(target, self.item())
-        self.assertFalse(run.keep_item(self.ws, 'W-1', 'new\n'))
+        self.assertFalse(run.keep_item(self.ws, 'W-1', 'new\n')[0])
         self.assertEqual(target.read_text(), 'kept\n')
 
     def test_a_tracker_that_cannot_be_read_at_dispatch_removes_an_earlier_copy_and_the_goal_names_none(self):
