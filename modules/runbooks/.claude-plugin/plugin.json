@@ -1,6 +1,6 @@
 {
   "name": "trampo-runbooks",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Trampo part: runbooks, the first load and replay",
   "author": {
     "name": "Trampo maintainers"
