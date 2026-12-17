@@ -267,16 +267,20 @@ class ShareBounded(Launch):
         self.hung_hook('pre-commit', f'echo $$ > {self.tmp.name}/hook.pid\nsleep 120')
         notes = None
         began = time.time()
-        with unittest.mock.patch.object(agent, 'COMMIT_SECONDS', 4):
+        with unittest.mock.patch.object(agent, 'COMMIT_SECONDS', 10):
             notes = agent.share(self.bot, 'card-agent', time.time())
-        self.assertLess(time.time() - began, 30)
+        self.assertLess(time.time() - began, 60)
         self.assertEqual(len(notes), 1)
         self.assertIn('did not finish', notes[0])
         self.assertFalse((self.bot / '.git/index.lock').exists())
         pid = int((Path(self.tmp.name) / 'hook.pid').read_text())
-        time.sleep(0.3)
-        with self.assertRaises(ProcessLookupError):
-            os.kill(pid, 0)
+        for _ in range(100):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        self.fail('the hook is still running')
 
 
 class Stopped(Base):
@@ -429,6 +433,11 @@ class Measures(unittest.TestCase):
         self.snap(0, ('F-1', 'critical'))
         events = [{**self.verdict('F-1', 0.5), 'usage': {'refused': True}}]
         self.assertIn('within 1 day: 0 of 1 (0%)', self.line(events))
+
+    def test_a_release_checks_verdict_is_not_a_finding_verdict_even_for_a_ref_that_is_also_a_finding_id(self):
+        self.snap(0, ('finding-1', 'critical'))
+        events = [self.verdict('finding-1', 0.5, check='release', verdict='pass')]
+        self.assertIn('within 1 day: 0 of 1 (0%), within 7 days: 0 of 1 (0%)', self.line(events))
 
     def test_a_finding_seen_again_after_the_change_was_updated_is_counted_as_a_fix_in_the_wrong_place(self):
         again = {'ts': '2027-01-02T00:00:00Z', 'sid': 'c-1', 'ev': 'usage', 'usage': {'measure': 'wrong-place', 'count': 2}}

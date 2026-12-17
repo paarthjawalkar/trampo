@@ -151,6 +151,19 @@ class Proof(Case):
         self.assertIsNone(self.push())
         self.assertEqual('', self.log())
 
+    def test_a_head_written_in_backticks_matches(self):
+        self.mode()
+        self.commit('app/a.py', 'y = 2\n')
+        self.report(f'## Pass 1, 2026-12-16 01:01 UTC, base abc1234 head `{self.head()[:7]}`', '', 'Verdict: PASS')
+        self.assertIsNone(self.push())
+        self.assertEqual('', self.log())
+
+    def test_push_proof_off_checks_nothing_and_writes_nothing(self):
+        self.mode('hooks:\n  push-proof: off\n')
+        self.commit('app/a.py', 'y = 2\n')
+        self.assertIsNone(self.push())
+        self.assertEqual('', self.log())
+
     def test_a_prefix_shorter_than_seven_does_not_match(self):
         self.mode()
         self.commit('app/a.py', 'y = 2\n')
