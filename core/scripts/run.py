@@ -778,6 +778,10 @@ def publish(run, item):
     return word, notes + [f'{item}: {then}']
 
 
+SEEN_POINT = re.compile(r'(?m)^\W*(Acceptance \d+): *PROVEN\b(.*)$')
+SEEN_EVIDENCE = re.compile(r'Evidence:[^.]*\b(?:screenshot|visible text)\b', re.I)
+
+
 def confirm(run, item):
     """What the close-out checklist still lacks for this item, read from its own records and never re-run."""
     lacks, row = [], run.ledger().get(item, {})
@@ -800,6 +804,16 @@ def confirm(run, item):
         lacks.append('the report names no commit id')
     if re.search(r'\bNOT PROVEN\b', said):
         lacks.append('the report holds an acceptance point marked NOT PROVEN')
+    wrote = {e.get('sid') for e in events if e.get('ev') == 'start' and e.get('subject') == item}
+    for point, rest in SEEN_POINT.findall(said):
+        if not SEEN_EVIDENCE.search(rest):
+            continue
+        by = re.search(r'Seen by: *([\w.-]*\w)', rest)
+        errors = re.search(r'Console errors: *(\d+)', rest)
+        if not by or by.group(1) in wrote:
+            lacks.append(f'{point} was proven only by the session that wrote it')
+        elif not errors or int(errors.group(1)):
+            lacks.append(f'{point} has no console error count of zero')
     if row.get('review'):
         rows = slot_rows(run.ws, 'code-host', 'status', row['review'])
         if rows is None:

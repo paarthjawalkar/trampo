@@ -685,6 +685,21 @@ class Confirm(Case):
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
         self.assertNotIn('no check ran', self.cmd('confirm', 'W-1'))
 
+    def test_a_point_a_person_can_see_needs_a_session_other_than_the_writer(self):
+        report = 'Committed 3f9c2ab on w-1-export.\nAcceptance 1: PROVEN, the CSV downloads. Evidence: the test log.\n'
+        seen = 'Acceptance 2: PROVEN, the export button shows. Evidence: {} sessions/W-1/evidence/a.png. Console errors: {}. Seen by: {}.\n'
+        self.slot('code-host', 'sim-check', self.reviewed(report + seen.format('screenshot', 0, 'w1')), 'build', 'passed')
+        self.assertIn('Acceptance 2 was proven only by the session that wrote it', self.cmd('confirm', 'W-1', status=1))
+        self.assertNotIn('Acceptance 1 was proven', self.cmd('confirm', 'W-1', status=1))
+        report_file = self.ws / 'sessions/W-1/report.md'
+        for text, said in ((seen.format('visible text', 0, 'q1'), None),
+                           (seen.format('screenshot', 2, 'q1'), 'Acceptance 2 has no console error count of zero'),
+                           (seen.format('screenshot', 0, 'q1').replace(' Console errors: 0.', ''), 'Acceptance 2 has no console error count of zero')):
+            report_file.write_text(report + text)
+            out = self.cmd('confirm', 'W-1', status=1 if said else 0)
+            self.assertNotIn('only by the session that wrote it', out)
+            self.assertTrue(said is None or said in out, out)
+
     def test_once_qa_passed_confirm_promotes_the_system_facts_the_worker_staged(self):
         (self.ws / 'runbooks/systems').mkdir(parents=True)
         (self.ws / 'runbooks/systems/billing.md').write_text('---\nbasis: code\n---\n\n# billing\n')
