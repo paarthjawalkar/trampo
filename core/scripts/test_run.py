@@ -353,7 +353,9 @@ class Dispatch2(DispatchWorld):
         self.probes()
         command = self.go()
         written = self.ws / 'sessions/export/workers/W-1.settings.json'
-        self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test', 'TRAMPO_WORKER': 'W-1'})
+        self.assertEqual(json.loads(written.read_text())['env'], {'CLOUD_PROFILE': 'worker-test', 'TRAMPO_WORKER': 'W-1',
+                                                              'XDG_CACHE_HOME': run.worker_cache(self.tree),
+                                                              'PIP_CACHE_DIR': run.worker_cache(self.tree) + '/pip'})
         gate = lambda c: hooks.gate_why({'tool_name': 'Bash', 'tool_input': {'command': c}, 'cwd': str(self.ws), 'session_id': 'c1'})
         self.assertIsNone(gate(command))
         box = json.loads(written.read_text())
@@ -1274,6 +1276,46 @@ class ReviewNamesRepository(Case):
         self.two()
         self.assertIn(self.SAID, slot.merge_refusal(self.ws, ['7']))
         self.assertNotIn(self.SAID, slot.merge_refusal(self.ws, ['code#7']))
+
+
+class Caches(DispatchWorld):
+    def settings(self):
+        return json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())
+
+    def write_as_worker(self, path, item='W-1'):
+        call = {'tool_name': 'Write', 'tool_input': {'file_path': str(path), 'content': 'x'}, 'cwd': str(self.tree),
+                'session_id': 'w9', 'permission_mode': 'bypassPermissions'}
+        with mock.patch.dict(os.environ, {run.WORKER_ENV: item}):
+            return hooks.gate_why(call) or ''
+
+    def test_a_worker_caches_in_its_own_worktrees_git_folder_which_its_sandbox_already_opens(self):
+        self.ready()
+        command = self.go()
+        written = self.settings()
+        gitdir = testenv.sh(self.tree, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip()
+        self.assertEqual(written['env']['XDG_CACHE_HOME'], str(Path(gitdir) / 'trampo-cache'))
+        self.assertIn(gitdir, written['sandbox']['filesystem']['allowWrite'])
+        self.assertNotIn('differs', hooks.settings_why(command.split('--settings ')[1].strip(), self.ws, str(self.ws)) or '')
+        self.assertEqual(self.write_as_worker(Path(gitdir) / 'trampo-cache' / 'uv' / 'x'), '')
+
+    def test_another_workers_cache_is_outside_its_sandbox(self):
+        other = self.repo(Path(self.tmp.name) / 'code2', Path(self.tmp.name) / 'code-w2')
+        theirs = Path(run.worker_cache(other))
+        self.ready()
+        self.go()
+        self.assertIn('outside what its sandbox', self.write_as_worker(theirs / 'uv' / 'x'))
+
+    def test_pip_which_ignores_the_xdg_variable_on_macos_is_pointed_there_too(self):
+        self.ready()
+        self.go()
+        env = self.settings()['env']
+        self.assertEqual(env['PIP_CACHE_DIR'], str(Path(env['XDG_CACHE_HOME']) / 'pip'))
+
+    def test_a_main_checkout_every_worker_on_it_shares_gives_no_cache(self):
+        self.assertIsNone(run.worker_cache(self.code))
+
+    def test_a_folder_git_cannot_name_gives_no_cache(self):
+        self.assertIsNone(run.worker_cache(Path(self.tmp.name)))
 
 
 if __name__ == '__main__':
