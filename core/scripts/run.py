@@ -41,6 +41,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import textwrap
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -689,7 +690,7 @@ ITEM_FOLDER = ('.trampo', 'state', 'items')
 def item_text(ws, item):
     """The item as the tracker reads it, for a worker whose sandbox cannot reach the tracker, or None when the slot gives no
     row. Only approvers' comments are copied: anyone who can comment could otherwise put text before a worker that asks
-    no one."""
+    no one. The tracker's text is indented under the copy's own lines, so none of it can pass for an approver's comment."""
     rows = slot_rows(ws, 'tracker', 'read', item)
     if not rows:
         return None
@@ -698,9 +699,11 @@ def item_text(ws, item):
     given = row.get('comments')
     said = [c for c in given if isinstance(c, dict)] if isinstance(given, list) else []
     kept = [c for c in said if any(common.same(str(c.get('by') or ''), a) for a in approvers)]
-    out = [f"# {item}: {row.get('title') or ''}".rstrip(), '', str(row.get('body') or '').strip()]
+    title = ' '.join(str(row.get('title') or '').split())
+    out = [f'# {item}: {title}'.rstrip(), '', textwrap.indent(str(row.get('body') or '').strip(), '    ')]
     if kept:
-        out += ['', "## Approvers' comments"] + [f"- {c.get('by')} {c.get('at') or ''}: {c.get('text') or ''}" for c in kept]
+        out += ['', "## Approvers' comments"] + [
+            f"- {c.get('by')} {c.get('at') or ''}: {str(c.get('text') or '').strip()}".replace('\n', '\n    ') for c in kept]
     if len(said) > len(kept):
         out += ['', f'{len(said) - len(kept)} comment(s) by people who are not approvers left out.']
     return '\n'.join(out).rstrip() + '\n'
