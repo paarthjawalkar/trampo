@@ -836,16 +836,24 @@ def now_stamp():
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
 
+STAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z')
+SESSION_ID = re.compile(r'[\w.-]{0,128}')
+
+
 def worker_stops(ws, items, since):
     """(item, stamp, session) for each item whose worker's turn ended after `since`, read from the marks the Stop hook
-    leaves in the machine's state folder."""
+    leaves in the machine's state folder. A worker can write that folder, so a mark not in the hook's own shape is not
+    read: its text would reach the controller as if the hook had said it."""
     out = []
     for item in items:
         try:
             mark = json.loads((common.state_dir(ws) / f'worker-stop.{item}').read_text(encoding='utf-8'))
         except (OSError, ValueError):
             continue
-        if isinstance(mark, dict) and str(mark.get('at', '')) > since:
+        if not (isinstance(mark, dict) and isinstance(mark.get('at'), str) and STAMP.fullmatch(mark['at'])
+                and isinstance(mark.get('session', ''), str) and SESSION_ID.fullmatch(mark.get('session', ''))):
+            continue
+        if mark['at'] > since:
             out.append((item, mark['at'], mark.get('session', '')))
     return out
 
@@ -918,6 +926,8 @@ def main(argv=None):
             print('\n'.join(lacks) if lacks else f'{a.item}: every row of the close-out checklist is there')
             return 1 if lacks else 0
         elif a.cmd == 'wait':
+            if a.since and not STAMP.fullmatch(a.since):
+                raise Refused(f'--since takes a time as wait prints it, such as {now_stamp()}')
             print('\n'.join(wait(run, a.since or now_stamp(), a.minutes)))
         elif a.cmd == 'follow':
             print('\n'.join(follow(run)) or 'the tracker already agrees with the phase log')
