@@ -32,6 +32,10 @@ flowchart LR
 
 Approving is not a verb of the code-host slot: a person does it. `merge` is optional and runs only on an approver's yes naming the review request and its head commit ("Yes, merge <review> at <head>"); a person merging on the code host stays allowed, and the run records either.
 
+With more than one repository under `repositories:`, an adapter receives `<repository>#<number>` on every code-host
+verb that takes a review, the repository a declared one's short name (the last part of its folder or address, without
+`.git`). `run.py write` refuses a bare id there, `run.py confirm` lists one already recorded, and a merge of one is refused.
+
 A workspace uses only the slots the core and the parts of its modes declare in their `module.md`, each needed or
 optional, and the team's own. A team with no code host never has a code-host slot copied, called or warned on.
 
