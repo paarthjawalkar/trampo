@@ -41,8 +41,7 @@ def names(ws):
         if remote:
             found.append((remote.group(1), '<repo>'))
             found += [(seg, '<repo>') for seg in remote.group(2).strip('/').split('/')[:-1]]
-        leaf = re.split(r'[/\\:]', r.rstrip('/\\'))[-1].removesuffix('.git')
-        found.append((leaf, '<repo>'))
+        found.append((common.repository_name(r), '<repo>'))
     people = common.listed(cfg, 'approvers') + [common.identity(ws)]
     for p in people:
         found.append((p, '<person>'))

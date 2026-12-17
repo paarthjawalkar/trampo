@@ -78,13 +78,32 @@ END = r'''["']?(?=$|[\s;&|)])'''
 TOKEN = r'''["']?[^\s;&|<>"']*'''
 
 
+def uncommented(seg):
+    """The segment up to its comment. A shell starts one only at a # that begins a word outside quotes, so a # inside a
+    word (a review id such as repo#7, or $#) is part of the word."""
+    quote, prev, escaped = None, ' ', False
+    for i, ch in enumerate(seg):
+        if escaped:
+            escaped, ch = False, 'x'
+        elif ch == '\\' and quote != "'":
+            escaped = True
+        elif quote:
+            quote = None if ch == quote else quote
+        elif ch in '"\'':
+            quote = ch
+        elif ch == '#' and prev.isspace():
+            return seg[:i]
+        prev = ch
+    return seg
+
+
 def words(cmd):
     """The command as the arguments of each part, with the comments dropped: what a command line says it runs on, as
     opposed to every character in it."""
     out = []
     for seg in segments(cmd):
         try:
-            toks = shlex.split(seg, comments=True)
+            toks = shlex.split(uncommented(seg))
         except ValueError:
             toks = []
             for t in seg.split():

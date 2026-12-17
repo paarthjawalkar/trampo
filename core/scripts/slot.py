@@ -395,6 +395,9 @@ def merge_check(ws, args):
     if len(args) != 1 or not FINDING_ID.fullmatch(args[0]):
         return 'merge needs one review request id of at most 80 letters, digits and _#.:-, never an option or a path', None, None
     review = args[0]
+    unnamed = common.review_unnamed(approval.approved_config(ws), review)
+    if unnamed:
+        return f'merge of {review}: {unnamed}. Nothing was merged', None, None
     given = event.merge_yes(ws, review)
     if given is None:
         return (f"merge needs an approver's yes naming the review request {review} that no merge has used yet: they type it in a "

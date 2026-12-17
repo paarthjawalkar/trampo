@@ -149,6 +149,67 @@ class Publish(test_run.Case):
         self.assertEqual(outward.locks(self.ws), [])
 
 
+class PublishNamesRepository(test_run.Case):
+    """With more than one repository, the publish program is told the item's repository and prints <repository>#<number>."""
+    SAID = 'name the repository: <repository>#<number>'
+
+    def setUp(self):
+        super().setUp()
+        self.cmd('plan', 'W-1')
+        self.top = Path(self.tmp.name)
+        programs(self.ws, self.top)
+        self.team(TEAM)
+        self.addCleanup(shutil.rmtree, common.config_dir() / 'locks', True)
+        hand(self.ws, 'W-1', 'aaa1111')
+
+    def prints(self, last):
+        f = self.ws / 'agents/publish.sh'
+        f.write_text(f'#!/bin/sh\necho "$*" >> {self.top}/published\necho "{last}"\n')
+
+    def two(self):
+        cfg = self.ws / 'workspace.yaml'
+        line = f'  - {self.code.resolve()}\n'
+        cfg.write_text(cfg.read_text().replace(line, line + '  - git@host.invalid:team/docs.git\n'))
+
+    def review(self):
+        return run.Run(self.ws, 'export').ledger()['W-1']['review']
+
+    def test_the_program_is_given_the_repository_the_items_work_area_names(self):
+        self.two()
+        area(self.ws, 'W-1', 'docs\n- guides\n')
+        self.prints('$4#7')
+        self.assertIn('docs#7', self.cmd('publish', 'W-1'))
+        self.assertEqual(lines(self.top / 'published'), ['-- W-1 aaa1111 docs'])
+        self.assertEqual(self.review(), 'docs#7')
+
+    def test_an_id_printed_without_a_repository_name_is_not_recorded_and_the_item_is_told(self):
+        self.two()
+        area(self.ws, 'W-1', 'code\n')
+        self.prints('7')
+        told = f'the publish program printed 7: {self.SAID}'
+        self.assertIn(told, self.cmd('publish', 'W-1', status=1))
+        self.assertIn(told, (self.ws / 'sessions/W-1/outward.md').read_text())
+        self.assertEqual(self.review(), '')
+        self.prints('code#7')
+        self.cmd('publish', 'W-1')
+        self.assertEqual(self.review(), 'code#7')
+        self.assertEqual(lines(self.top / 'published'), ['-- W-1 aaa1111 code'] * 2)
+
+    def test_an_item_with_no_work_area_or_one_naming_no_declared_repository_is_not_published(self):
+        self.two()
+        self.prints('code#7')
+        self.assertIn('names no repository', self.cmd('publish', 'W-1', status=1))
+        area(self.ws, 'W-1', 'site\n')
+        self.assertIn('site, which is not a repository the team declares', self.cmd('publish', 'W-1', status=1))
+        self.assertEqual(lines(self.top / 'published'), [])
+        self.assertEqual(self.review(), '')
+
+    def test_with_one_repository_the_program_is_given_the_item_and_the_commit_and_a_bare_id_is_fine(self):
+        self.prints('7')
+        self.cmd('publish', 'W-1')
+        self.assertEqual(lines(self.top / 'published'), ['-- W-1 aaa1111'])
+        self.assertEqual(self.review(), '7')
+
 class Card(test_agent.World):
     """The agent's side: the tick does every outward act from the worker's files, and its card workers deploy one at a time."""
 
