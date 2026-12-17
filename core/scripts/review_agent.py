@@ -144,32 +144,42 @@ def line_key(text):
     return hashlib.sha1(review_check.norm(text).encode('utf-8')).hexdigest()[:10]
 
 
+def cited(rec, f):
+    """The line keys of the lines a finding cites, from line to end_line, as the worktree holds them."""
+    lines = review_check.held_lines(rec['tree'], f['path'])
+    return [line_key(l) for l in lines[f['line'] - 1:int(f.get('end_line') or f['line'])]] if lines else []
+
+
 def snapshot(rec):
-    """{path: line keys} of the files a change touches, as the worktree holds them at the head just reviewed."""
+    """{path: line keys in file order} of the files a change touches, as the worktree holds them at the head just reviewed."""
     out, room = {}, SNAP_LINES
     for path in rec.pop('paths', []):
         lines = review_check.held_lines(rec['tree'], path)
         if lines is not None and len(lines) <= room:
-            out[path], room = sorted({line_key(l) for l in lines}), room - len(lines)
+            out[path], room = [line_key(l) for l in lines], room - len(lines)
     return out
 
 
+def holds(file_keys, keys):
+    return bool(keys) and any(file_keys[k:k + len(keys)] == keys for k in range(len(file_keys) - len(keys) + 1))
+
+
 def earliest_same(rec, spot):
-    """The first earlier reported head whose copy of the cited file holds the cited line as it reads now, or None."""
+    """The first earlier reported head whose copy of the cited file holds the cited lines, in a row, as they read now, or None."""
     for head, files in rec.get('snaps', {}).items():
-        if head != rec.get('head') and line_key(spot['quote']) in files.get(spot['path'], ()):
+        if head != rec.get('head') and holds(files.get(spot['path'], []), spot.get('keys') or []):
             return head
 
 
 def fixed_by_later_head(rec, text):
-    """Whether a later head than the one a finding was posted at no longer holds the line it quotes. Unknown, so no, when
-    the head, the worktree, the file or the quote is not there to compare."""
+    """Whether a later head than the one a finding was posted at no longer holds the lines it cites, in a row. Unknown, so no,
+    when the head, the worktree, the file or the lines are not there to compare."""
     spot = SPOT.search(text)
     p = rec.get('posted', {}).get(spot[0].strip('() ')) if spot else None
-    if not p or not p.get('quote') or not p.get('head') or not rec.get('head') or p['head'] == rec['head'] or not rec.get('tree'):
+    if not p or not p.get('keys') or not p.get('head') or not rec.get('head') or p['head'] == rec['head'] or not rec.get('tree'):
         return False
     lines = review_check.held_lines(rec['tree'], p['path'])
-    return lines is not None and review_check.norm(p['quote']) not in {review_check.norm(l) for l in lines}
+    return lines is not None and not holds([line_key(l) for l in lines], p['keys'])
 
 
 def lesson(ws, rec, finding, why, now):
@@ -390,7 +400,8 @@ def checked(ws, rec, findings, diff, labels, now, hold=False):
                   f"{shown(f.get('body'), 1200)} ({shown(f.get('path'), 160)}:{f['line']})" for f in kept] + found
     rec['paths'] = sorted(review_check.changed(diff))
     remember = {f"{f['path']}:{f['line']}": {'path': f['path'], 'line': f['line'], 'category': f.get('category'),
-                                             'quote': f.get('evidence_quote', ''), 'head': rec.get('head')} for f in kept}
+                                             'quote': f.get('evidence_quote', ''), 'head': rec.get('head'), 'keys': cited(rec, f)}
+                for f in kept}
     return summary, paragraphs, remember, files
 
 
@@ -496,7 +507,7 @@ def report(ws, name, ref, said, pool, recs, now):
         else:
             posted = rec.setdefault('posted', {})
             for key, spot in remember.items():
-                earlier = earliest_same(rec, spot) if key not in posted and spot['quote'] else None
+                earlier = earliest_same(rec, spot) if key not in posted else None
                 spot.update({'missed': earlier} if earlier else {})
             posted.update(remember)
             if rec.get('head'):

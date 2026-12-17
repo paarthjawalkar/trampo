@@ -82,6 +82,46 @@ class Labels(ReviewAgentWorld):
         self.go()
         self.assertEqual(self.outcomes(), [])
 
+    def two_lines(self, second='line 12'):
+        return self.finding(end_line=12, evidence_quote=f'line 11\n{second}')
+
+    def test_a_two_line_finding_unchanged_at_a_later_head_stays_posted(self):
+        self.go()
+        ref = self.changes[0]
+        self.reviewed(ref, self.two_lines())
+        self.go()
+        self.later_head(ref, {30: 'line thirty, rewritten'})
+        self.assertEqual(self.outcomes(), [])
+
+    def test_a_two_line_finding_with_one_line_edited_at_a_later_head_is_fixed(self):
+        self.go()
+        ref = self.changes[0]
+        self.reviewed(ref, self.two_lines())
+        self.go()
+        self.later_head(ref, {12: 'line twelve, rewritten'})
+        self.assertEqual([v for v, _, _ in self.outcomes()], ['fixed'])
+
+    def test_a_two_line_finding_first_posted_at_a_later_head_on_unchanged_lines_is_a_miss(self):
+        self.go()
+        ref = self.changes[0]
+        self.reviewed(ref, self.finding(line=20, title='The date is read twice'))
+        first = self.commits(ref)[1]
+        self.go()
+        self.later_head(ref)
+        self.reviewed(ref, self.two_lines())
+        self.go()
+        self.assertEqual([(v, n) for v, _, n in self.outcomes()], [('missed', first)])
+
+    def test_a_two_line_finding_first_posted_at_a_later_head_on_changed_lines_is_not_a_miss(self):
+        self.go()
+        ref = self.changes[0]
+        self.reviewed(ref, self.finding(line=20, title='The date is read twice'))
+        self.go()
+        self.later_head(ref, {12: 'line twelve, rewritten'})
+        self.reviewed(ref, self.two_lines('line twelve, rewritten'))
+        self.go()
+        self.assertEqual(self.outcomes(), [])
+
 
 class Precision(unittest.TestCase):
     def setUp(self):
