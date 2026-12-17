@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-17
+
 ### Added
 - A worker dispatched to a linked worktree caches in `trampo-cache/` in that worktree's own git folder, with `XDG_CACHE_HOME` and `PIP_CACHE_DIR` set there. uv and pip were refused on the home folder's cache, and every worker redirected them by hand. The sandbox already opened that folder to the worker, so nothing new is opened. (new)
 - The review agent labels what became of each finding it posted: `fixed` when a later head of the same review no longer holds the line the finding quotes (the finding's own line, read in the worktree the launch program made for that head), `accepted-risk` when a person replies `accept risk <id>: <reason>` (a reply with no reason decides nothing), and `missed` when a finding is first posted at a later head on a line unchanged since an earlier head the review was reported at, with the earlier head in the event's note. A finding a person already decided keeps that label.
