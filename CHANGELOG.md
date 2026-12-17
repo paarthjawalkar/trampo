@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+- A staged copy of the runbooks index (`sessions/<item>/runbooks/README.md`, any case) is refused and told once, as a file that is not a system. Before, the promotion created `runbooks/systems/README.md` from it.
+
 ## [0.9.2] - 2026-12-17
 
 ### Added
