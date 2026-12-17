@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -189,3 +190,42 @@ class Appends(Case):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RefusedWorktree(Case):
+    """A sandbox can allow the temporary folder and the state write but refuse `git worktree add`."""
+
+    def refuse_worktree(self):
+        real = sync.out
+
+        def out(cwd, *args):
+            if args[:2] == ('worktree', 'add'):
+                raise sync.Stop(1, 'git worktree add failed')
+            return real(cwd, *args)
+        return unittest.mock.patch.object(sync, 'out', out)
+
+    def test_a_refused_worktree_leaves_no_waiting_replay(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        made = []
+        real_mkdtemp = tempfile.mkdtemp
+
+        def mkdtemp(*a, **k):
+            made.append(Path(real_mkdtemp(*a, **k)))
+            return str(made[-1])
+        with self.refuse_worktree(), unittest.mock.patch.object(sync.tempfile, 'mkdtemp', mkdtemp):
+            code, _ = self.sync()
+        self.assertNotEqual(code, 0)
+        self.assertFalse(any(p.exists() for p in made))
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('already waiting', text)
+        self.assertTrue(self.level())
+
+    def test_a_recorded_replay_in_an_empty_folder_is_cleared(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        empty = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        common = Path(testenv.sh(self.ws, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
+        (common / sync.NAME).write_text(f'worktree={empty}\nhead={self.rev("HEAD")}\n')
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        self.assertTrue(self.level())

@@ -367,7 +367,7 @@ class Sync:
         self.restore_carried()
 
     def start_replay(self):
-        if self.w and not self.w.is_dir():
+        if self.w and not (self.w / '.git').exists():
             gone = self.w
             self.remove_worktree()
             say(f'cleared the record of a replay whose worktree is gone: {gone}')
@@ -385,7 +385,11 @@ class Sync:
         self.w = Path(tempfile.mkdtemp(prefix=f'{NAME}.'))
         self.state.write_text(f'worktree={self.w}\nhead={self.start}\n')
         # a full checkout per sync fills the disk on a large workspace: only the paths the local commits touch are needed
-        out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(self.w), self.origin)
+        try:
+            out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(self.w), self.origin)
+        except Stop:
+            self.remove_worktree()
+            raise
         paths = sorted({'/' + p for c in self.local if ok(self.ws, 'rev-parse', '-q', '--verify', f'{c}~1')
                         for p in out(self.ws, 'diff', '--name-only', '--no-renames', f'{c}~1', c).splitlines()})
         subprocess.run(['git', '-C', str(self.w), 'sparse-checkout', 'set', '--no-cone', '--stdin'], input='\n'.join(paths) + '\n',
