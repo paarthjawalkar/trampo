@@ -339,7 +339,7 @@ NOBODY = ('nobody yet. A new workspace gets its approvers and its other control 
           'person to edit the file or type a command')
 
 
-def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=()):
+def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=(), accept=None):
     """(None, by, via, ref, proof) when an approver's latest word on this subject is a yes, else (why, None, None, None, {}).
     The proof ties the line the hook writes to the message it read, so that line cannot stand alone. `also` are other
     names the subject was shown under, read only in the messages typed from number `since` on."""
@@ -367,6 +367,8 @@ def decide(ws, key, transcript, text='', cfg=None, also=(), since=0, action=()):
     except (OSError, ValueError, StopIteration):
         why = f'reply {rid} could not be read from the bridge records'
     last = sorted(said, key=lambda t: t['at'])[-1] if said else None
+    if last and last['yes'] and not why and accept:
+        why = accept(str(last['text']))
     if last and last['yes'] and not why:
         proof = {'msg_sha': sha(str(last['text'])), 'msg_at': last.get('stamp')} if last['via'] == 'typed' else {}
         return None, last['who'], last['via'], last.get('ref'), proof

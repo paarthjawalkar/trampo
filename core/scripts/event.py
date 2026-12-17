@@ -41,6 +41,7 @@ KINDS = ('adhoc', 'card', 'triage', 'run', 'review', 'monitor')
 EVS = ('start', 'touch', 'block', 'clear', 'spawn', 'end', 'usage', 'wrong', 'finding')
 # Written only by the code that checks them: the gate hook records a person's yes, the journal its own writes
 OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", 'write': 'event.py journal', 'remove': 'event.py journal',
+              'spend': 'slot.py, when a merge uses an approver\'s yes',
               'settle': 'the rule book, when an approved rule settles findings or a rule runs dry (findings_rules.py)'}
 # `untagged` is what the prompt hook writes before the close gives a touch its cause
 CAUSES = ('criteria', 'direction', 'verification', 'tooling', 'collision', 'approval-gate', 'prompt', 'intake', 'other', 'untagged')
@@ -287,30 +288,27 @@ def approver_of(ws, gate, key):
     return given[-1].get('by') if given else None
 
 
-MERGE_MEASURE = 'merge'
-
-
 def merge_yes(ws, review):
     """The newest approver's yes to merging this review request that no merge has used, or None. It carries the head commit
     the approver saw."""
-    spent = {e['usage'].get('approval') for e in load_events(ws)[0]
-             if e.get('ev') == 'usage' and isinstance(e.get('usage'), dict) and e['usage'].get('measure') == MERGE_MEASURE}
+    spent = {e.get('approval') for e in load_events(ws)[0] if e.get('ev') == 'spend' and e.get('key') == review}
     left = [e for e in approvals_of(ws, MERGE_GATE, review) if e.get('event_id') not in spent]
     return left[-1] if left else None
 
 
-def spent_merge_approver(ws, review):
-    """The approver whose yes a merge of this review request used, or None."""
-    spent = [e['usage'].get('approval') for e in load_events(ws)[0] if e.get('ev') == 'usage' and isinstance(e.get('usage'), dict)
-             and e['usage'].get('measure') == MERGE_MEASURE and e.get('refs') == [review]]
-    by = [e.get('by') for e in approvals_of(ws, MERGE_GATE, review) if e.get('event_id') in spent]
+def spent_merge_approver(ws, review, head):
+    """The approver whose yes a merge of this review request used, or None: the spend must be at the head the yes was given
+    at and at the head the code host reports now."""
+    spent = [e for e in load_events(ws)[0] if e.get('ev') == 'spend' and e.get('key') == review and e.get('head') == head]
+    by = [y.get('by') for y in approvals_of(ws, MERGE_GATE, review)
+          if y.get('head') == head and any(e.get('approval') == y.get('event_id') for e in spent)]
     return by[-1] if by else None
 
 
 def spend_merge_yes(ws, given, head):
-    """A merge used this yes: it never opens another one."""
-    return common.append(ws, given['sid'], {'ev': 'usage', 'kind': 'run', 'refs': [given['key']],
-                                            'usage': {'measure': MERGE_MEASURE, 'step': 'spent', 'approval': given['event_id'], 'head': head}})
+    """A merge used this yes: it never opens another one. Only the slot runner writes it."""
+    return common.append(ws, given['sid'], {'ev': 'spend', 'kind': 'run', 'gate': MERGE_GATE, 'key': given['key'],
+                                            'approval': given['event_id'], 'head': head})
 
 
 def skip_approved(ws, subject):

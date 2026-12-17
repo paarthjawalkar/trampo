@@ -119,7 +119,8 @@ def ask(ws, data, gate, key, text, **fields):
     """None when an approver's latest word on `key` is a yes, else why not. The yes is recorded with the proof that ties it
     to the message or bridge reply read here: only this hook writes an approve line, and nothing else counts one."""
     also, since, action, used = fields.pop('also', ()), fields.pop('since', 0), fields.pop('action', ()), fields.pop('used', ())
-    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, also=also, since=since, action=action)
+    accept = fields.pop('accept', None)
+    why, by, via, ref, proof = approval.decide(ws, key, transcript_of(data), text, also=also, since=since, action=action, accept=accept)
     if not why and (proof.get('msg_sha') in used or ref in used):
         why = (f'that yes for {key} was already used, or given at another state of it: an approver types a new yes naming {key} '
                'for what it is now')
@@ -467,6 +468,9 @@ def skip_close_why(ws, data, cmd):
     return None
 
 
+HEAD_WORDS = 12
+
+
 def review_yes_why(ws, data, cmd):
     """`run.py validate <review>` and `slot.py <workspace> code-host merge <review>`: why no approver's yes naming that review
     request is on record yet, or None once it is. The yes is recorded here from the approver's own words, like any other.
@@ -491,16 +495,15 @@ def review_yes_why(ws, data, cmd):
             given = event.merge_yes(ws, key)
             if given and given.get('head') == head:
                 continue
-            words = f'Yes, merge {key} at {head[:12]}'
-            said, _, _, _, _ = approval.decide(ws, key, transcript_of(data), cmd)
-            if said:
-                return f'{gate}: {said}'
-            latest = [t for t in approval.typed(transcript_of(data)) if approval.verdict(t['text'], key)][-1:]
-            named = {m for m in re.findall(r'(?<![0-9a-fA-F])[0-9a-fA-F]{7,40}(?![0-9a-fA-F])', latest[0]['text'])} if latest else set()
-            if not any(head.lower().startswith(m.lower()) for m in named):
-                return (f'{gate}: a merge yes names the head commit it is given at, at least 7 characters of it, so that nobody '
+            words = f'Yes, merge {key} at {head[:HEAD_WORDS]}'
+
+            def accept(said, head=head, key=key, words=words):
+                named = re.findall(r'(?<![0-9a-fA-F])[0-9a-fA-F]{%d,64}(?![0-9a-fA-F])' % HEAD_WORDS, said)
+                if any(head.lower().startswith(m.lower()) for m in named):
+                    return None
+                return (f'a merge yes names the head commit it is given at, at least {HEAD_WORDS} characters of it, so that nobody '
                         f'approves a commit pushed after they looked. {key} is at {head} now: an approver types, for example, "{words}"')
-            fields = {'head': head, 'used': {x for e in event.approvals_of(ws, gate, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
+            fields = {'accept': accept, 'head': head, 'used': {x for e in event.approvals_of(ws, gate, key) for x in (e.get('msg_sha'), e.get('ref')) if x}}
         else:
             continue
         why = ask(ws, data, gate, key, cmd, **fields)

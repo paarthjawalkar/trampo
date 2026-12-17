@@ -1151,6 +1151,45 @@ class OwnerValidation(Case):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(self.state_of(), 'open')
 
+    def merge_events(self):
+        return [e for e in common.load_events(self.ws)[0] if e.get('gate') == event.MERGE_GATE]
+
+    def test_a_bridge_yes_that_is_the_one_decide_accepts_must_itself_name_the_head(self):
+        asks = self.ws / '.trampo/state/ask/desk.jsonl'
+        asks.parent.mkdir(parents=True, exist_ok=True)
+        asks.write_text(''.join(json.dumps(e) + '\n' for e in (
+            {'ev': 'ask', 'key': 'q1', 'subject': self.ref, 'options': [['a', 'Yes, merge it'], ['b', 'No, hold it']]},
+            {'ev': 'answer', 'id': '17', 'key': 'q1', 'by': 'Robin Vale', 'text': 'yes', 'at': '2030-01-05T10:00:00Z'})))
+        said = self.says(self.merge_call() + ' # ask-yes 17', ('human', self.words()))
+        self.assertIn(f'at {self.head()[:12]}', said)
+        self.assertEqual(self.merge_events(), [])
+        self.assertEqual(self.merge_slot()[0], 2)
+
+    def test_a_short_prefix_of_the_head_records_nothing_and_the_refusal_asks_for_twelve(self):
+        said = self.says(self.merge_call(), ('human', f'Yes, merge {self.ref} at {self.head()[:7]}.'))
+        self.assertIn('at least 12', said)
+        self.assertIn(self.head()[:12], said)
+        self.assertEqual(self.merge_events(), [])
+        self.assertIsNone(self.says(self.merge_call(), ('human', f'Yes, merge {self.ref} at {self.head()}.')))
+        self.assertEqual(self.merge_slot()[0], 0)
+
+    def test_the_spend_of_a_yes_is_an_event_only_the_slot_runner_writes(self):
+        self.assertIn('spend', event.OWN_WRITER)
+        with self.assertRaises(SystemExit) as said:
+            event.main(['emit', '--ws', str(self.ws), '--sid', self.sitting, '--kind', 'adhoc', '--ev', 'spend'])
+        self.assertIn('never written by hand', str(said.exception.code))
+
+    def test_a_forged_spend_or_one_at_another_head_names_nobody(self):
+        self.at_ready_for_release()
+        self.assertIsNone(self.says(self.merge_call(), ('human', self.words())))
+        given = event.merge_yes(self.ws, self.ref)
+        common.append(self.ws, given['sid'], {'ev': 'spend', 'gate': event.MERGE_GATE, 'key': self.ref, 'approval': given['event_id'],
+                                              'head': '0' * 40})
+        self.slot('code-host', 'sim-merge', self.ref)
+        self.assertIsNone(event.spent_merge_approver(self.ws, self.ref, self.head()))
+        self.cmd('state')
+        self.assertIn('by a person', (self.ws / 'sessions/export/phase-log.md').read_text())
+
     def team_off(self, decision=''):
         cfg = self.ws / 'workspace.yaml'
         cfg.write_text(cfg.read_text() + 'owner_validation: off\n' + (f'decisions:\n  owner_validation: {decision}\n' if decision else ''))
