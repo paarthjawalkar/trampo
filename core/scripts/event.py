@@ -653,6 +653,83 @@ def green_line(events, since=None, until=None):
             f"{f'worker cost per item median ${statistics.median(cost.values()):.2f}' if cost else 'worker cost: no prices set'}, {bar}")
 
 
+FINDINGS = Path('memory') / 'review' / 'findings.md'
+
+
+def item_moves(ws):
+    """{item: [(at, to)]} from every run's phase log, in time order. A worker may write sessions/<item>/, so a folder named
+    after an item of any run is never read as a run."""
+    import run
+    runs = []
+    for f in sorted((Path(ws) / 'sessions').glob('*/run-ledger.md')):
+        try:
+            runs.append(run.Run(ws, f.parent.name))
+        except run.Refused:
+            continue
+    items = {i.casefold() for r in runs for i in r.ledger()}
+    got = {}
+    for r in runs:
+        if r.name.casefold() not in items:
+            for at, item, _, to, _ in r.moves():
+                got.setdefault(item, []).append((at, to))
+    return {i: sorted(m, key=lambda m: m[0]) for i, m in got.items()}
+
+
+def pushes(moves):
+    """How many times the item entered the stretch from Review request on, out of a phase before it, Open or Abandoned. A
+    parked item comes back where it was, so parking is not a push."""
+    import run
+    count, before = 0, True
+    for _, to in moves:
+        if to in run.LADDER:
+            past = run.LADDER.index(to) >= run.BACK_FROM
+            count += past and before
+            before = not past
+        elif to != 'parked':
+            before = True
+    return count
+
+
+def escapes(ws, items):
+    """(Counter of class, how many had no known severity) of the rows of memory/review/findings.md on these items that the
+    self review did not catch and whose severity ranks critical or high. A severity the scale does not know ranks critical."""
+    import review_check
+    f = Path(ws) / FINDINGS
+    lines = f.read_text(encoding='utf-8').splitlines() if f.is_file() else []
+    cells = [[c.strip() for c in l.strip().strip('|').split('|')] for l in lines if l.startswith('|')]
+    head = next((c for c in cells if 'Class' in c), None)
+    if not head:
+        return Counter(), 0
+    table, got, unknown = severity.table(ws, review_check.CODE), Counter(), 0
+    for row in cells[cells.index(head) + 1:]:
+        r = dict(zip(head, row))
+        if r.get('Item') not in items or not r.get('Caught by the self review', '').casefold().startswith('no'):
+            continue
+        unranked = set()
+        if severity.rank(r.get('Severity', ''), table, unranked) < 2:
+            got[r.get('Class') or 'no class'] += 1
+            unknown += bool(unranked)
+    return got, unknown
+
+
+def review_line(ws, since=None, until=None):
+    """The review measure, per item that reached Ready for release in the window, counted once at its last such move there:
+    the rounds after its first push up to that move, across every run that holds it, and its important escapes."""
+    rounds = {}
+    for item, moves in item_moves(ws).items():
+        reached = [at for at, to in moves if to == 'Ready for release' and in_window({'ts': at}, since, until)]
+        if reached:
+            rounds[item] = max(pushes([m for m in moves if m[0] <= reached[-1]]) - 1, 0)
+    if not rounds:
+        return 'review: none in this window'
+    got, unknown = escapes(ws, rounds)
+    by_class = ', '.join(f'{c} {n}' for c, n in sorted(got.items()))
+    note = f'; {unknown} with no known severity, counted as important' if unknown else ''
+    return (f'review: items {len(rounds)}, rounds after the first push median {statistics.median(rounds.values()):g}, '
+            f'most {max(rounds.values())}, important findings past the self review {sum(got.values())}'
+            + (f' ({by_class}{note})' if got else ''))
+
+
 def report(ws, since=None, until=None):
     everything = load_events(ws)[0]
     events = [e for e in everything if e.get('ev') != 'usage' and in_window(e, since, until)]
@@ -692,8 +769,8 @@ def report(ws, since=None, until=None):
         out.append('review findings posted by rank: ' + ', '.join(f'{r} {ranked[r]}' for r in severity.RANKS))
     if repeats:
         out += [f'repeats, one failure class in more than one session ({DATA}):', *repeats]
-    green = green_line(everything, since, until)
-    return out + [green] if out or not green.endswith('none in this window') else ['no events']
+    lines = [green_line(everything, since, until), review_line(ws, since, until)]
+    return out + lines if out or not all(l.endswith('none in this window') for l in lines) else ['no events']
 
 
 def replay(events):

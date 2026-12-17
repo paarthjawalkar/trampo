@@ -20,6 +20,8 @@ import slot  # noqa: E402
 from untrusted import DATA  # noqa: E402
 
 ROOT = HERE.parent.parent
+# a diff over this many changed lines gets a second self review; the card mode and the run brief both state it
+SECOND_SELF_REVIEW_LINES = 400
 MODES = {'adhoc': ['templates/session.md'],
          'card': ['templates/session.md', 'templates/proof.md'],
          'run': ['templates/brief.md', 'templates/plan.md', 'templates/run-rules.md'],
@@ -408,6 +410,16 @@ class HardenedSeeds(unittest.TestCase):
         self.assertIn('review-findings.md', self.text('modules/mode-run/seeds/modes/run.md'))
         self.assertIn('| Class |', self.text('core/seeds/memory/review/findings.md'))
         self.assertIn('`memory/review/findings.md`', self.text('core/seeds/memory/review/review.md'))
+
+    def test_a_large_or_exposed_change_gets_a_second_independent_self_review_before_the_push(self):
+        seeded = (ROOT / 'core/seeds/workspace.yaml').read_text()
+        for question in ('personal-data', 'agent-controls'):
+            self.assertIn(f'- {question} |', seeded)
+        for rel in ('modules/mode-card/seeds/modes/card.md', 'modules/mode-run/templates/brief.md'):
+            text = self.text(rel)
+            for words in (f'over {SECOND_SELF_REVIEW_LINES} changed lines', 'answered yes to `personal-data` or `agent-controls`',
+                          'a second, independent self review'):
+                self.assertIn(words, text, rel)
 
     def test_the_review_mode_reads_the_code_principles_skill_when_the_practices_module_is_installed(self):
         text = ' '.join(self.text('modules/mode-review/seeds/modes/review.md').split())

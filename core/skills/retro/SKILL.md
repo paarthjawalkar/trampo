@@ -37,6 +37,8 @@ so sessions before and after an edit can be told apart.
    - `too-early`: fewer than 20 sessions of that mode on either side. This is a valid answer, and the usual one.
    - For a change to unattended Green delivery, the measure is the "green delivery:" line of the report: signed
      unchanged against the bar of 14 of the first 20, with the cost per item beside it.
+   - For a change to the review process, the measure is the "review:" line: rounds after the first push and the
+     important findings that got past the self review.
    - `confounded`: another edit landed in the window, or the mix of work shifted. It wins over `hurt`.
    - `helped`, `no observed effect` or `hurt`: the measure the edit named moved the right way, did not move, or moved
      the wrong way.
