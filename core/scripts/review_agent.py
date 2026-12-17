@@ -24,12 +24,14 @@ import json
 import os
 import re
 import time
+from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 
 import event
 import review_check
 import severity
-from agent import (DAY, NOT_A_PASS, answered, begin, candidate, findings_answer, finish, forget, heard, ledger, load, mark, outside, quiet_for, say, settle,
+from agent import (DAY, NOT_A_PASS, answered, begin, candidate, day_ledger, findings_answer, finish, forget, heard, ledger, load, mark, memory_text, outside, quiet_for, say, settle,
                    share, spec, stamp, start, tell, unranked, when)
 from common import load_events, same
 from run import slot_rows
@@ -53,6 +55,13 @@ DECIDED = re.compile(r'^\s*(accept|reject|overrule|correct)\w*\s+([\w.-]+)[\s:.,
 SPOT = re.compile(r'\(([^()\s]+):(\d+)\)\s*$')
 # accepting a finding's risk needs a reason: without one the reply decides nothing
 RISK = re.compile(r'^\s*accept[\s-]+risk\s+([\w.-]+)[\s:.,-]*(.*)', re.I | re.S)
+LABELLED = ('fixed', 'accepted', 'accepted-risk', 'rejected', 'ignored')
+CLASS_MIN = 10
+CHECK_SHARE, SUPPRESS_SHARE = 0.8, 0.7
+NEVER_SUPPRESSED = 'security'
+CANDIDATE = re.compile(r'^Status: (.*)\nClass: (\S+)\nKind: (\w+)\nCounts: (.*)\n', re.M)
+NO_CHECK = re.compile(r'^declined\b.*\bno check can hold it\b', re.I)
+KIND_OF_TEXT = re.compile(r'^severity: \w+\n([^:\s]+):')
 SNAPS_KEPT, SNAP_LINES = 8, 20000
 POST_CAP = 12
 HELD_REVIEWS = 10
@@ -195,6 +204,67 @@ def lesson(ws, rec, finding, why, now):
     return candidate(ws, rec['sid'], LESSONS, SEEDS / LESSONS, entry)
 
 
+def counts_text(n, total):
+    good, bad = sum(n[v] for v in event.PRECISE), n['rejected'] + n['ignored']
+    return (f'{good} of {total} labelled findings fixed or accepted, {bad} of {total} rejected or ignored '
+            f"(fixed {n['fixed']}, accepted {n['accepted']}, accepted risk {n['accepted-risk']}, rejected {n['rejected']}, ignored {n['ignored']})")
+
+
+def proposal(form, cls, day, sid, counts, row=''):
+    ask = {'check': 'a check that catches this class before a review does: a lint rule whose message names the fix, a test, a type '
+                    'or an architecture rule.',
+           'standard': 'a standard in memory/review/standards.md, with an id and a severity, so every review looks for this class. '
+                       'A person declined the check because no check can hold it.',
+           'suppression': 'a suppression row in memory/review/suppressions.md, so this class is dropped before it is posted. Row: '
+                          + row}[form]
+    return (f'\n## candidate: {form} for the {cls} class ({day}, {sid})\nStatus: candidate\nClass: {cls}\nKind: {form}\n'
+            f'Counts: {counts}\nProposal: {ask}\n'
+            f'**How to apply:** none yet. A person sets Status to `accepted` and leaves the entry here, or to `declined (<who>, <why>)`'
+            f'{"; a check no check can hold is declined with the words no check can hold it, and the agent then proposes a standard" if form == "check" else ""}. '
+            'Until accepted, no review checks against it.\n')
+
+
+def promote(ws, name, now):
+    """The daily pass, at most once a day: from the labelled findings of each category, a candidate in lessons.md for the
+    strongest form the class can take, and an owner-only line the day a person's acceptance is first read. A candidate a
+    person decided stays in the file, so nothing is proposed twice. Returns the files written."""
+    day = f'{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%d}'
+    done = mark(ws, name, 'promoted')
+    if done.is_file() and done.read_text(encoding='utf-8') == day:
+        return []
+    events = load_events(ws)[0]
+    by = {}
+    for e in events:
+        if e.get('ev') == 'finding' and e.get('verdict') in LABELLED and e.get('category'):
+            by.setdefault(e['category'], Counter())[e['verdict']] += 1
+    text = memory_text(ws, LESSONS, SEEDS / LESSONS)
+    held = {(c, k): (status, counts) for status, c, k, counts in CANDIDATE.findall(text)}
+    due = [('standard', c, counts, '') for (c, k), (status, counts) in held.items()
+           if k == 'check' and NO_CHECK.match(status) and (c, 'standard') not in held]
+    for c, n in sorted(by.items()):
+        total = sum(n.values())
+        good, bad = sum(n[v] for v in event.PRECISE), n['rejected'] + n['ignored']
+        if total < CLASS_MIN:
+            continue
+        if good >= CHECK_SHARE * total and (c, 'check') not in held:
+            due.append(('check', c, counts_text(n, total), ''))
+        if bad > SUPPRESS_SHARE * total and c != NEVER_SUPPRESSED and (c, 'suppression') not in held:
+            due.append(('suppression', c, counts_text(n, total), f'{bad} of {total} labelled findings rejected or ignored'))
+    moved = {(e.get('subject'), e.get('note')) for e in events if e.get('ev') == 'promoted'}
+    accepted = [(c, k) for (c, k), (status, _) in held.items() if re.match(r'accepted\b', status, re.I) and (c, k) not in moved]
+    written = []
+    if due or accepted:
+        sid = day_ledger(ws, name, KIND, now)
+        for form, c, counts, why in due:
+            row = f'| rejected-{c} | suppress | {c} | * | * | {why} |'
+            written.append(candidate(ws, sid, LESSONS, SEEDS / LESSONS, proposal(form, c, day, sid, counts, row)))
+        for c, k in accepted:
+            event.write_promoted(ws, sid, c, k)
+            written.append(Path(ws) / 'telemetry' / 'events' / f'{sid}.jsonl')
+    mark(ws, name, 'promoted', day)
+    return written
+
+
 def outcomes(ws, name, cfg, rec, now):
     """Ledger lines for what the agent posted and what people said of it, and the runaway check."""
     rows = slot_rows(ws, 'code-host', 'findings', rec['ref'])
@@ -206,15 +276,20 @@ def outcomes(ws, name, cfg, rec, now):
     by_me = [r for r in rows if same(r.get('by') or '', cfg['assignee'])]
     mine = {str(r.get('id')): r for r in by_me if str(r.get('severity')).lower() != 'note'}
     ref_of = lambda i: [f"{rec['subject']}:{shown(i, 20)}"]
+    cats = rec.setdefault('cats', {})
+    label = lambda i, verdict, **more: log(ws, rec, 'finding', verdict=verdict, subject=rec['subject'], refs=ref_of(i),
+                                          category=cats.get(i), **more)
     for i in mine:
         if i not in seen:
             seen[i] = 'posted'
-            touched.append(log(ws, rec, 'finding', verdict='posted', subject=rec['subject'], refs=ref_of(i),
-                               rank=severity.RANKS[rank(mine[i])]))
-            spot = SPOT.search(str(mine[i].get('text') or ''))
+            text = str(mine[i].get('text') or '')
+            spot = SPOT.search(text)
+            cats[i] = event.category_of(posted.get(spot[0].strip('() ') if spot else '', {}).get('category')
+                                        or (KIND_OF_TEXT.match(text) or [None, None])[1])
+            touched.append(label(i, 'posted', rank=severity.RANKS[rank(mine[i])]))
             earlier = posted.get(spot[0].strip('() ') if spot else '', {}).get('missed')
             if earlier:
-                touched.append(log(ws, rec, 'finding', verdict='missed', subject=rec['subject'], refs=ref_of(i), note=earlier))
+                touched.append(label(i, 'missed', note=earlier))
     for r in rows:
         text = str(r.get('text') or '')
         risk, m = RISK.match(text), DECIDED.match(text)
@@ -226,7 +301,7 @@ def outcomes(ws, name, cfg, rec, now):
             continue
         verdict = {'accept': 'accepted', 'accept-risk': 'accepted-risk'}.get(word, 'rejected')
         seen[i] = verdict
-        touched.append(log(ws, rec, 'finding', verdict=verdict, subject=rec['subject'], refs=ref_of(i)))
+        touched.append(label(i, verdict))
         if verdict == 'rejected':
             spot = SPOT.search(str(mine[i].get('text') or ''))
             if spot and spot[0].strip('() ') in posted:
@@ -240,11 +315,11 @@ def outcomes(ws, name, cfg, rec, now):
     for i, r in mine.items():
         if seen[i] == 'posted' and r.get('state') == 'resolved':
             seen[i] = 'accepted'
-            touched.append(log(ws, rec, 'finding', verdict='accepted', subject=rec['subject'], refs=ref_of(i)))
+            touched.append(label(i, 'accepted'))
     for i, r in mine.items():
         if seen[i] == 'posted' and fixed_by_later_head(rec, str(r.get('text') or '')):
             seen[i] = 'fixed'
-            touched.append(log(ws, rec, 'finding', verdict='fixed', subject=rec['subject'], refs=ref_of(i)))
+            touched.append(label(i, 'fixed'))
     if len(by_me) > int(cfg.get('max_comments', 20)) and not rec.get('ceiling'):
         rec['ceiling'] = True
         mark(ws, name, 'pause', stamp(now))
@@ -296,7 +371,8 @@ def tick(ws, name, now=None):
             intake.pop(ref, None)
             for i, verdict in rec.get('seen', {}).items():
                 if verdict == 'posted':
-                    touched.append(log(ws, rec, 'finding', verdict='ignored', subject=rec['subject'], refs=[f"{rec['subject']}:{shown(i, 20)}"]))
+                    touched.append(log(ws, rec, 'finding', verdict='ignored', subject=rec['subject'],
+                                       refs=[f"{rec['subject']}:{shown(i, 20)}"], category=rec.get('cats', {}).get(i)))
             done = rec['state'] == 'reviewed'
             touched.append(log(ws, rec, 'end', outcome='done' if done else 'abandoned',
                                goal_met='reviewed, and every finding left with the people' if done else None))
@@ -342,6 +418,7 @@ def tick(ws, name, now=None):
     mark(ws, name, 'pool', json.dumps(pool))
     mark(ws, name, 'reviews', json.dumps(recs))
     mark(ws, name, 'intake', json.dumps(intake))
+    touched += promote(ws, name, now)
     touched += settle(ws, name, cfg, pool, now)
     return finish(ws, name, word, notes + share(ws, name, now, sorted(set(map(str, touched)))))
 
