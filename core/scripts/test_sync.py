@@ -229,3 +229,14 @@ class RefusedWorktree(Case):
         code, text = self.sync()
         self.assertEqual(code, 0, text)
         self.assertTrue(self.level())
+
+    def test_a_recorded_replay_folder_holding_files_is_kept(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        kept = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        (kept / 'notes.md').write_text('half resolved\n')
+        common = Path(testenv.sh(self.ws, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
+        (common / sync.NAME).write_text(f'worktree={kept}\nhead={self.rev("HEAD")}\n')
+        code, text = self.sync()
+        self.assertNotEqual(code, 0)
+        self.assertIn('already waiting', text)
+        self.assertEqual((kept / 'notes.md').read_text(), 'half resolved\n')

@@ -367,10 +367,10 @@ class Sync:
         self.restore_carried()
 
     def start_replay(self):
-        if self.w and not (self.w / '.git').exists():
+        if self.w and (not self.w.is_dir() or not any(self.w.iterdir())):
             gone = self.w
             self.remove_worktree()
-            say(f'cleared the record of a replay whose worktree is gone: {gone}')
+            say(f'cleared the record of a replay whose worktree is gone or empty: {gone}')
         if self.w:
             raise Stop(2, f'a replay is already waiting in {self.w}\nsync: run --continue or --abort')
         self.fetch()
