@@ -409,6 +409,10 @@ class HardenedSeeds(unittest.TestCase):
         self.assertIn('| Class |', self.text('core/seeds/memory/review/findings.md'))
         self.assertIn('`memory/review/findings.md`', self.text('core/seeds/memory/review/review.md'))
 
+    def test_the_review_mode_reads_the_code_principles_skill_when_the_practices_module_is_installed(self):
+        text = ' '.join(self.text('modules/mode-review/seeds/modes/review.md').split())
+        self.assertIn('When the practices module is installed, read its skill `practices/skills/code-principles`', text)
+
     def test_the_controller_commits_a_workers_records_and_a_helper_stops_what_it_started(self):
         run = self.text('modules/mode-run/seeds/modes/run.md')
         self.assertNotIn('Workers commit and report', run)

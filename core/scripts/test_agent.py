@@ -1069,6 +1069,15 @@ class ReviewAgentWorld(World):
         (self.tree / 'app.py').write_text(''.join(f'line {n}\n' for n in range(1, 61)))
         self.diff = self.tree / 'diff.patch'
         self.diff.write_text('--- a/app.py\n+++ b/app.py\n@@ -10,2 +10,3 @@\n context\n+added\n context\n')
+        self.season(self.reviews_before)
+
+    reviews_before = 10
+
+    def season(self, count):
+        for n in range(count):
+            sid = f'earlier-{n}'
+            agent.ledger(self.bot, sid, 'review', 'start', subject=sid)
+            agent.ledger(self.bot, sid, 'review', 'end', outcome='done', goal_met='reviewed')
 
     def launch_review(self, last):
         f = self.bot / 'agents/launch-review.sh'
@@ -1213,6 +1222,65 @@ class ReviewAgent(ReviewAgentWorld):
         self.assertIn('(app.py:11)', texts[1])
         self.go()
         self.assertEqual(self.verdicts(), ['posted'])
+
+
+class ColdStart(ReviewAgentWorld):
+    reviews_before = 0
+
+    def test_the_first_ten_reviews_post_the_summary_with_the_count_by_severity_and_no_finding(self):
+        self.season(9)
+        self.go()
+        ref = self.changes[0]
+        self.reviewed(ref, self.finding(), self.finding(line=12, evidence_quote='line 12', severity='MINOR', title='Other'),
+                      self.finding(line=13, evidence_quote='line 13', title='Third'))
+        texts = [c['text'] for c in self.comments(ref)]
+        self.assertEqual(len(texts), 1)
+        self.assertIn('Held 3 findings: 2 major, 1 minor.', texts[0])
+        self.assertIn('Findings are held while the agent starts out', texts[0])
+        self.assertNotIn('(app.py:11)', texts[0])
+        self.go()
+        self.assertEqual(self.verdicts(), [])
+        self.assertEqual(agent.load(self.bot, 'review-agent', 'reviews')[ref]['posted'], {})
+
+    def test_from_the_eleventh_review_on_findings_post_as_today(self):
+        self.season(10)
+        self.go()
+        ref = self.changes[0]
+        self.reviewed(ref, self.finding())
+        texts = [c['text'] for c in self.comments(ref)]
+        self.assertEqual(len(texts), 2)
+        self.assertNotIn('Held', texts[0])
+        self.assertIn('(app.py:11)', texts[1])
+        self.go()
+        self.assertEqual(self.verdicts(), ['posted'])
+
+    def test_reviews_still_open_count_toward_the_ten(self):
+        self.season(9)
+        self.go()
+        first, second = self.changes
+        self.reviewed(first, self.finding())
+        self.go()
+        self.reviewed(second, self.finding())
+        self.assertEqual(len(self.comments(first)), 1)
+        self.assertEqual(len(self.comments(second)), 2)
+
+    def test_the_security_pass_and_a_security_finding_still_post_in_the_first_ten_reviews(self):
+        value = 'hunter2-Zq81'
+        (self.tree / 'settings.py').write_text(f'import os\nDEBUG = False\ncontext\nDB_PASSWORD = "{value}"\n')
+        self.changed(f'--- a/settings.py\n+++ b/settings.py\n@@ -3,1 +3,2 @@\n context\n+DB_PASSWORD = "{value}"\n')
+        self.go()
+        first, second = self.changes
+        told = self.finding(line=4, path='settings.py', category='security', severity='BLOCKER', title='Token in the log',
+                            body='A token is logged.', evidence_quote=f'DB_PASSWORD = "{value}"')
+        self.reviewed(first, told, self.finding(path='settings.py', line=4, evidence_quote=f'DB_PASSWORD = "{value}"'),
+                      security_pass={'traced': ['settings.py']})
+        self.reviewed(second, security_pass={'traced': ['settings.py']})
+        for ref in self.changes:
+            posted = [c['text'] for c in self.comments(ref) if c['severity'] != 'note']
+            self.assertEqual(len([t for t in posted if 'DB_PASSWORD' in t]), 1, ref)
+        self.assertEqual(len([c for c in self.comments(first) if 'Token in the log' in c['text']]), 1)
+        self.assertNotIn('The total is doubled', ' '.join(c['text'] for c in self.comments(first)[1:]))
+        self.assertNotIn(value, ' '.join(c['text'] for ref in self.changes for c in self.comments(ref)))
 
 
 class ReviewAgent2(ReviewAgentWorld):

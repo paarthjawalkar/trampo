@@ -4,6 +4,7 @@ own consequence, the memory routes and gate rules said at every start, and the s
 import contextlib
 import io
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -333,6 +334,19 @@ class Seeds(Case):
         text = self.flat('seeds/memory/review/standards.md')
         for words in ('## std-01', 'no comment', 'why, never what', 'change narration', 'restate', 'falsif'):
             self.assertIn(words, text)
+
+    def test_the_starter_standards_each_carry_an_id_and_a_severity_on_the_review_scale(self):
+        text = (HERE.parent / 'seeds/memory/review/standards.md').read_text()
+        found = {m.group(1): m.group(2) for m in re.finditer(r'(?m)^## (std-\d\d) .*\n(?:.*\n){0,8}?\*\*Severity:\*\* (\S+?)[.;,]?(?: |$)', text)}
+        self.assertEqual(sorted(found), [f'std-{n:02d}' for n in range(1, 10)])
+        self.assertEqual({k: v for k, v in found.items() if k != 'std-01'},
+                         {'std-02': 'BLOCKER', 'std-03': 'BLOCKER', 'std-04': 'BLOCKER', 'std-05': 'BLOCKER',
+                          'std-06': 'MAJOR', 'std-07': 'MAJOR', 'std-08': 'MAJOR', 'std-09': 'MINOR'})
+        flat = self.flat('seeds/memory/review/standards.md').lower()
+        for words in ('secret', 'sign-in', 'untrusted input', 'money', 'error', 'each changed branch',
+                      '/trampo-practices:code-principles', "safety first, then yagni, occam's razor, solid, dry, miller's law"):
+            self.assertIn(words, flat)
+        self.assertEqual(text.count('**Evidence:** none yet'), 9)
 
     def test_the_answer_rules_sit_where_they_are_read(self):
         agents, constitution = self.flat('seeds/AGENTS.md'), self.flat('seeds/constitution.md')

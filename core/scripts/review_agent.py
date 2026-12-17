@@ -31,7 +31,7 @@ import review_check
 import severity
 from agent import (DAY, NOT_A_PASS, answered, begin, candidate, findings_answer, finish, forget, heard, ledger, load, mark, outside, quiet_for, say, settle,
                    share, spec, stamp, start, tell, unranked, when)
-from common import same
+from common import load_events, same
 from run import slot_rows
 from slot import diff_text
 from untrusted import read_held, shown, walked
@@ -52,6 +52,7 @@ SEEDS = Path(__file__).resolve().parent.parent / 'seeds'
 DECIDED = re.compile(r'^\s*(accept|reject|overrule|correct)\w*\s+([\w.-]+)[\s:.,-]*(.*)', re.I | re.S)
 SPOT = re.compile(r'\(([^()\s]+):(\d+)\)\s*$')
 POST_CAP = 12
+HELD_REVIEWS = 10
 REPORT_MAX = 8 * 1024 * 1024
 BLOCKING = ('critical', 'high')
 EXTRACTS = Path('sessions') / 'agents' / 'extracts'
@@ -297,7 +298,7 @@ def without(value, secrets):
     return value
 
 
-def checked(ws, rec, findings, diff, labels, now):
+def checked(ws, rec, findings, diff, labels, now, hold=False):
     """(summary paragraph, finding paragraphs, what to remember of each posted finding, files written): the evidence rules,
     the team's suppressions and the security pass applied in code, so a worker cannot post past them. A label that maps to
     no rank goes into labels."""
@@ -322,13 +323,20 @@ def checked(ws, rec, findings, diff, labels, now):
     rec['again'] = sum(1 for _, f, why in rows if (why or '').startswith('duplicates an open finding')
                        or (why == 'KEEP' and (f.get('path'), f.get('category')) in earlier))
     kept = [f for i, f, _ in rows if i in keep]
+    held = [f for f in kept if hold and f.get('category') != 'security']
+    kept = [f for f in kept if f not in held]
     unchecked = [f"Unchecked security finding, dropped by the evidence rules: {shown(f.get('title'), 120)} "
                  f"({shown(f.get('path'), 120)}:{f.get('line')}): {why}." for i, f, why in rows if i not in keep and f.get('category') == 'security']
     found, passed, files = security(ws, rec, data, hosted, unread, kept, secrets, labels, now)
-    summary = (f"Reviewed at {shown(data.get('head_commit'), 40)}: {shown(data.get('summary'), 1500)} Posted {len(kept)} of "
-               f"{len(rows)} findings. {' '.join(unchecked + passed)} This is not an approval.")
     # an unmapped label is the worker's own text, so the code host gets its rank instead
     said = lambda f: 'critical' if severity.word(f.get('severity')) in labels else shown(f.get('severity'), 20).lower()
+    by = {}
+    for f in held:
+        by[said(f)] = by.get(said(f), 0) + 1
+    holding = (f" Held {len(held)} findings: {', '.join(f'{n} {w}' for w, n in by.items())}. Findings are held while the agent starts "
+               f"out: the first {HELD_REVIEWS} reviews post a summary only." if held else '')
+    summary = (f"Reviewed at {shown(data.get('head_commit'), 40)}: {shown(data.get('summary'), 1500)} Posted {len(kept)} of "
+               f"{len(rows)} findings.{holding} {' '.join(unchecked + passed)} This is not an approval.")
     paragraphs = [f"severity: {said(f)}\n{shown(f.get('category'), 30)}: {shown(f.get('title'), 160)}. "
                   f"{shown(f.get('body'), 1200)} ({shown(f.get('path'), 160)}:{f['line']})" for f in kept] + found
     remember = {f"{f['path']}:{f['line']}": {'path': f['path'], 'line': f['line'], 'category': f.get('category'),
@@ -409,6 +417,12 @@ def reported(ws, name, ref, why=None, findings=None, diff=None):
     return f'{ref}: reported; the next tick of {name} posts what passes, or says why it did not'
 
 
+def reviews_reported(ws, recs, ref):
+    """Changes reviewed before `ref`: those whose ledger ended done, and those reviewed and still open."""
+    ended = {e['sid'] for e in load_events(ws)[0] if e.get('kind') == KIND and e.get('ev') == 'end' and e.get('outcome') == 'done'}
+    return len(ended) + sum(1 for r, x in recs.items() if r != ref and x.get('state') == 'reviewed')
+
+
 def report(ws, name, ref, said, pool, recs, now):
     """(ledger paths, notes) of one worker's word applied: its checked findings posted, or not reviewed and why."""
     if said.get('verb') not in ('reviewed', 'not-reviewed') or ref not in pool or ref not in recs:
@@ -419,7 +433,8 @@ def report(ws, name, ref, said, pool, recs, now):
     if why is None:
         labels = set()
         try:
-            summary, paragraphs, remember, files = checked(ws, rec, said.get('findings'), said.get('diff'), labels, now)
+            summary, paragraphs, remember, files = checked(ws, rec, said.get('findings'), said.get('diff'), labels, now,
+                                                       hold=reviews_reported(ws, recs, ref) < HELD_REVIEWS)
         except Unread as e:
             why = str(e)
         except Exception as e:  # the worker's files are its own text: whatever breaks on them is this change's alone

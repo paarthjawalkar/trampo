@@ -7,6 +7,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Changed
+- A new workspace's `memory/review/standards.md` holds a starter pack from the first review: a security floor (secrets, sign-in, untrusted input, money) at BLOCKER, correctness and error handling and a test for each changed branch at MAJOR, and the code principles in their priority order at MINOR. The review mode tells the reviewer to read `practices/skills/code-principles` when the practices module is installed.
+- The review agent posts only a summary for its first 10 reviews, with the count of findings by severity and a line saying findings are held while it starts out, and records nothing as posted for them. From the eleventh review on it posts findings as before. The security pass and security findings post from the first review.
 - `run.py confirm` holds an item whose review request reports no checks at its head commit ("no check ran on <review> at <head>"). An empty list of checks counted as fine before, so a build that never ran let an item close.
 - `run.py confirm` holds an item whose report marks a point a person can see (evidence a screenshot or visible text) PROVEN only by the session that wrote the code ("<point> was proven only by the session that wrote it"), or with no console error count of zero. The report line is one line carrying `Console errors: <count>` and `Seen by: <session>`; the run brief template says so. A session counts as the writer when a session started on the item has that id, and `Seen by` must name a session id with events in the telemetry or a worker id a spawn event records ("<point> names <id>, a session the records do not show"). A status row with no head reads "no check ran on <review> at its head".
 
