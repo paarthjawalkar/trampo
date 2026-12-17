@@ -910,5 +910,89 @@ class ItemText(DispatchWorld):
         self.assertNotIn('items/W-1.md', self.goal())
 
 
+class OwnerValidation(Case):
+    def setUp(self):
+        super().setUp()
+        self.cmd('plan', 'W-1')
+        draft = Path(self.tmp.name) / 'r.md'
+        draft.write_text('Add the export\n\nCloses W-1.\n')
+        self.ref = self.slot('code-host', 'open-review', 'w-1-export', str(draft))[0]['review']
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'review': self.ref}})
+        self.sitting = f'{Path(self.tmp.name).name}-owner'
+        with contextlib.redirect_stdout(io.StringIO()):
+            event.main(['open', '--ws', str(self.ws), '--kind', 'adhoc', '--subject', 'owner-check', '--session', self.sitting])
+
+    def move(self, to, status=0, item='W-1'):
+        return self.write({'op': 'move', 'item': item, 'to': to, 'why': 'checked'}, status=status)
+
+    def phase(self, item='W-1'):
+        return self.cmd('state').split(f'{item}: ')[1].split(' ')[0:2]
+
+    def sheet(self):
+        f = self.ws / 'sessions/W-1/validation.md'
+        return f.read_text() if f.is_file() else None
+
+    def flow(self, front='from: W-1 2026-01-05\nsystem: runbooks/systems/shop.md\n'):
+        (self.ws / 'runbooks/flows').mkdir(parents=True)
+        (self.ws / 'runbooks/flows/export.md').write_text(
+            f'---\nstatus: not-yet-replayed\n{front}---\n\n# Flow: export a report\n\n## Steps\n\n'
+            '### 1. Open the reports page (observed)\n\n- Do: open the reports page of the test site.\n- Expect: the Export button shows.\n\n'
+            '### 2. Export (observed)\n\n- Do: press Export.\n- Expect: a CSV downloads.\n\n## Checks\n\nThe file has a header row.\n')
+
+    def test_an_item_that_reaches_ready_stops_at_owner_review(self):
+        self.move('Ready')
+        log = (self.ws / 'sessions/export/phase-log.md').read_text()
+        self.assertIn('W-1 Ready -> Owner review', log)
+        self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Owner review')
+        self.assertIn(self.ref, self.sheet())
+
+    def test_the_sheet_takes_what_to_open_do_and_see_from_the_flow_runbook(self):
+        self.flow()
+        self.move('Ready')
+        sheet = self.sheet()
+        for words in ('runbooks/systems/shop.md', 'open the reports page of the test site', 'press Export',
+                      'the Export button shows', 'a CSV downloads', 'The file has a header row'):
+            self.assertIn(words, sheet)
+
+    def test_the_sheet_says_so_when_there_is_no_flow_runbook_or_no_runbooks_module(self):
+        (self.ws / 'sessions/W-1').mkdir(parents=True)
+        (self.ws / 'sessions/W-1/qa-report.md').write_text('## Pass 1\n\nVerdict: PASS\n')
+        self.move('Ready')
+        self.assertIn('the runbooks module is not installed', self.sheet())
+        self.assertIn('is PASS', self.sheet())
+        (self.ws / 'runbooks/flows').mkdir(parents=True)
+        self.move('Ready')
+        self.assertIn('no flow runbook names this item', self.sheet())
+        self.assertIn('is PASS', self.sheet())
+
+    def yes(self, *said, who='Robin Vale', review=None):
+        data = {'tool_name': 'Bash', 'cwd': str(self.ws), 'session_id': self.sitting,
+                'tool_input': {'command': f'python3 core/scripts/run.py --ws . --run export validate {review or self.ref}'},
+                'transcript_path': testenv.sitting(self.ws, self.sitting, *said)}
+        testenv.sh(self.ws, 'git', 'config', 'user.name', who)
+        try:
+            return hooks.gate_why(data)
+        finally:
+            testenv.sh(self.ws, 'git', 'config', 'user.name', 'Robin Vale')
+
+    def test_the_move_to_ready_for_release_is_refused_without_the_owners_yes_naming_the_review(self):
+        self.move('Ready')
+        said = self.move('Ready for release', status=1)
+        self.assertIn(f'yes naming the review request {self.ref}', said)
+        self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Owner review')
+        self.assertIn('needs a yes', self.yes(('human', 'looks fine, carry on')))
+        self.assertIn('needs a yes', self.yes(('human', 'Yes, I approve R99.')))
+        self.assertIn('not an approver', self.yes(('human', f'Yes, I approve {self.ref}.'), who='Sam Okoro'))
+        self.move('Ready for release', status=1)
+
+    def test_the_owners_yes_naming_the_review_lets_the_item_move_on(self):
+        self.move('Ready')
+        self.assertIsNone(self.yes(('human', f'Yes, I validate {self.ref} as the owner.')))
+        self.cmd('validate', self.ref)
+        self.move('Ready for release')
+        self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Ready for release')
+        self.assertTrue(any(e.get('gate') == event.OWNER_GATE and e.get('key') == self.ref for e in common.load_events(self.ws)[0]))
+
+
 if __name__ == '__main__':
     unittest.main()

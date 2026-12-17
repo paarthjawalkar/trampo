@@ -464,6 +464,27 @@ def skip_close_why(ws, data, cmd):
     return None
 
 
+def review_yes_why(ws, data, cmd):
+    """`run.py validate <review>` and `slot.py <workspace> code-host merge <review>`: why no approver's yes naming that review
+    request is on record yet, or None once it is. The yes is recorded here from the approver's own words, like any other."""
+    import event
+    for _, toks in shellread.run(cmd):
+        at = next((i for i, t in enumerate(toks) if t.rsplit('/', 1)[-1] == 'run.py' and 'validate' in toks[i:]), None)
+        merging = re.fullmatch(r'slot\.py WS code-host merge (\S+)(?: --rows)?', slot_call(toks) or '')
+        if at is not None:
+            gate, key = event.OWNER_GATE, toks[-1]
+        elif merging:
+            gate, key = event.MERGE_GATE, merging.group(1)
+        else:
+            continue
+        if event.approver_of(ws, gate, key):
+            continue
+        why = ask(ws, data, gate, key, cmd)
+        if why:
+            return f'{gate}: {why}'
+    return None
+
+
 def adopt_why(ws, data, cmd):
     """`prepush.py adopt <workspace> <commit>`: why an approver's yes for that commit is not on record yet, or None once
     it is. The record is written here, from the approver's own typed message naming the commit, and never from a
@@ -1208,7 +1229,7 @@ def gate_why(data):
     if not why and cmd and shellread.piped_push(cmd):
         why = ('this push, or the pre-push check run by hand, is piped into another program, and the shell then reports that program\'s exit status, '
                'so a refusal does not stop the line. Redirect the output to a file and read it in a second call, or run `set -o pipefail` first')
-    why = why or control_why(ws, data, cmd, path) or team_copy_why(ws, data, cmd, path, cwd) or (cmd and (journal_why(ws, data, cmd) or adopt_why(ws, data, cmd) or skip_close_why(ws, data, cmd) or gated_why(ws, cfg, data, cmd))) \
+    why = why or control_why(ws, data, cmd, path) or team_copy_why(ws, data, cmd, path, cwd) or (cmd and (journal_why(ws, data, cmd) or adopt_why(ws, data, cmd) or skip_close_why(ws, data, cmd) or review_yes_why(ws, data, cmd) or gated_why(ws, cfg, data, cmd))) \
         or outside_why(ws, cfg, data, path)
     if why and mode == 'log':
         common.hook_log(ws, {'hook': 'gate', 'would_block': True, 'tool': tool, 'why': why[:200]})

@@ -240,6 +240,8 @@ VERDICTS = ('PASS', 'FAIL', 'CANNOT-VERIFY')
 # any reason reads as a skip: older records say "no local path", newer ones "no way to check it now"
 SKIPPED = re.compile(r'SKIPPED: *(\S.*)')
 SKIP_GATE = 'close a card with QA skipped'
+OWNER_GATE = 'validate an item as its owner'
+MERGE_GATE = 'merge a review request'
 
 
 def qa_verdict(ws, subject):
@@ -270,13 +272,18 @@ def qa_head(ws, subject):
     return (heads[-1].lower() if heads else None), last[-1].group(1).strip()
 
 
-def skip_approved(ws, subject):
-    """Whether an approver's yes to closing this card with QA skipped is on record. Only the gate hook writes approve
-    lines, so this is the same trust as any other approval."""
+def approver_of(ws, gate, key):
+    """The approver whose yes to `gate` naming `key` is on record, or None. Only the gate hook writes approve lines, so
+    this is the same trust as any other approval."""
     import approval
     approvers = common.listed(approval.approved_config(ws), 'approvers')
-    return any(e.get('ev') == 'approve' and e.get('gate') == SKIP_GATE and e.get('key') == subject
-               and any(common.same(e.get('by') or '', a) for a in approvers) for e in load_events(ws)[0])
+    return next((e.get('by') for e in load_events(ws)[0] if e.get('ev') == 'approve' and e.get('gate') == gate and e.get('key') == key
+                 and any(common.same(e.get('by') or '', a) for a in approvers)), None)
+
+
+def skip_approved(ws, subject):
+    """Whether an approver's yes to closing this card with QA skipped is on record."""
+    return approver_of(ws, SKIP_GATE, subject) is not None
 
 
 def qa_problem(ws, subject):
