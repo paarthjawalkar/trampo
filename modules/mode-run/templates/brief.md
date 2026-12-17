@@ -34,7 +34,10 @@ The files to read before anything else: the item's session record, `modes/card.m
 - Before you hand over a commit, the implementer reviews its own base-to-head diff with the runtime's code review
   (`/code-review` on Claude Code) and checks it against `memory/review/`. Write every finding as a row in
   `sessions/<item>/review-findings.md` (the columns of `memory/review/findings.md`): its class, its severity, and
-  whether the self review caught it.
+  whether the self review caught it. When the diff is over 400 changed lines (added plus removed, as
+  `git diff --shortstat` counts them), or the item's colour questions answered yes to `personal-data` or
+  `agent-controls`, a second, independent self review runs before you hand over the commit: a helper briefed with the
+  whole diff and `memory/review/`, never the first pass's findings. Its findings get rows the same way.
 - Write state down in `sessions/<item>/` as you go: a compaction drops what is only in your head.
 - Before you call anything done, send a helper to try to falsify it. Its pass is appended to `sessions/<item>/qa-report.md` and ends with one line: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. The close refuses done unless the last verdict is PASS; anything else is fixed and checked again, or parked. If there is no way to check it now, write `Verdict: SKIPPED: no way to check it now, <reason>` and park: you cannot ask a person, and only an approver's yes lets a skipped card close as done.
 

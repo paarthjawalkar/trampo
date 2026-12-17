@@ -129,7 +129,11 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
    of defect fixed before), recording one line per item that applies: pass, not applicable with why, or fixed. Every
    finding, from this self review or from the review after the push (step 6), gets a row in
    `memory/review/findings.md`: its class, its severity, and whether it was caught by the self review. As a worker, write the rows to
-   `sessions/<item>/review-findings.md` instead; the controller or the tick copies them over.
+   `sessions/<item>/review-findings.md` instead; the controller or the tick copies them over. **A large or exposed
+   change gets a second self review:** when the base-to-head diff is over 400 changed lines (added plus removed, as
+   `git diff --shortstat` counts them), or the item's colour questions answered yes to `personal-data` or
+   `agent-controls`, a second, independent self review runs before the push: a helper briefed with the whole diff and
+   `memory/review/`, never the first pass's findings. Its findings get rows like the first pass's.
 4. **One review round is one push.** Before fixing a finding, ask whether it is one symptom of a shared cause: search
    the other callers of what it flags, and fix it once where they all route through, not only on the flagged line.
    Fix or refute every finding, ask "what does this fix break?" of the fix alone, then commit once and push. A finding
