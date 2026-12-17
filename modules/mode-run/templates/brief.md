@@ -33,8 +33,8 @@ The files to read before anything else: the item's session record, `modes/card.m
   controller's close-out reads that record, and an item with none cannot close.
 - Before you hand over a commit, the implementer reviews its own base-to-head diff with the runtime's code review
   (`/code-review` on Claude Code) and checks it against `memory/review/`. Write every finding as a row in
-  `sessions/<item>/review-findings.md` (the columns of `memory/review/findings.md`): its class, and whether the self
-  review caught it.
+  `sessions/<item>/review-findings.md` (the columns of `memory/review/findings.md`): its class, its severity, and
+  whether the self review caught it.
 - Write state down in `sessions/<item>/` as you go: a compaction drops what is only in your head.
 - Before you call anything done, send a helper to try to falsify it. Its pass is appended to `sessions/<item>/qa-report.md` and ends with one line: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. The close refuses done unless the last verdict is PASS; anything else is fixed and checked again, or parked. If there is no way to check it now, write `Verdict: SKIPPED: no way to check it now, <reason>` and park: you cannot ask a person, and only an approver's yes lets a skipped card close as done.
 

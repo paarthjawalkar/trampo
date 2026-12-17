@@ -128,7 +128,7 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
    (`/code-review` on Claude Code) and **checks it against `memory/review/`** (the team's standards, lessons and classes
    of defect fixed before), recording one line per item that applies: pass, not applicable with why, or fixed. Every
    finding, from this self review or from the review after the push (step 6), gets a row in
-   `memory/review/findings.md`: its class, and whether it was caught by the self review. As a worker, write the rows to
+   `memory/review/findings.md`: its class, its severity, and whether it was caught by the self review. As a worker, write the rows to
    `sessions/<item>/review-findings.md` instead; the controller or the tick copies them over.
 4. **One review round is one push.** Before fixing a finding, ask whether it is one symptom of a shared cause: search
    the other callers of what it flags, and fix it once where they all route through, not only on the flagged line.
