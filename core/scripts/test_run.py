@@ -746,5 +746,28 @@ class Guard(Case):
         with mock.patch.object(hooks, 'guard_why', side_effect=RuntimeError('broken guard')):
             self.assertEqual(gate('bypassPermissions'), refused)
 
+class ItemText(DispatchWorld):
+    def test_the_worker_finds_its_item_as_the_tracker_gave_it_in_its_own_folder(self):
+        note = Path(self.tmp.name) / 'note.md'
+        note.write_text('The export also needs a CSV header.\n')
+        self.slot('tracker', 'comment', 'W-1', str(note))
+        self.ready()
+        self.go()
+        item = (self.ws / 'sessions/W-1/item.md').read_text()
+        self.assertIn('Add the export', item)
+        self.assertIn('body', item)
+        self.assertIn('The export also needs a CSV header.', item)
+        goal = (self.ws / 'sessions/export/workers/W-1.goal').read_text()
+        self.assertIn(str((self.ws / 'sessions/W-1/item.md').resolve()), goal)
+        self.assertIn('the brief wins', goal)
+
+    def test_a_tracker_that_cannot_be_read_at_dispatch_leaves_no_item_file_and_the_goal_names_none(self):
+        self.ready()
+        (self.ws / 'slots/tracker').rename(self.ws / 'slots/tracker.off')
+        self.go()
+        self.assertFalse((self.ws / 'sessions/W-1/item.md').exists())
+        self.assertNotIn('item.md', (self.ws / 'sessions/export/workers/W-1.goal').read_text())
+
+
 if __name__ == '__main__':
     unittest.main()
