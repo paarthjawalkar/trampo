@@ -101,6 +101,21 @@ class PipedPush(unittest.TestCase):
             self.assertFalse(sr.piped_push(cmd), cmd)
 
 
+class AVariableThatRunsAProgram(unittest.TestCase):
+    """git and less run a program that a variable set in front of them names, so a part that sets one only reads
+    nothing: it is read whole, like any other program."""
+
+    def test_the_write_checks_see_the_write_it_runs(self):
+        for cmd in ("GIT_EXTERNAL_DIFF='sh${IFS}-c${IFS}echo${IFS}x>state/approvals.jsonl' git diff",
+                    "LESSOPEN='|echo${IFS}x>state/approvals.jsonl;cat${IFS}%s' less notes.md",
+                    "GIT_EXTERNAL_DIFF='sh -c \"echo x > state/approvals.jsonl\"' git diff"):
+            self.assertTrue(sr.shell_write(sr.write_texts(cmd), NAMES, raw=True), cmd)
+
+    def test_the_run_checks_see_the_program_it_runs(self):
+        for cmd in ('GIT_EXTERNAL_DIFF=./deliver.sh git diff', "LESSOPEN='|./deliver.sh${IFS}%s' less notes.md"):
+            self.assertIn('deliver.sh', '\n'.join(text for text, _ in sr.run(cmd)), cmd)
+
+
 class SearchesWithALog(unittest.TestCase):
     def test_a_search_that_keeps_its_errors_in_a_log_only_reads(self):
         self.assertEqual(sr.run('grep -rn deploy docs 2>/tmp/err'), [])
