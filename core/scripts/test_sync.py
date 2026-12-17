@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -189,3 +190,74 @@ class Appends(Case):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RefusedWorktree(Case):
+    """A sandbox can allow the temporary folder and the state write but refuse `git worktree add`."""
+
+    def refuse_worktree(self, step=('worktree', 'add'), error=None):
+        real = sync.out
+
+        def out(cwd, *args):
+            if args[:len(step)] == step:
+                raise error or sync.Stop(1, f'git {step[0]} failed')
+            return real(cwd, *args)
+        return unittest.mock.patch.object(sync, 'out', out)
+
+    def test_a_refused_worktree_leaves_no_waiting_replay(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        made = []
+        real_mkdtemp = tempfile.mkdtemp
+
+        def mkdtemp(*a, **k):
+            made.append(Path(real_mkdtemp(*a, **k)))
+            return str(made[-1])
+        with self.refuse_worktree(), unittest.mock.patch.object(sync.tempfile, 'mkdtemp', mkdtemp):
+            code, _ = self.sync()
+        self.assertNotEqual(code, 0)
+        self.assertFalse(any(p.exists() for p in made))
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('already waiting', text)
+        self.assertTrue(self.level())
+
+    def test_a_recorded_replay_in_an_empty_folder_is_cleared(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        empty = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        common = Path(testenv.sh(self.ws, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
+        (common / sync.NAME).write_text(f'worktree={empty}\nhead={self.rev("HEAD")}\n')
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        self.assertTrue(self.level())
+
+    def test_a_recorded_replay_folder_holding_files_is_kept(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        kept = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        (kept / 'notes.md').write_text('half resolved\n')
+        common = Path(testenv.sh(self.ws, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
+        (common / sync.NAME).write_text(f'worktree={kept}\nhead={self.rev("HEAD")}\n')
+        code, text = self.sync()
+        self.assertNotEqual(code, 0)
+        self.assertIn('already waiting', text)
+        self.assertEqual((kept / 'notes.md').read_text(), 'half resolved\n')
+
+    def test_any_failure_while_the_replay_is_set_up_leaves_no_waiting_replay(self):
+        for step, error in ((('checkout', '-q'), None), (('worktree', 'add'), KeyboardInterrupt())):
+            with self.subTest(step=step):
+                self.commit(self.ws, f'mine {step[0]}', **{'notes.md': f'one\n{step[0]}\n'})
+                with self.refuse_worktree(step, error), contextlib.suppress(KeyboardInterrupt):
+                    self.sync()
+                code, text = self.sync()
+                self.assertEqual(code, 0, text)
+                self.assertTrue(self.level())
+
+    def test_a_recorded_replay_folder_that_cannot_be_listed_stops_the_sync(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        kept = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        common = Path(testenv.sh(self.ws, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
+        (common / sync.NAME).write_text(f'worktree={kept}\nhead={self.rev("HEAD")}\n')
+        with unittest.mock.patch.object(Path, 'iterdir', side_effect=PermissionError('denied')):
+            code, text = self.sync()
+        self.assertEqual(code, 2, text)
+        self.assertIn('already waiting', text)
+        self.assertTrue(kept.is_dir())
