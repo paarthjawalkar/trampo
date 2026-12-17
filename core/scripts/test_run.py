@@ -1200,6 +1200,14 @@ class OwnerValidation(Case):
                                               'head': self.head()})
         self.assertIsNone(event.spent_merge_approver(self.ws, self.ref, self.head()))
 
+    def test_a_review_id_that_names_its_repository_passes_the_sheet_and_validate(self):
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'review': 'code#7'}})
+        self.move('Ready')
+        self.assertIn('Review request: code#7', self.sheet())
+        self.assertIsNone(self.yes(('human', 'Yes, I validate code#7 as the owner.'), review='code#7'))
+        self.assertIn('said yes naming code#7', self.cmd('validate', 'code#7'))
+        self.move('Ready for release')
+
     def team_off(self, decision=''):
         cfg = self.ws / 'workspace.yaml'
         cfg.write_text(cfg.read_text() + 'owner_validation: off\n' + (f'decisions:\n  owner_validation: {decision}\n' if decision else ''))

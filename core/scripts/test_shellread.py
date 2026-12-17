@@ -149,6 +149,13 @@ class Ceilings(unittest.TestCase):
         self.assertEqual(sr.words('run a # b'), [['run', 'a']])
         self.assertEqual(sr.words('run "a # b"'), [['run', 'a # b']])
 
+    def test_a_hash_inside_a_word_is_part_of_it_as_a_shell_reads_it(self):
+        self.assertEqual(sr.words('run.py validate code#7'), [['run.py', 'validate', 'code#7']])
+        self.assertEqual(sr.words('slot.py . code-host merge code#7 && echo $# x#y # gone'),
+                         [['slot.py', '.', 'code-host', 'merge', 'code#7'], ['echo', '$#', 'x#y']])
+        self.assertEqual(sr.words('run a\\ #b c'), [['run', 'a #b', 'c']])
+        self.assertEqual(sr.words('#gone\nrun a'), [['run', 'a']])
+
     def test_another_language_hides_the_push(self):
         self.assertFalse(sr.push_bypass("python3 -c \"import subprocess as s; s.run(['git','pu'+'sh','--no-'+'verify'])\""))
 
