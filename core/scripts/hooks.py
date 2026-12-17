@@ -696,16 +696,20 @@ def worker_item(ws, data):
 def worker_reach_why(ws, data, path):
     """Why a dispatched worker's file tool may not write this path: the folders its sandbox lets its shell write are the
     only ones its file tools write too, since the runtime's own background guard is off for it. None when the call is
-    not a worker's file write or its binding cannot be found."""
+    not a worker's file write. With no workspace found, the worker's own binding names it."""
     import run
     item = os.environ.get(run.WORKER_ENV, '')
     if not path or str(data.get('tool_name') or '') not in WRITERS or not run.ITEM_ID.fullmatch(item):
         return None
-    bound = next((b for b in common.bindings() if b.get('item') == item and inside(b.get('workspace'), ws)
-                  and inside(ws, b.get('workspace'))), None)
+    bound = next((b for b in common.bindings() if b.get('item') == item and (
+        not ws or inside(b.get('workspace'), ws) and inside(ws, b.get('workspace')))), None)
     if not bound:
-        return None
-    box = run.sandbox(ws, item, bound['worktree'], bound.get('hosts') or [])['filesystem']
+        return (f'no dispatch binding for {item} names this workspace on this machine, so what its sandbox allows cannot '
+                'be worked out and its file tools write nothing: park and say so')
+    try:
+        box = run.sandbox(ws or Path(str(bound.get('workspace'))), item, bound['worktree'], bound.get('hosts') or [])['filesystem']
+    except run.Refused as e:
+        return f'the sandbox of the worker on {item} cannot be worked out ({e}), so its file tools write nothing'
     if any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
             not any(inside(path, os.path.expanduser(top)) for top in box['denyWrite']):
         return None
@@ -1159,7 +1163,7 @@ def gate_why(data):
         pass
     runtime = lambda: runtime_why(cmd, path) or transcripts_why(cmd, path, cwd, data)
     if not ws:
-        return unreadable or runtime()
+        return worker_reach_why(None, data, path) or unreadable or runtime()
     filed(ws, data.get('session_id'))
     gated(ws, data.get('session_id'))
     reach = worker_reach_why(ws, data, path)

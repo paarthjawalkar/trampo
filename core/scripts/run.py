@@ -41,6 +41,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import textwrap
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -514,7 +515,7 @@ def sandbox(ws, item, tree, hosts=()):
     cfg = worker_config(ws)
     box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
            'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state),
-                                         *writable_dirs(cfg, keys)],
+                                         *writable_dirs(cfg, keys, ws)],
                           'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), *keys], 'denyRead': keys},
            'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
     sockets = [os.path.expanduser(s) for s in common.listed(cfg, 'unix_sockets')]
@@ -526,18 +527,26 @@ def sandbox(ws, item, tree, hosts=()):
     return box
 
 
-def writable_dirs(cfg, keys):
+def writable_dirs(cfg, keys, ws):
     """The extra folders the team opens to every worker's writes, refused when one is the home folder, holds it, or
-    overlaps a credential folder: a worker that may write there could read or plant a person's keys."""
+    overlaps a credential folder or the workspace: a worker that may write there could read or plant a person's keys, or
+    write the records and approvals the gates read. A relative path would resolve against whichever folder ran the
+    dispatch."""
     home = Path(os.path.realpath(Path.home()))
-    creds = [Path(os.path.realpath(os.path.expanduser(k))) for k in keys]
+    creds = [Path(os.path.realpath(os.path.expanduser(k))) for k in [*keys, '~/.ssh']]
+    ws = Path(os.path.realpath(ws))
     out = []
     for d in common.listed(cfg, 'writable_dirs'):
+        if not os.path.isabs(os.path.expanduser(d)):
+            raise Refused(f'run: writable_dirs lists {d}, which is not a full path: start it with / or ~')
         real = Path(os.path.realpath(os.path.expanduser(d)))
         if real == home or real in home.parents or real == Path(real.anchor):
             raise Refused(f'run: writable_dirs lists {d}, the home folder or one that holds it: name the one folder a tool writes')
         if any(real == c or c in real.parents or real in c.parents for c in creds):
-            raise Refused(f'run: writable_dirs lists {d}, which overlaps a folder under run: credential_dirs')
+            raise Refused(f'run: writable_dirs lists {d}, which overlaps ~/.ssh or a folder under run: credential_dirs')
+        if real == ws or ws in real.parents or real in ws.parents:
+            raise Refused(f'run: writable_dirs lists {d}, which overlaps the workspace: a worker writes there only under '
+                          'its own sessions/<item>/')
         out.append(str(real))
     return out
 
@@ -681,7 +690,7 @@ ITEM_FOLDER = ('.trampo', 'state', 'items')
 def item_text(ws, item):
     """The item as the tracker reads it, for a worker whose sandbox cannot reach the tracker, or None when the slot gives no
     row. Only approvers' comments are copied: anyone who can comment could otherwise put text before a worker that asks
-    no one."""
+    no one. The tracker's text is indented under the copy's own lines, so none of it can pass for an approver's comment."""
     rows = slot_rows(ws, 'tracker', 'read', item)
     if not rows:
         return None
@@ -690,9 +699,11 @@ def item_text(ws, item):
     given = row.get('comments')
     said = [c for c in given if isinstance(c, dict)] if isinstance(given, list) else []
     kept = [c for c in said if any(common.same(str(c.get('by') or ''), a) for a in approvers)]
-    out = [f"# {item}: {row.get('title') or ''}".rstrip(), '', str(row.get('body') or '').strip()]
+    title = ' '.join(str(row.get('title') or '').split())
+    out = [f'# {item}: {title}'.rstrip(), '', textwrap.indent(str(row.get('body') or '').strip(), '    ')]
     if kept:
-        out += ['', "## Approvers' comments"] + [f"- {c.get('by')} {c.get('at') or ''}: {c.get('text') or ''}" for c in kept]
+        out += ['', "## Approvers' comments"] + [
+            f"- {c.get('by')} {c.get('at') or ''}: {str(c.get('text') or '').strip()}".replace('\n', '\n    ') for c in kept]
     if len(said) > len(kept):
         out += ['', f'{len(said) - len(kept)} comment(s) by people who are not approvers left out.']
     return '\n'.join(out).rstrip() + '\n'
@@ -828,16 +839,24 @@ def now_stamp():
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
 
+STAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z')
+SESSION_ID = re.compile(r'[\w.-]{0,128}')
+
+
 def worker_stops(ws, items, since):
     """(item, stamp, session) for each item whose worker's turn ended after `since`, read from the marks the Stop hook
-    leaves in the machine's state folder."""
+    leaves in the machine's state folder. A worker can write that folder, so a mark not in the hook's own shape is not
+    read: its text would reach the controller as if the hook had said it."""
     out = []
     for item in items:
         try:
             mark = json.loads((common.state_dir(ws) / f'worker-stop.{item}').read_text(encoding='utf-8'))
         except (OSError, ValueError):
             continue
-        if isinstance(mark, dict) and str(mark.get('at', '')) > since:
+        if not (isinstance(mark, dict) and isinstance(mark.get('at'), str) and STAMP.fullmatch(mark['at'])
+                and isinstance(mark.get('session', ''), str) and SESSION_ID.fullmatch(mark.get('session', ''))):
+            continue
+        if mark['at'] > since:
             out.append((item, mark['at'], mark.get('session', '')))
     return out
 
@@ -910,6 +929,8 @@ def main(argv=None):
             print('\n'.join(lacks) if lacks else f'{a.item}: every row of the close-out checklist is there')
             return 1 if lacks else 0
         elif a.cmd == 'wait':
+            if a.since and not STAMP.fullmatch(a.since):
+                raise Refused(f'--since takes a time as wait prints it, such as {now_stamp()}')
             print('\n'.join(wait(run, a.since or now_stamp(), a.minutes)))
         elif a.cmd == 'follow':
             print('\n'.join(follow(run)) or 'the tracker already agrees with the phase log')
