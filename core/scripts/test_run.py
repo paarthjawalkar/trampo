@@ -666,6 +666,25 @@ class Confirm(Case):
         self.assertIn('the last QA verdict in sessions/W-1/qa-report.md is FAIL', self.cmd('confirm', 'W-1', status=1))
 
 
+    def reviewed(self, report='Committed 3f9c2ab on w-1-export. Acceptance 1: PROVEN, the CSV downloads.\n'):
+        draft = Path(self.tmp.name) / 'r.md'
+        draft.write_text('Add the export\n\nCloses W-1.\n')
+        ref = self.slot('code-host', 'open-review', 'w-1-export', str(draft))[0]['review']
+        self.write({'op': 'item', 'item': 'W-1', 'set': {'review': ref}})
+        (self.ws / 'sessions/W-1').mkdir(parents=True)
+        (self.ws / 'sessions/W-1/report.md').write_text(report)
+        (self.ws / 'sessions/W-1/qa-report.md').write_text('## Pass 1\n\nVerdict: PASS\n')
+        common.append(self.ws, 'w1', {'kind': 'card', 'ev': 'start', 'subject': 'W-1'})
+        common.append(self.ws, 'w1', {'kind': 'card', 'ev': 'end', 'outcome': 'done', 'goal_met': 'the CSV downloads'})
+        return ref
+
+    def test_a_review_request_that_reports_no_check_holds_the_item(self):
+        ref = self.reviewed()
+        head = self.slot('code-host', 'status', ref)[0]['head']
+        self.assertIn(f'no check ran on {ref} at {head}', self.cmd('confirm', 'W-1', status=1))
+        self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        self.assertNotIn('no check ran', self.cmd('confirm', 'W-1'))
+
     def test_once_qa_passed_confirm_promotes_the_system_facts_the_worker_staged(self):
         (self.ws / 'runbooks/systems').mkdir(parents=True)
         (self.ws / 'runbooks/systems/billing.md').write_text('---\nbasis: code\n---\n\n# billing\n')

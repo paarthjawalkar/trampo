@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Changed
+- `run.py confirm` holds an item whose review request reports no checks at its head commit ("no check ran on <review> at <head>"). An empty list of checks counted as fine before, so a build that never ran let an item close.
+
 ## [0.9.1] - 2026-12-17
 
 ### Added

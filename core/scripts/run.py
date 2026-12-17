@@ -808,6 +808,7 @@ def confirm(run, item):
             bad = [f'{n} is {s}' + ('' if s in ('failed', 'pending') else ' (the slot gives passed, failed or pending: its '
                                     'adapter maps the host\'s own words)') for n, s in (rows[0].get('checks') or {}).items() if s != 'passed']
             lacks += [f"checks not passed on {row['review']}: {', '.join(bad)}"] if bad else []
+            lacks += [f"no check ran on {row['review']} at {rows[0].get('head')}"] if not rows[0].get('checks') else []
             lacks += [f"{rows[0].get('open_findings')} findings still open on {row['review']}"] if rows[0].get('open_findings') else []
     else:
         lacks.append('the run ledger names no review request for this item')
