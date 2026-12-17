@@ -28,7 +28,9 @@ class Launch(test_agent.World):
         (self.bot / 'agents/launch.sh').write_text(f'#!/bin/sh\n[ "$1" = -- ] && shift\necho "$1" >> {self.launched}\n{text}\n')
 
     def ledger(self, now):
-        return common.session_events(self.bot, f'card-agent-{time.strftime("%Y%m%d", time.gmtime(now))}')
+        # a tick 20 minutes after `now` writes to the next day's ledger when `now` is just before midnight UTC
+        days = dict.fromkeys(time.strftime('%Y%m%d', time.gmtime(at)) for at in (now, now + 3600))
+        return [e for day in days for e in common.session_events(self.bot, f'card-agent-{day}')]
 
 
 class Spawned(Launch):
