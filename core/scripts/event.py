@@ -38,11 +38,12 @@ from common import append, config, identity, load_events, path_problem, session_
 from untrusted import DATA, SID_RE, lines as file_lines, outlast_reader, shown
 
 KINDS = ('adhoc', 'card', 'triage', 'run', 'review', 'monitor')
-EVS = ('start', 'touch', 'block', 'clear', 'spawn', 'end', 'usage', 'wrong', 'finding')
+EVS = ('start', 'touch', 'block', 'clear', 'spawn', 'end', 'usage', 'wrong')
 # Written only by the code that checks them: the gate hook records a person's yes, the journal its own writes
 OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", 'write': 'event.py journal', 'remove': 'event.py journal',
               'spend': 'slot.py, when a merge uses an approver\'s yes',
-              'settle': 'the rule book, when an approved rule settles findings or a rule runs dry (findings_rules.py)'}
+              'settle': 'the rule book, when an approved rule settles findings or a rule runs dry (findings_rules.py)',
+              'finding': 'the review agent, from what it posted and what people said of it (review_agent.py)'}
 # `untagged` is what the prompt hook writes before the close gives a touch its cause
 CAUSES = ('criteria', 'direction', 'verification', 'tooling', 'collision', 'approval-gate', 'prompt', 'intake', 'other', 'untagged')
 ASKS = ('grant', 'secret', 'access', 'direction', 'scope', 'environment', 'reviewer', 'ci')
@@ -166,6 +167,19 @@ def emit(ws, a):
     if a.ev == 'start':
         ev.update(core_version=common.core_version(), modes_sha=modes_sha(ws))
     return append(ws, a.sid, ev)
+
+
+def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=None):
+    """The one place a finding line is written, as OWN_WRITER says. A verdict, rank or note the scales do not hold is refused
+    with ValueError, the way the command line would have refused it."""
+    if verdict not in FINDING_VERDICTS:
+        raise ValueError(f'a finding verdict is one of {", ".join(FINDING_VERDICTS)}, got {verdict!r}')
+    if rank is not None and rank not in severity.RANKS:
+        raise ValueError(f'a finding rank is one of {", ".join(severity.RANKS)}, got {rank!r}')
+    if note is not None and len(note) > NOTE_CAP:
+        raise ValueError(f'a note is at most {NOTE_CAP} characters, got {len(note)}')
+    return append(ws, sid, {'kind': 'review', 'ev': 'finding', 'subject': subject, 'verdict': verdict, 'refs': refs, 'rank': rank,
+                            'note': note, 'who': identity(ws) or None})
 
 
 def emit_args(**given):

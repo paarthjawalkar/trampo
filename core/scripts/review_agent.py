@@ -109,6 +109,9 @@ def subject_of(ref):
 
 
 def log(ws, rec, ev, **fields):
+    if ev == 'finding':
+        event.write_finding(ws, rec['sid'], **fields)
+        return Path(ws) / 'telemetry' / 'events' / f"{rec['sid']}.jsonl"
     return ledger(ws, rec['sid'], KIND, ev, **fields)
 
 

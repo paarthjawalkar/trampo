@@ -55,14 +55,14 @@
         "end",
         "usage",
         "wrong",
-        "finding",
         "approve",
         "write",
         "remove",
         "spend",
-        "settle"
+        "settle",
+        "finding"
       ],
-      "description": "approve is written only by the gate hook; write and remove only by the journal; spend only by the slot runner, when a merge uses an approver's yes; settle only by the rule book"
+      "description": "approve is written only by the gate hook; write and remove only by the journal; spend only by the slot runner, when a merge uses an approver's yes; settle only by the rule book; finding only by the review agent"
     },
     "subject": {
       "type": "string",

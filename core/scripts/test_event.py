@@ -559,26 +559,36 @@ class Report(Case):
         self.emit('--ev', 'block', '--cause', 'tooling', '--fp', 'exports:wrong-total', sid='b', kind='triage')
         self.assertIn('exports:wrong-total: 2 sessions (a, b)', self.run_cmd('report'))
 
+    def finding(self, verdict, ref='R1:F1', **more):
+        return event.write_finding(self.ws, 'r', verdict, subject='R1', refs=[ref], **more)
+
     def test_the_review_agents_findings_and_what_people_said_of_them_are_counted(self):
         self.emit('--ev', 'start', '--subject', 'R1', sid='r', kind='review')
         for verdict in ('posted', 'posted', 'posted', 'accepted', 'rejected', 'ignored', 'not-reviewed'):
-            self.emit('--ev', 'finding', '--verdict', verdict, '--refs', 'R1:F1', sid='r', kind='review')
+            self.finding(verdict)
         out = self.run_cmd('stats')
         self.assertIn('review findings: posted 3, accepted 1, rejected 1, ignored 1, not reviewed 1; people accepted 1 of the 2 they decided', out)
 
     def test_a_finding_carries_its_rank_on_the_scale_and_the_report_counts_posted_findings_by_rank(self):
         self.emit('--ev', 'start', '--subject', 'R1', sid='r', kind='review')
         for rank in ('low', 'critical', 'high', 'critical'):
-            self.emit('--ev', 'finding', '--verdict', 'posted', '--rank', rank, '--refs', 'R1:F1', sid='r', kind='review')
-        self.emit('--ev', 'finding', '--verdict', 'posted', '--refs', 'R1:F9', sid='r', kind='review')
+            self.finding('posted', rank=rank)
+        self.finding('posted', 'R1:F9')
         self.assertEqual(self.events('r')[-2]['rank'], 'critical')
         self.assertIn('review findings posted by rank: critical 2, high 1, medium 0, low 1', self.run_cmd('report'))
         self.assertIn('--rank', self.refused('--ev', 'touch', '--cause', 'other', '--rank', 'high'))
-        self.refused('--ev', 'finding', '--verdict', 'posted', '--rank', 'BLOCKER', sid='r', kind='review')
+        with self.assertRaises(ValueError):
+            self.finding('posted', rank='BLOCKER')
 
-    def test_a_finding_needs_its_verdict_and_nothing_else_takes_one(self):
-        self.assertIn('--verdict', self.refused('--ev', 'finding', kind='review'))
+    def test_a_finding_is_written_only_by_the_review_agent_and_only_with_a_known_verdict(self):
+        before = len(common.load_events(self.ws)[0])
+        why = self.refused('--ev', 'finding', '--verdict', 'fixed', '--refs', 'R1:F1', sid='r', kind='review')
+        self.assertIn('review_agent.py', why)
         self.assertIn('--verdict', self.refused('--ev', 'touch', '--cause', 'other', '--verdict', 'posted'))
+        for bad in ({'verdict': 'fixd'}, {'verdict': 'posted', 'note': 'x' * 141}):
+            with self.assertRaises(ValueError):
+                self.finding(**bad)
+        self.assertEqual(len(common.load_events(self.ws)[0]), before)
 
     def test_open_blocks_wait_until_cleared(self):
         self.emit('--ev', 'start', '--subject', 'refund-letter')
