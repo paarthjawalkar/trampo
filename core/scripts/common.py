@@ -240,6 +240,28 @@ def listed(cfg, key):
     return [str(v) for v in value] if isinstance(value, list) else []
 
 
+REVIEW_ID = re.compile(r'([A-Za-z0-9_][A-Za-z0-9_.-]{0,79})#([0-9]{1,20})', re.ASCII)
+UNNAMED_REVIEW = 'name the repository: <repository>#<number>'
+
+
+def repository_name(entry):
+    """A repository's short name, as a code host shows it: the last part of its folder or address, without .git."""
+    return re.split(r'[/\\:]', str(entry).rstrip('/\\'))[-1].removesuffix('.git')
+
+
+def repository_names(cfg):
+    return {repository_name(r) for r in listed(cfg, 'repositories')}
+
+
+def review_unnamed(cfg, ref):
+    """UNNAMED_REVIEW when the team declares more than one repository and `ref` is not <repository>#<number> naming one
+    of them exactly, else None. One review number is ambiguous across repositories."""
+    if len(listed(cfg, 'repositories')) < 2:
+        return None
+    found = REVIEW_ID.fullmatch(str(ref))
+    return None if found and found[1] in repository_names(cfg) else UNNAMED_REVIEW
+
+
 def same(a, b):
     return str(a).strip().casefold() == str(b).strip().casefold()
 

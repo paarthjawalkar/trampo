@@ -254,6 +254,9 @@ def apply(run, batch):
             if not re.fullmatch(r'[\w.-]+', item) or not isinstance(given, dict) or any(k not in LEDGER_CELLS for k in given):
                 raise Refused(f"{where}: an item record sets some of {', '.join(LEDGER_CELLS)}")
             apart(run, item)
+            unnamed = given.get('review') and common.review_unnamed(approval.approved_config(run.ws), cell(given['review']))
+            if unnamed:
+                raise Refused(f'{where}: {unnamed}')
             ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update({k: cell(v) for k, v in given.items()})
         else:
             raise Refused(f'record {n}: op is one of block, edit, move, item')
@@ -948,7 +951,10 @@ def confirm(run, item):
             lacks.append(f'{point} names {by.group(1)}, a session the records do not show')
         elif not errors or int(errors.group(1)):
             lacks.append(f'{point} has no console error count of zero')
-    if row.get('review'):
+    unnamed = row.get('review') and common.review_unnamed(approval.approved_config(run.ws), row['review'])
+    if unnamed:
+        lacks.append(f"{row['review']} does not name its repository: {unnamed}")
+    elif row.get('review'):
         rows = slot_rows(run.ws, 'code-host', 'status', row['review'])
         if rows is None:
             lacks.append(f"the code-host slot could not read {row['review']}: ask a person for its build and review state")

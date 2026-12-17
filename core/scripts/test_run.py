@@ -1227,5 +1227,54 @@ class OwnerValidation(Case):
         self.assertEqual(run.Run(self.ws, 'export').phases()['W-1'], 'Ready for release')
 
 
+class ReviewNamesRepository(Case):
+    """With more than one repository declared, a review id is <repository>#<number>, the repository one the team declared."""
+    SAID = 'name the repository: <repository>#<number>'
+
+    def setUp(self):
+        super().setUp()
+        self.cmd('plan', 'W-1')
+
+    def two(self):
+        cfg = self.ws / 'workspace.yaml'
+        line = f'  - {self.code.resolve()}\n'
+        cfg.write_text(cfg.read_text().replace(line, line + '  - git@host.invalid:team/docs.git\n'))
+
+    def review(self, ref, status=0):
+        return self.write({'op': 'item', 'item': 'W-1', 'set': {'review': ref}}, status=status)
+
+    def test_write_refuses_a_review_id_that_names_no_declared_repository(self):
+        self.two()
+        for ref in ('7', 'Code#7', 'other#7', 'code#7#8', 'code#7a', 'code#', '#7', 'code#\u0663', 'code/x#7', ' code#7x'):
+            self.assertIn(self.SAID, self.review(ref, status=1), ref)
+        self.assertEqual(run.Run(self.ws, 'export').ledger()['W-1']['review'], '')
+        self.review('code#7')
+        self.review('docs#12')
+        self.assertEqual(run.Run(self.ws, 'export').ledger()['W-1']['review'], 'docs#12')
+
+    def test_one_repository_takes_a_bare_id_as_before(self):
+        self.review('7')
+        self.assertEqual(run.Run(self.ws, 'export').ledger()['W-1']['review'], '7')
+        self.assertNotIn(self.SAID, self.cmd('confirm', 'W-1', status=1))
+
+    def test_confirm_lists_a_bare_id_written_before_the_second_repository(self):
+        self.review('7')
+        self.two()
+        self.assertIn(f'7 does not name its repository: {self.SAID}', self.cmd('confirm', 'W-1', status=1))
+
+    def test_confirm_lists_an_id_naming_a_repository_the_team_no_longer_declares(self):
+        self.two()
+        self.review('docs#7')
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().replace('  - git@host.invalid:team/docs.git\n', '  - git@host.invalid:team/site.git\n'))
+        self.assertIn(f'docs#7 does not name its repository: {self.SAID}', self.cmd('confirm', 'W-1', status=1))
+
+    def test_a_merge_of_a_bare_id_is_refused_before_any_yes_is_read(self):
+        import slot
+        self.two()
+        self.assertIn(self.SAID, slot.merge_refusal(self.ws, ['7']))
+        self.assertNotIn(self.SAID, slot.merge_refusal(self.ws, ['code#7']))
+
+
 if __name__ == '__main__':
     unittest.main()
