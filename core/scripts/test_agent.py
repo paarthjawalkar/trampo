@@ -4505,6 +4505,21 @@ class ReleaseAlerts(ReleaseMonitorWorld):
             self.go(self.t0 + n * 2 * DAY_ + 3600)
         self.assertEqual([n for n in self.alarm_notes() if 'removal' in n], [])
 
+    def test_false_alarms_older_than_30_days_do_not_count(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        folder = self.watch / 'sessions/release-monitor/alarms'
+        folder.mkdir(parents=True)
+        old = agent.stamp(self.t0 - 40 * DAY_)
+        for n in range(3):
+            (folder / f'old-{n}.md').write_text(f'Alarm: billing/errors\nSystem: billing\nFired: {old}\nAction recorded:\nFalse alarm: yes\nCleared: {old}\n')
+        self.go(self.t0)
+        self.assertEqual([n for n in self.alarm_notes() if 'removal' in n], [])
+        (folder / 'old-0.md').write_text((folder / 'old-0.md').read_text().replace(old, agent.stamp(self.t0 - 5 * DAY_)))
+        (folder / 'old-1.md').write_text((folder / 'old-1.md').read_text().replace(old, agent.stamp(self.t0 - 4 * DAY_)))
+        (folder / 'old-2.md').write_text((folder / 'old-2.md').read_text().replace(old, agent.stamp(self.t0 - 3 * DAY_)))
+        self.go(self.t0 + 60)
+        self.assertEqual(len([n for n in self.alarm_notes() if 'removal' in n]), 1)
+
     def test_three_windows_with_no_action_propose_a_fix_or_removal(self):
         self.runbook(self.ENTRY + 'action: page the on-call\n')
         self.three_firings()
