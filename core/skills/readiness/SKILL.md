@@ -85,7 +85,9 @@ checks and a walk of its own steps to done, with its remaining questions in one 
 - **A card:** the checks and the verdict go in the Readiness block of its own record (`sessions/<item>/session.md`),
   the questions in the intake's open questions. Write `Verdict: READY` there once nothing is open: at once when
   nothing is needed from the owner, otherwise when the person has answered. Under a run, or from an approved draft,
-  cite those rows and ask nothing they answer.
+  cite those rows and ask nothing they answer. Run the card check first (`python3 core/scripts/card_check.py <card>`):
+  each gap's question joins the questions here, with who must answer, so the owner is asked once. A gap the check names
+  that would stop the build is a question, never a default.
 - **A draft:** the checks and the questions go in the Readiness block of the draft, so approving the draft answers
   them.
 - Write the full `sessions/<item>/readiness.md` from the same template only when the item has a production data step,

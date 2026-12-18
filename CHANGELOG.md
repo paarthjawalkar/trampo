@@ -6,6 +6,12 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+- The card check, `core/scripts/card_check.py <card>`: it reads a card record's goal list, requirement-to-test map and misuse table and returns PASS or at most three gaps, ranked by how surely each would stop the build, each with its anchor (the table and row), who must answer (the card's author, the approver or the implementer) and the one question to ask. `--json` for callers; exit 0 on PASS, 1 on gaps, 2 on a record it cannot read. The card record template gains criteria and an expected size on each goal-list slice (3 to 5 criteria, and a slice over about 200 changed lines is split before slice one), a `Touches` field and a `## Misuse table` (who, the input they control, what the code must refuse, its test), required when the card touches a gate, an approval, a sandbox, a path check or untrusted input. The card mode's intake runs the check before slice one and the readiness skill asks its questions in one ask. `hooks: card-check` is `log` by default, which writes a push with the check not PASS to the card's push log; `block` makes the push check refuse every push of the card's code repositories while the check is not PASS, whatever it carries (no new commit, `--all`, `--tags`, `--mirror`, a target built at run time; the workspace's own repository is excepted) and `run.py dispatch` refuse the item, naming the gaps. Tagging review findings as criterion gaps or misses is not in this change; it comes with the measures.
+
+### Changed
+- A push refspec of the form `:name` is a branch delete and is skipped by the push check like `--delete` and `-d`. Before, an empty source resolved to the current head, so `push-proof: block` refused or allowed a colon delete depending on whether the branch held unpushed commits.
+
 ## [0.10.0] - 2026-12-18
 
 ### Added

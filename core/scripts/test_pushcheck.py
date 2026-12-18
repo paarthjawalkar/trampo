@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A push of card code with no passing check, or one that adds stubs, is written to the card's record and never stopped."""
+"""A push of card code with no passing check, or one that adds stubs, is written to the card's record. Only `push-proof: block`
+and `card-check: block` stop one."""
 import contextlib
 import io
 import json
@@ -15,6 +16,7 @@ import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
 import pushcheck  # noqa: E402
+from test_card_check import record  # noqa: E402
 
 SH = testenv.sh
 
@@ -280,6 +282,189 @@ class Unread(Case):
         self.assertIn('Pushed with no check read: ', self.log())
         rows = [json.loads(l) for l in (self.ws / '.trampo' / 'state' / 'hook-log.jsonl').read_text().splitlines()]
         self.assertTrue(any(r.get('hook') == 'push-check' for r in rows))
+
+
+
+
+class Delete(Case):
+    def test_a_colon_delete_is_skipped_like_delete_whatever_is_unpushed(self):
+        f = self.ws / 'workspace.yaml'
+        f.write_text(f.read_text() + 'hooks:\n  push-proof: block\n')
+        self.commit('app/a.py', 'y = 2\n')
+        for cmd in ('git push origin :old', 'git push origin :a :b'):
+            self.assertIsNone(self.push(cmd), cmd)
+        self.assertEqual('', self.log())
+        self.assertTrue(self.push('git push origin feature :old'))
+
+
+class CardCheck(Case):
+    SHORT = ['| 1 | Export | R1; R2 | ok; logs | 120 | 1 | | | |']
+
+    def record(self, text):
+        d = self.ws / 'sessions' / 'refund-letter'
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'session.md').write_text(text)
+
+    def ready(self, **mode):
+        f = self.ws / 'workspace.yaml'
+        f.write_text(f.read_text() + 'hooks:\n  push-proof: off\n' + ''.join(f'  {k}: {v}\n' for k, v in mode.items()))
+        self.commit('app/a.py', 'y = 2\n')
+
+    def test_block_refuses_a_push_for_a_card_with_gaps_and_names_them(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        why = self.push()
+        self.assertIn('card check', why)
+        self.assertIn('Goal list, row 1', why)
+        self.assertIn('3 to 5 criteria', why)
+        self.assertIn('Refused a push', self.log())
+
+    def test_log_lets_the_push_through_and_writes_the_line(self):
+        self.ready(**{'card-check': 'log'})
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push())
+        self.assertIn('Pushed. The card check', self.log())
+        self.assertIn('card check', self.log())
+        self.assertIn('Goal list, row 1', self.log())
+
+    def test_the_default_is_log(self):
+        self.ready()
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push())
+        self.assertIn('card check', self.log())
+
+    def test_a_pass_goes_through_under_block_and_writes_nothing(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record())
+        self.assertIsNone(self.push())
+        self.assertEqual('', self.log())
+
+    def test_block_recomputes_so_a_forged_verdict_line_does_not_pass(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT, verdict='Card check: PASS'))
+        self.assertTrue(self.push())
+
+    def test_block_refuses_a_card_whose_record_is_missing_and_says_so(self):
+        self.ready(**{'card-check': 'block'})
+        why = self.push()
+        self.assertIn('sessions/refund-letter/session.md', why)
+
+    def test_log_writes_nothing_for_a_card_with_no_record(self):
+        self.ready(**{'card-check': 'log'})
+        self.assertIsNone(self.push())
+        self.assertEqual('', self.log())
+
+    def test_off_checks_nothing(self):
+        self.ready(**{'card-check': 'off'})
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push())
+        self.assertEqual('', self.log())
+
+    UNREAD = ('git push --all', 'git push --tags', 'git push --mirror', 'git push origin $B', 'git push origin feature:refs/heads/x*')
+
+    def test_block_refuses_a_push_the_check_reads_only_partly(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        for cmd in self.UNREAD:
+            why = self.push(cmd)
+            self.assertIn('card check', why or '', cmd)
+            self.assertIn('Goal list, row 1', why, cmd)
+
+    def test_block_lets_a_partly_read_push_through_when_the_card_check_passes(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record())
+        for cmd in self.UNREAD:
+            self.assertIsNone(self.push(cmd), cmd)
+
+    def test_log_and_off_let_a_partly_read_push_through(self):
+        self.ready(**{'card-check': 'log'})
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push('git push --all'))
+
+    def test_a_push_that_raises_inside_the_review_is_refused_under_block(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        orig = pushcheck.resolve
+        pushcheck.resolve = lambda *a: 1 / 0
+        try:
+            why = self.push()
+        finally:
+            pushcheck.resolve = orig
+        self.assertIn('card check', why or '')
+
+    def test_the_workspace_own_repository_stays_exempt_under_block(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push('git push', cwd=self.ws))
+
+    def test_an_unreadable_record_is_worded_as_unread_in_the_log(self):
+        self.ready(**{'card-check': 'log'})
+        self.record('# nothing\n')
+        self.assertIsNone(self.push())
+        self.assertIn('could not read the record', self.log())
+        self.assertNotIn('not PASS', self.log())
+
+    def test_a_line_is_written_once_per_card_log(self):
+        self.ready(**{'card-check': 'log'})
+        self.record(record(goal=self.SHORT))
+        self.push()
+        self.commit('app/b.py', 'z = 3\n')
+        self.push()
+        self.assertEqual(1, self.log().count('Goal list, row 1'))
+        self.record('# nothing\n')
+        self.push()
+        self.commit('app/c.py', 'w = 4\n')
+        self.push()
+        self.assertEqual(1, self.log().count('could not read the record'))
+
+
+    NO_NEW = ('git push origin feature:other', 'git push -f origin main~0:feature', 'git push origin feature:refs/tags/v1',
+              'git push origin feature')
+
+    def sent(self, **mode):
+        self.ready(**mode)
+        SH(self.repo, 'git', 'push', '-q', 'origin', 'feature')
+
+    def test_block_refuses_a_push_that_carries_no_new_commit(self):
+        self.sent(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        for cmd in self.NO_NEW:
+            why = self.push(cmd)
+            self.assertIn('card check', why or '', cmd)
+            self.assertIn('Goal list, row 1', why, cmd)
+
+    def test_block_lets_a_push_that_carries_no_new_commit_through_when_the_card_check_passes(self):
+        self.sent(**{'card-check': 'block'})
+        self.record(record())
+        for cmd in self.NO_NEW:
+            self.assertIsNone(self.push(cmd), cmd)
+
+    def test_log_writes_the_card_line_for_a_push_that_carries_no_new_commit(self):
+        self.sent(**{'card-check': 'log'})
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push('git push origin feature:other'))
+        self.assertIn('The card check', self.log())
+
+    def test_the_workspace_own_repository_is_never_refused_even_for_a_partly_read_push(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        for cmd in ('git push --all', 'git push --tags', 'git push origin $B', 'git push origin feature:other'):
+            self.assertIsNone(self.push(cmd, cwd=self.ws), cmd)
+        self.assertNotIn('Refused', self.log())
+
+    def test_a_partly_read_push_from_a_folder_that_is_no_repository_is_refused(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        plain = self.top / 'plain'
+        plain.mkdir()
+        for cmd in ('git push --all', 'git push origin feature'):
+            self.assertIn('card check', self.push(cmd, cwd=plain) or '', cmd)
+
+    def test_a_colon_delete_is_never_refused_by_the_card_check(self):
+        self.sent(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push('git push origin :old'))
+        self.assertIsNone(self.push('git push --delete origin old'))
 
 
 if __name__ == '__main__':

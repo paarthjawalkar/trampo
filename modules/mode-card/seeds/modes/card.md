@@ -52,15 +52,38 @@ Verify every claim the card makes against the code and the data, then write into
   Draft the corrected text for that comment with `/trampo-planning:write-acceptance-criteria` (a story) or
   `/trampo-planning:write-task-description` (a task or a bug), so the item is fixed at its source.
 - **Goal list:** the card cut into vertical slices, each buildable and checkable on its own, each with an estimate.
-  Map every requirement of the card to a slice, and label anything you added as *not in the card*.
+  Each slice states 3 to 5 criteria (each one a thing a test can check) and an expected size in changed lines outside
+  tests. A slice expected over about 200 lines is split before slice one, not at pre-push. Map every requirement of the
+  card to a slice, and label anything you added as *not in the card*.
 - **Requirement-to-test map**, before the first failing test: every scenario and stated rule, the test that proves it,
-  and the line where that test failed first. A requirement with no row does not reach QA.
+  and the line where that test failed first. A requirement with no row does not reach QA. Each criterion names its
+  test through its requirement's row. The card check counts the `;` separated pieces of a slice's criteria, and looks for a
+  test row of each requirement of the slice; it does not match a criterion to a test one by one. A cell that is empty, one
+  `<placeholder>`, or one of `-`, `n/a`, `na`, `tbd`, `todo`, `none`, `?` counts as empty, after width variants are folded
+  (`ＴＢＤ` reads as `TBD`) and invisible format characters such as a zero-width space are removed.
 - **Path table for the card's central rule:** state the rule in one sentence, then list every path that can break it
   (each caller, job, retry and error path; search for them), each with its test or the line that shows it cannot be
   reached.
+- **Misuse table**, beside the path table, when the card touches a gate, an approval, a sandbox, a path check or input
+  nobody trusted: set the record's `Touches` field to those it touches (`none` otherwise). The table lists who could
+  misuse the rule, the input they control and what the code must refuse, each row with its test. Before it is written,
+  survey the inputs the code reads from real data (logs, transcripts, payloads); an input shape not listed is refused.
 - **Plan check:** a read-only helper, briefed to break the plan and not to confirm it, reads the goal list, the
-  requirement-to-test map and the path table against the card and the code: a requirement with no slice, a slice that
-  cannot be checked alone, a path the table misses. What it finds is fixed before the person sees the plan.
+  requirement-to-test map, the path table and the misuse table against the card and the code: a requirement with no
+  slice, a slice that cannot be checked alone, a path the table misses. It lists every input the item reads, and flags
+  any input that no criterion covers. What it finds is fixed before the person sees the plan.
+- **Card check**, before slice one: `python3 core/scripts/card_check.py <card>` reads the record's tables and returns
+  PASS, or at most three gaps ranked by how surely each would stop the build, each with the table and row, who must
+  answer (the card's author, the approver or the implementer) and the one question to ask. It reads the slice
+  criteria and size, the requirement-to-test map and, from the `Touches` field, whether a misuse table is required.
+  Write its verdict line under `Card check:` in the Readiness block, and add each gap's question to the open
+  questions so readiness asks them in one ask. `hooks: card-check` in `workspace.yaml` sets what a gap stops: `log`
+  (the default) writes a line to the card's push log when a push goes out with the check not PASS, `block` refuses
+  every push of the card's code repositories while the check is not PASS, whatever the push carries (a push with no new
+  commit, `--all`, `--tags`, `--mirror`, a target built at run time, a folder that is no repository), except the
+  workspace's own repository; deleting a branch (`--delete`, `-d`, a `:name` refspec) is not a push to it. `block` also
+  makes `run.py dispatch` refuse the item, naming the gaps. `off` skips the check. The push check and
+  dispatch read the record again, so an edited verdict line passes nothing.
 - **Readiness**, through the core `readiness` skill on this card alone: its capability checks, each of which reads
   and never writes, and a walk of the card's steps to done, past the review request to release. Its checks and its
   verdict go in the record's Readiness block, and its questions join the open questions. A production data step, a
