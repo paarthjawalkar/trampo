@@ -2081,6 +2081,18 @@ class ReviewEvidence(ReviewAgentWorld):
         self.assertEqual(sorted(agent.load(self.bot, 'review-agent', 'reviews')[self.ref]['seen'].values()), ['fixed'])
         self.assertEqual(len(self.gaps([c['text'] for c in self.comments(self.ref)])), 1)
 
+    def test_a_gap_stays_posted_when_the_change_moves_to_a_head_no_pass_names(self):
+        cfg = self.bot / 'agents/review-agent.yaml'
+        cfg.write_text(cfg.read_text().replace('cap: 1', 'cap: 2'))
+        self.stale()
+        self.review()
+        self.new_head(self.ref)
+        self.go()
+        self.reviewed(self.ref)
+        self.assertNotIn('fixed', self.verdicts())
+        self.assertEqual(sum('The QA report now has a PASS' in c['text'] for c in self.comments(self.ref)), 0)
+        self.assertIsNone(agent.load(self.bot, 'review-agent', 'reviews')[self.ref]['proved_at'])
+
     def test_a_gap_left_open_when_the_change_closes_is_never_booked_ignored(self):
         self.stale()
         self.review()
@@ -2316,6 +2328,33 @@ class ReviewEvidence(ReviewAgentWorld):
         self.go()
         self.assertEqual(self.verdicts(), ['posted', 'fixed'])
         self.assertEqual(sum('The QA report now has a PASS' in c['text'] for c in self.comments(self.ref)), 1)
+
+    def test_a_gap_over_two_items_closes_only_when_every_item_has_a_pass_at_the_head(self):
+        (agent.kept(self.bot)).mkdir(parents=True, exist_ok=True)
+        (agent.kept(self.bot) / 'outward.json').write_text(json.dumps(
+            {'W-8': {'review': self.ref}, 'W-9': {'review': self.ref}}))
+        self.ready()
+        self.review()
+        self.assertEqual(self.verdicts(), ['posted'])
+        self.qa(self.pass_at(self.head), item='W-8')
+        self.go()
+        self.assertEqual(self.verdicts(), ['posted'])
+        self.assertEqual(sum('The QA report now has a PASS' in c['text'] for c in self.comments(self.ref)), 0)
+        self.qa(self.pass_at(self.head), item='W-9')
+        self.go()
+        self.assertEqual(self.verdicts(), ['posted', 'fixed'])
+
+    def test_a_folder_the_hand_over_or_an_agent_holds_names_is_a_conflict_and_not_a_run(self):
+        (agent.kept(self.bot)).mkdir(parents=True, exist_ok=True)
+        (agent.kept(self.bot) / 'outward.json').write_text(json.dumps({'w-9': {'review': 'R-other'}}))
+        (self.bot / 'agents' / 'card-agent.yaml').write_text('kind: card\nassignee: Tin Agent\n')
+        agent.mark(self.bot, 'card-agent', 'pool', json.dumps({'W-5': agent.stamp(time.time())}))
+        for folder in ('W-9', 'W-5', 'run-1'):
+            self.run_ledger(folder, 'W-1', 'R-other')
+        runs, conflicts, damaged = run.trusted_runs(self.bot)
+        self.assertEqual([r.name for r in runs], ['run-1'])
+        self.assertEqual(conflicts, ['W-5', 'W-9'])
+        self.assertEqual(damaged, [])
 
     def test_a_ledger_in_a_folder_the_hand_over_names_is_never_read_and_one_a_ledger_names_only_adds_items(self):
         self.link()
