@@ -289,6 +289,26 @@ class RefusedWorktree(Case):
         self.assertNotEqual(code, 0)
         self.assertIn('already waiting', text)
 
+    def test_a_recorded_worktree_holding_uncommitted_work_is_kept(self):
+        w = self.killed_setup(True)
+        (w / 'notes.md').write_text('resolved by hand\n')
+        code, text = self.sync()
+        self.assertNotEqual(code, 0)
+        self.assertIn('already waiting', text)
+        self.assertEqual((w / 'notes.md').read_text(), 'resolved by hand\n')
+
+    def test_a_recorded_worktree_of_another_clone_is_kept(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\nclone\n'})
+        w = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        os.rmdir(w)
+        testenv.sh(self.other, 'git', 'worktree', 'add', '-q', '--detach', str(w), 'origin/main')
+        common = Path(testenv.sh(self.ws, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
+        (common / sync.NAME).write_text(f'worktree={w}\nhead={self.rev("HEAD")}\n')
+        code, text = self.sync()
+        self.assertNotEqual(code, 0)
+        self.assertIn('already waiting', text)
+        self.assertTrue(w.exists())
+
     def test_a_recorded_replay_folder_that_cannot_be_listed_stops_the_sync(self):
         self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
         kept = Path(tempfile.mkdtemp(dir=self.tmp.name))

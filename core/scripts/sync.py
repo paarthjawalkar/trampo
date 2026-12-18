@@ -378,10 +378,16 @@ class Sync:
         if code or os.path.realpath(top.strip()) != os.path.realpath(folder) or (folder / '.git').is_dir():
             return False
         code, gitdir = run(folder, 'rev-parse', '--path-format=absolute', '--git-dir')
-        if code:
+        code2, shared = run(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        if code or code2 or os.path.realpath(shared.strip()) != os.path.realpath(self.common_dir):
             return False
         if any((Path(gitdir.strip()) / n).exists() for n in ('CHERRY_PICK_HEAD', 'sequencer', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD')):
             return False
+        # a setup killed before checkout leaves the .git file alone; anything else must hold no work of a person's
+        if [p.name for p in folder.iterdir()] != ['.git']:
+            code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
+            if code or said.strip():
+                return False
         code, head = run(folder, 'rev-parse', '-q', '--verify', 'HEAD')
         return not code and ok(self.ws, 'merge-base', '--is-ancestor', head.strip(), self.origin)
 
