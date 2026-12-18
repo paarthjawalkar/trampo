@@ -4473,9 +4473,9 @@ class ReleaseWatchClose(ReleaseMonitorWorld):
         kept = json.loads((self.watch / '.trampo/agents/agent-release-monitor.closed').read_text())
         self.assertEqual(kept[self.items[0]]['check'], 'none: a vendor outage')
         path.write_text(self.record().replace('Closed:', 'Opened:'))
+        self.assertEqual(self.close()[0], 1)
         self.go(self.t0 + 900)
         self.assertRegex(self.record(), r'(?m)^Closed: ')
-        self.assertEqual(self.close()[0], 1)
 
     def test_no_agent_may_close_a_watch_not_even_the_agents_monitor(self):
         path = self.watch / 'sessions/release-monitor' / f'{self.items[0]}.md'

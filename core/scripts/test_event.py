@@ -267,6 +267,7 @@ class CheckRuleHoles(IncidentClose):
         (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
         (ws / 'runbooks/systems/billing.md').write_text(text)
         self.assertTrue([f for f in doctor.check_runbook_watch(ws) if 'more than one entry' in f])
+        self.assertTrue([f for f in doctor.check(ws)[0] if 'more than one entry' in f])
         (ws / 'runbooks/systems/billing.md').write_text(text.split('\n### errors\nquery')[0] + '\n')
         self.assertEqual(doctor.check_runbook_watch(ws), [])
 
