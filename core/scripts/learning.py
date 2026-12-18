@@ -13,6 +13,7 @@ import random
 import re
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import common
 import event
@@ -149,30 +150,79 @@ def touched(release_diff, fix_diff):
     return bool(lines_of(release_diff)[0] & lines_of(fix_diff)[1])
 
 
-def fix_within(ws, commit, at):
-    """Whether a commit made within FIX_DAYS of `at` touches lines the release commit changed, read from the git history
-    of the repository the team lists that holds the commit."""
-    for repo in (r for r in common.listed(common.config(ws), 'repositories') if os.path.isabs(r) and os.path.isdir(r)):
+def clones(ws):
+    """The folders that hold the repositories the team lists: a listed folder as it is, a listed address in the clone a working
+    area of this machine holds, found the way dispatch finds it (the area, or a folder in it, named for the repository or
+    cloned from that address)."""
+    found = []
+    areas = [Path(os.path.realpath(a)) for a in common.areas()]
+    for entry in (r.rstrip('/') for r in common.listed(common.config(ws), 'repositories')):
+        if os.path.isabs(entry):
+            found += [entry] if os.path.isdir(entry) else []
+            continue
+        name = common.repository_name(entry)
+        for area in areas:
+            for folder in [area, *(sorted(area.iterdir()) if area.is_dir() else [])]:
+                if folder.is_dir() and (folder.name == name or common.git(folder, 'config', '--get', 'remote.origin.url')[1].rstrip('/') == entry) \
+                        and common.git(folder, 'rev-parse', '--git-dir')[0]:
+                    found.append(str(folder))
+    return found
+
+
+def default_branch(repo):
+    head = common.git(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
+    for name in ([head[1]] if head[0] and head[1] else []) + ['main', 'master']:
+        if common.git(repo, 'rev-parse', '--verify', '--quiet', f'{name}^{{commit}}')[0]:
+            return name
+    return None
+
+
+def whole_change(repo, commit):
+    """The diff from where the change left the repository's default branch to the commit, or None when git cannot say. A commit
+    the default branch already holds is read against its first parent."""
+    main = default_branch(repo)
+    full = common.git(repo, 'rev-parse', commit)
+    base = common.git(repo, 'merge-base', main, commit) if main and full[0] else (False, '')
+    if not base[0]:
+        return None
+    start = f'{commit}^1' if base[1] == full[1] else base[1]
+    ok, diff = common.git(repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', start, commit)
+    return diff if ok else None
+
+
+def fix_within(ws, commit, first_watch):
+    """True when a commit made after the release commit and within FIX_DAYS of the first watch line removes or rewrites a line
+    the change added, False when none does, None when the history could not be read: no listed repository holds the commit, or
+    git failed. The repository is the one the team lists that holds the commit."""
+    for repo in clones(ws):
         if not common.git(repo, 'cat-file', '-e', f'{commit}^{{commit}}')[0]:
             continue
-        ok, release = common.git(repo, 'diff', '-U0', '--no-color', f'{commit}^', commit)
+        release = whole_change(repo, commit)
+        made = common.git(repo, 'show', '-s', '--format=%ct', commit)
         found, log = common.git(repo, 'log', '--no-merges', '--format=%H %ct', f'{commit}..HEAD')
-        for sha, when in (l.split() for l in log.splitlines() if ok and found):
-            if at <= int(when) <= at + FIX_DAYS * 86400 and touched(release, common.git(repo, 'show', '-U0', '--no-color',
-                                                                                         '--format=', sha)[1]):
-                return True
+        if release is None or not made[0] or not made[1].isdigit() or not found:
+            return None
+        for sha, when in (l.split() for l in log.splitlines()):
+            if int(made[1]) <= int(when) <= first_watch + FIX_DAYS * 86400:
+                shown, diff = common.git(repo, 'show', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--format=', sha)
+                if not shown:
+                    return None
+                if touched(release, diff):
+                    return True
         return False
-    return False
+    return None
 
 
 def record_escapes(ws, name, kind, now):
     """Write an escape against the review and the QA of each released change whose watch failed, or that a commit made within
-    14 days of its release fixed on lines it changed. Once per change. Never raises: the release tick does not wait on it."""
+    14 days of the first watch line fixed on lines it changed. Once per change. A change whose history could not be scanned is
+    marked not-scanned until a later tick reads it. Never raises: the release tick does not wait on it."""
     try:
         import agent
         import outward
         events = common.load_events(ws)[0]
-        have = {e.get('subject') for e in events if e.get('ev') == 'escape'}
+        have = {e.get('subject') for e in events if e.get('ev') == 'escape' and e.get('refs')}
+        state = {e.get('subject'): e.get('note') for e in events if e.get('ev') == 'escape' and e.get('note') in event.SCAN_STATES}
         failed = {e['refs'][0] for e in events if e.get('ev') == 'usage' and e.get('refs') and isinstance(e.get('usage'), dict)
                   and e['usage'].get('check') == 'release' and e['usage'].get('verdict') == 'FAIL'}
         try:
@@ -184,16 +234,25 @@ def record_escapes(ws, name, kind, now):
         def write(item, why):
             day_sid[:] = day_sid or [agent.day_ledger(ws, name, kind, now)]
             event.write_escape(ws, day_sid[0], kind, item, why)
-            have.add(item)
+            if why in event.SCAN_STATES:
+                state[item] = why
+            else:
+                have.add(item)
 
         for item in sorted(failed - have):
             write(item, 'watch-failed')
         for item, ts in event.release_times(events).items():
             commit = (held.get(item) or {}).get('commit') if isinstance(held.get(item), dict) else None
-            if item in have or now - epoch(ts) > SCAN_DAYS * 86400 or not COMMIT.fullmatch(str(commit)):
+            if item in have or now - epoch(ts) > SCAN_DAYS * 86400:
                 continue
-            if fix_within(ws, commit, epoch(ts)):
+            try:
+                found = fix_within(ws, commit, epoch(ts)) if COMMIT.fullmatch(str(commit)) else None
+            except Exception:  # noqa: BLE001
+                found = None
+            if found:
                 write(item, 'fix-within-14-days')
+            elif (found is None) != (state.get(item) == 'not-scanned') and (found is None or item in state):
+                write(item, 'not-scanned' if found is None else 'scanned')
     except Exception:  # noqa: BLE001
         pass
 

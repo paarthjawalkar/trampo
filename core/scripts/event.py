@@ -70,6 +70,7 @@ LABELLED = ('fixed', 'accepted', 'accepted-risk', 'rejected', 'ignored')
 GAPS = ('criterion-gap', 'build-miss')
 ESCAPE_STAGES = ('review', 'qa')
 ESCAPE_WHYS = ('watch-failed', 'fix-within-14-days')
+SCAN_STATES = ('not-scanned', 'scanned')
 NOTE_CAP, SUBTAG_CAP = 140, 40
 CATEGORY = re.compile(r'[a-z0-9][a-z0-9_.-]{0,39}')
 FORMS = ('check', 'standard', 'suppression')
@@ -204,12 +205,15 @@ def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=Non
                             'note': note, 'category': category, 'review': review, 'head': head, 'gap': gap, 'who': identity(ws) or None})
 
 
-def write_escape(ws, sid, kind, item, why):
+def write_escape(ws, sid, kind, item, why, stages=ESCAPE_STAGES):
     """The one place an escape line is written: a change that shipped and failed its watch or was fixed soon after, against the
-    stages that let it through."""
-    if why not in ESCAPE_WHYS:
+    stages that let it through. A scan state (not-scanned, scanned) names no stage: it says whether the change's history could
+    be read."""
+    if why not in (*ESCAPE_WHYS, *SCAN_STATES):
         raise ValueError(f'an escape is one of {", ".join(ESCAPE_WHYS)}, got {why!r}')
-    return append(ws, sid, {'kind': kind, 'ev': 'escape', 'subject': item, 'note': why, 'refs': list(ESCAPE_STAGES)})
+    if why in SCAN_STATES:
+        stages = ()
+    return append(ws, sid, {'kind': kind, 'ev': 'escape', 'subject': item, 'note': why, 'refs': list(stages)})
 
 
 def write_label_check(ws, sid, subject, ref, shown_verdict, matched):
@@ -910,6 +914,19 @@ def release_times(everything):
     return got
 
 
+def not_scanned(everything, released):
+    """The released changes whose last scan state says their history could not be read and that no stage escape covers."""
+    state, escaped = {}, set()
+    for e in everything:
+        if e.get('ev') != 'escape' or e.get('subject') not in released:
+            continue
+        if e.get('note') in SCAN_STATES:
+            state[e['subject']] = e['note']
+        elif e.get('refs'):
+            escaped.add(e['subject'])
+    return {i for i, v in state.items() if v == 'not-scanned'} - escaped
+
+
 def escape_line(everything, since, until):
     """Per stage, the released changes of the window that escaped it, out of those released; None when none were released."""
     released = {i for i, ts in release_times(everything).items() if in_window({'ts': ts}, since, until)}
@@ -921,7 +938,8 @@ def escape_line(everything, since, until):
     for stage in ESCAPE_STAGES:
         n = len({e['subject'] for e in escapes if stage in (e.get('refs') or [])})
         parts.append(f'{names[stage]} {n} of {len(released)} ({round(100 * n / len(released))}%)')
-    return f"escapes of released changes: {', '.join(parts)}, n={len(released)}"
+    unread = len(not_scanned(everything, released))
+    return f"escapes of released changes: {', '.join(parts)}, n={len(released)}" + (f', {unread} not scanned' if unread else '')
 
 
 def gap_line(everything, since, until):

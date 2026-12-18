@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -261,9 +262,9 @@ class Escapes(unittest.TestCase):
         self.record()
         self.assertEqual(self.escapes(), [])
 
-    def test_a_fix_made_before_the_release_went_live_is_no_escape(self):
-        self.released(at=self.AT + timedelta(days=3))
-        self.fix(1)
+    def test_a_fix_dated_before_the_release_commit_is_no_escape(self):
+        self.released()
+        self.fix(-1)
         self.record()
         self.assertEqual(self.escapes(), [])
 
@@ -289,11 +290,11 @@ class Escapes(unittest.TestCase):
         self.record()
         self.assertEqual(self.escapes(), [])
 
-    def test_an_item_with_no_commit_or_one_no_repository_holds_is_skipped(self):
+    def test_a_commit_no_listed_repository_holds_is_not_scanned(self):
         self.released(commit='f' * 40)
         self.fix(2)
         self.record()
-        self.assertEqual(self.escapes(), [])
+        self.assertEqual(self.escapes(), [('alpha', 'not-scanned', [])])
 
     def test_an_escape_is_recorded_once_however_often_the_tick_runs(self):
         self.released()
@@ -301,6 +302,81 @@ class Escapes(unittest.TestCase):
         for _ in range(3):
             self.record()
         self.assertEqual(len(self.escapes()), 1)
+
+    def listed_by_address(self, with_area=True):
+        address = f'https://git.example.test/acme/{self.code.name}.git'
+        cfg = Path(self.tmp.name) / 'cfg'
+        (cfg / 'trampo').mkdir(parents=True)
+        if with_area:
+            (cfg / 'trampo' / 'areas').write_text(str(self.code.parent) + '\n')
+        self.ws = testenv.workspace(Path(self.tmp.name) / 'ws2', extra=f'repositories:\n  - {address}\n')
+        return mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(cfg)})
+
+    def test_a_repository_listed_by_address_is_scanned_in_the_clone_a_working_area_holds(self):
+        with self.listed_by_address():
+            self.released()
+            self.fix(3)
+            self.record()
+            self.assertEqual([e[:2] for e in self.escapes()], [('alpha', 'fix-within-14-days')])
+
+    def test_a_change_no_repository_can_be_found_for_is_counted_as_not_scanned_and_the_line_says_so(self):
+        with self.listed_by_address(with_area=False):
+            self.released()
+            self.fix(3)
+            self.record()
+            self.assertEqual(self.escapes(), [('alpha', 'not-scanned', [])])
+            self.record()
+            self.assertEqual(len(self.escapes()), 1)
+            line = next(l for l in event.report(self.ws, '2026-11-25', '2026-12-10') if l.startswith('escapes'))
+            self.assertIn('1 not scanned', line)
+
+    def test_a_change_with_no_commit_on_record_is_not_scanned(self):
+        self.released(commit='f' * 40)
+        self.record()
+        self.assertEqual(self.escapes(), [('alpha', 'not-scanned', [])])
+
+    def test_a_git_failure_is_not_scanned_and_is_not_hidden(self):
+        self.released()
+        self.fix(2)
+        real = common.git
+        with mock.patch.object(common, 'git', lambda ws, *a, **k: (False, '') if a[0] == 'diff' else real(ws, *a, **k)):
+            self.record()
+        self.assertEqual(self.escapes(), [('alpha', 'not-scanned', [])])
+
+    def test_a_scan_that_raises_is_not_scanned_and_the_next_tick_scans_again(self):
+        self.released()
+        self.fix(2)
+        with mock.patch.object(self.learning, 'fix_within', side_effect=RuntimeError('boom')):
+            self.record()
+        self.assertEqual(self.escapes(), [('alpha', 'not-scanned', [])])
+        self.record()
+        self.assertEqual([e[:2] for e in self.escapes()], [('alpha', 'not-scanned'), ('alpha', 'fix-within-14-days')])
+        line = next(l for l in event.report(self.ws, '2026-11-25', '2026-12-10') if l.startswith('escapes'))
+        self.assertNotIn('not scanned', line)
+
+    def test_the_release_diff_is_the_whole_change_not_just_its_last_commit(self):
+        self.git('checkout', '-q', '-b', 'feature')
+        self.put('app.py', (self.code / 'app.py').read_text().replace('line 9 of the file', 'discount = rate * base_price'))
+        self.commit('first part', self.AT - timedelta(hours=3))
+        self.put('app.py', (self.code / 'app.py').read_text().replace('line 12 of the file', 'shipping = weight * unit_cost'))
+        tip = self.commit('last part', self.AT - timedelta(hours=2))
+        self.released(commit=tip)
+        self.fix(2, line='discount = rate * base_price', to='discount = rate')
+        self.record()
+        self.assertEqual([e[:2] for e in self.escapes()], [('alpha', 'fix-within-14-days')])
+
+    def test_the_diffs_are_read_with_no_external_diff_driver_and_no_text_conversion(self):
+        self.released()
+        self.fix(2)
+        seen = []
+        real = common.git
+        with mock.patch.object(common, 'git', lambda ws, *a, **k: seen.append(a) or real(ws, *a, **k)):
+            self.record()
+        diffs = [a for a in seen if a[0] in ('diff', 'show') and '-s' not in a]
+        self.assertTrue(diffs)
+        for a in diffs:
+            self.assertIn('--no-ext-diff', a)
+            self.assertIn('--no-textconv', a)
 
     def test_the_report_gives_the_escape_rate_per_stage_with_its_n(self):
         for item in ('alpha', 'beta', 'gamma', 'delta'):
