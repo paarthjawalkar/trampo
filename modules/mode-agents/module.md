@@ -1,6 +1,6 @@
 ---
 name: mode-agents
-version: 0.9.3
+version: 0.10.1
 kind: agents
 seeds:
   - seeds/modes/agents.md

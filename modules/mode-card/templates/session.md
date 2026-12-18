@@ -10,6 +10,7 @@
 | Status | open \| parked on <who or what> \| closed <YYYY-MM-DD> (<outcome>) |
 | Incident | <incidents/<id>/ or none> |
 | Risk | <low\|medium\|high> |
+| Touches | <none, or any of: gate, approval, sandbox, path-check, untrusted-input, comma separated> |
 | Deploys | <which branch deploys where, and whether a manual step gates it> |
 | Rollback | <R0\|R1\|R2\|R3>, the procedure or the runbook that holds it. Or `no code, no rollback` |
 
@@ -30,6 +31,8 @@ needs the full `sessions/<card>/readiness.md` instead, and this block points to 
 
 Verdict: <READY, nothing needed from the owner | READY, the open questions answered | NOT READY, what is missing>
 
+Card check: <PASS | the gaps `python3 core/scripts/card_check.py <card>` named, each with who answers; its questions are in the open questions>
+
 ## Open questions (intake)
 
 | # | Question | Recommended answer | Decision |
@@ -37,10 +40,12 @@ Verdict: <READY, nothing needed from the owner | READY, the open questions answe
 
 ## Goal list
 
-<One row per vertical slice. Every requirement of the card maps to a slice; anything added is marked not in the card.>
+<One row per vertical slice. Every requirement of the card maps to a slice, separated by `;`; anything added is marked not
+in the card. Criteria: 3 to 5 per slice, separated by `;`, each one a thing a test can check. Expected size: changed lines
+outside tests, a number; a slice over about 200 is split before slice one.>
 
-| # | Slice | Requirement | Estimate | Actual | Done by | QA verdict |
-| --- | --- | --- | --- | --- | --- | --- |
+| # | Slice | Requirement | Criteria | Expected size | Estimate | Actual | Done by | QA verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
 ## Requirement-to-test map
 
@@ -53,6 +58,15 @@ Verdict: <READY, nothing needed from the owner | READY, the open questions answe
 
 | Path | Test, or the line that shows it cannot be reached |
 | --- | --- |
+
+## Misuse table
+
+<Required when Touches names anything but none. Who could misuse the rule, the input they control, and what the code must
+refuse, each row with its test. Survey the inputs the code reads from real data first (logs, transcripts, payloads); an
+input shape not listed here is refused.>
+
+| Who | Input they control | What the code must refuse | Test |
+| --- | --- | --- | --- |
 
 ## Gate log
 

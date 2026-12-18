@@ -314,21 +314,33 @@ def qa_verdict(ws, subject):
     return rel, ('SKIPPED' if last and SKIPPED.fullmatch(last) else 'SKIPPED with no reason' if last == 'SKIPPED' else last), True
 
 
-PASS_HEAD = re.compile(r'(?m)^## Pass\b.*\bhead +`?([0-9a-fA-F]{7,40})\b')
+PASS_HEADING = re.compile(r'(?m)^## Pass\b.*$')
+PASS_HEAD = re.compile(r'(?m)^## Pass\b.*?\bhead +`?([0-9a-fA-F]{7,64})\b')
+
+
+def qa_last_pass(text):
+    """(the text of the pass the last Verdict line closes, from its `## Pass` heading through that line, or None; the head
+    that heading names, or None; the Verdict line's text, or None). Only that pass counts and its own heading must carry the
+    head, so an earlier pass for another commit proves nothing about a later one."""
+    last = list(VERDICT_LINE.finditer(text))
+    if not last:
+        return None, None, None
+    headings = list(PASS_HEADING.finditer(text[:last[-1].start()]))
+    if not headings:
+        return None, None, last[-1].group(1).strip()
+    found = PASS_HEAD.search(headings[-1].group(0))
+    return text[headings[-1].start():last[-1].end()], (found[1].lower() if found else None), last[-1].group(1).strip()
+
+
+def qa_head_of(text):
+    """(the head the pass the last Verdict line closes names, or None; that line's text), from qa_last_pass."""
+    return qa_last_pass(text)[1:]
 
 
 def qa_head(ws, subject):
-    """(head commit of the pass the last Verdict line closes, or None; that line's text). Only that pass counts, so an
-    earlier pass for another commit proves nothing about a later one."""
+    """qa_head_of the subject's QA report, or (None, None) when it has none."""
     report = Path(ws) / f'sessions/{subject}/qa-report.md'
-    if not report.is_file():
-        return None, None
-    text = report.read_text(encoding='utf-8', errors='replace')
-    last = list(VERDICT_LINE.finditer(text))
-    if not last:
-        return None, None
-    heads = PASS_HEAD.findall(text[:last[-1].start()])
-    return (heads[-1].lower() if heads else None), last[-1].group(1).strip()
+    return qa_head_of(report.read_text(encoding='utf-8', errors='replace')) if report.is_file() else (None, None)
 
 
 def approvals_of(ws, gate, key):
@@ -729,25 +741,28 @@ def green_line(events, since=None, until=None):
 
 
 FINDINGS = Path('memory') / 'review' / 'findings.md'
+TICK_CATEGORY = 'verification'
+
+
+def measured(e):
+    """A finding event that counts for or against the reviewer. The tick's own proof gap is its check, not the reviewer's
+    work, so it counts for neither."""
+    return e.get('ev') == 'finding' and e.get('category') != TICK_CATEGORY
 
 
 def item_moves(ws):
-    """{item: [(at, to)]} from every run's phase log, in time order. A worker may write sessions/<item>/, so a folder named
-    after an item of any run is never read as a run."""
+    """({item: [(at, to)]} from every run's phase log in time order, the folders left out). A worker may write
+    sessions/<item>/, so run.trusted_runs decides which folders are runs and which are in conflict; a folder in conflict is
+    left out and counted."""
     import run
-    runs = []
-    for f in sorted((Path(ws) / 'sessions').glob('*/run-ledger.md')):
-        try:
-            runs.append(run.Run(ws, f.parent.name))
-        except run.Refused:
-            continue
-    items = {i.casefold() for r in runs for i in r.ledger()}
     got = {}
-    for r in runs:
-        if r.name.casefold() not in items:
-            for at, item, _, to, _ in r.moves():
-                got.setdefault(item, []).append((at, to))
-    return {i: sorted(m, key=lambda m: m[0]) for i, m in got.items()}
+    trusted, conflicts, _ = run.trusted_runs(ws)
+    for r in trusted:
+        if r.name in conflicts:
+            continue
+        for at, item, _, to, _ in run.held_moves(ws, r.name):
+            got.setdefault(item, []).append((at, to))
+    return {i: sorted(m, key=lambda m: m[0]) for i, m in got.items()}, len(conflicts)
 
 
 def pushes(moves):
@@ -790,19 +805,21 @@ def escapes(ws, items):
 def review_line(ws, since=None, until=None):
     """The review measure, per item that reached Ready for release in the window, counted once at its last such move there:
     the rounds after its first push up to that move, across every run that holds it, and its important escapes."""
-    rounds = {}
-    for item, moves in item_moves(ws).items():
+    rounds, (all_moves, out) = {}, item_moves(ws)
+    left = (f'; {out} phase logs left out: each folder holds a run ledger and is also named as an item, so a worker may have '
+            'written it') if out else ''
+    for item, moves in all_moves.items():
         reached = [at for at, to in moves if to == 'Ready for release' and in_window({'ts': at}, since, until)]
         if reached:
             rounds[item] = max(pushes([m for m in moves if m[0] <= reached[-1]]) - 1, 0)
     if not rounds:
-        return 'review: none in this window'
+        return 'review: none in this window' + left
     got, unknown = escapes(ws, rounds)
     by_class = ', '.join(f'{c} {n}' for c, n in sorted(got.items()))
     note = f'; {unknown} with no known severity, counted as important' if unknown else ''
     return (f'review: items {len(rounds)}, rounds after the first push median {statistics.median(rounds.values()):g}, '
             f'most {max(rounds.values())}, important findings past the self review {sum(got.values())}'
-            + (f' ({by_class}{note})' if got else ''))
+            + (f' ({by_class}{note})' if got else '') + left)
 
 
 PRECISE = ('fixed', 'accepted', 'accepted-risk')
@@ -811,7 +828,7 @@ KNOWN_MIN, BAND_WINDOWS = 20, 4
 
 def precision(events, since, until):
     """(findings fixed or accepted, findings with a known outcome) in the window; an ignored finding is in neither."""
-    got = Counter(e.get('verdict') for e in events if e.get('ev') == 'finding' and in_window(e, since, until))
+    got = Counter(e.get('verdict') for e in events if measured(e) and in_window(e, since, until))
     good = sum(got[v] for v in PRECISE)
     return good, good + got['rejected']
 
@@ -863,7 +880,7 @@ def report(ws, since=None, until=None):
                 f"  outcomes: {fmt(Counter(e['outcome'] for e in mine if e.get('ev') == 'end' and e.get('outcome')))}"]
     repeats = [f"  {fp}: {len(sids)} sessions ({', '.join(sorted(map(str, sids)))})"
                for fp, sids in sorted(failure_classes(events).items()) if len(sids) > 1]
-    verdicts = Counter(e.get('verdict') for e in events if e.get('ev') == 'finding')
+    verdicts = Counter(e.get('verdict') for e in events if measured(e))
     if verdicts:
         decided = verdicts['accepted'] + verdicts['rejected']
         out.append(f"review findings: posted {verdicts['posted']}, accepted {verdicts['accepted']}, rejected {verdicts['rejected']}, "
@@ -874,7 +891,7 @@ def report(ws, since=None, until=None):
         out.append(f"review classes moved: accepted as checks {len(moved['check'])}, as standards {len(moved['standard'])}, "
                    f"as suppressions {len(moved['suppression'])}")
     ranked = Counter(severity.RANKS[severity.rank(e['rank'], {}, set())] for e in events
-                     if e.get('ev') == 'finding' and e.get('verdict') == 'posted' and 'rank' in e)
+                     if measured(e) and e.get('verdict') == 'posted' and 'rank' in e)
     if ranked:
         out.append('review findings posted by rank: ' + ', '.join(f'{r} {ranked[r]}' for r in severity.RANKS))
     if repeats:

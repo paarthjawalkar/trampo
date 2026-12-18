@@ -42,7 +42,7 @@ def labelled_changes(ws):
     the order they were first reviewed. A finding written before its event carried the head has none, and its change is not counted."""
     from review_agent import LABELLED
     seen = {}
-    for e in sorted((e for e in load_events(ws)[0] if e.get('ev') == 'finding' and e.get('subject') and e.get('refs')),
+    for e in sorted((e for e in load_events(ws)[0] if event.measured(e) and e.get('subject') and e.get('refs')),
                     key=lambda e: e['ns']):
         change = seen.setdefault(e['subject'], {'review': None, 'findings': {}})
         found = change['findings'].setdefault(str(e['refs'][0]).split(':', 1)[-1], {'head': None, 'category': None, 'label': None})

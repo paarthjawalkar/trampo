@@ -127,6 +127,39 @@ class Line(unittest.TestCase):
         self.moves('ghost', TO_RELEASE, run='alpha', start=100)
         self.assertIn('review: items 1,', self.line())
 
+    def test_a_folder_that_holds_a_ledger_and_is_named_as_an_item_is_left_out_and_said(self):
+        self.moves('alpha', TO_RELEASE)
+        self.moves('sprint', TO_RELEASE, run='alpha', start=100)
+        line = self.line()
+        self.assertEqual(line.split(';')[0], 'review: none in this window')
+        self.assertIn('2 phase logs left out', line)
+
+    def test_a_ledger_planted_in_an_item_folder_is_one_folder_left_out_and_the_run_is_counted(self):
+        self.moves('alpha', TO_RELEASE)
+        self.moves('ghost', TO_RELEASE, run='alpha', start=100)
+        self.assertIn('review: items 1,', self.line())
+        self.assertIn('1 phase logs left out', self.line())
+
+    def test_a_phase_log_or_ledger_that_is_a_link_is_not_read(self):
+        self.moves('alpha', TO_RELEASE, run='sprint')
+        for name in ('phase-log.md', 'run-ledger.md'):
+            outside = Path(self.tmp.name) / f'outside-{name}'
+            real = self.ws / 'sessions' / 'sprint' / name
+            outside.write_text(real.read_text())
+            real.unlink()
+            real.symlink_to(outside)
+        self.assertEqual(self.line(), 'review: none in this window')
+
+    def test_a_ledger_that_is_a_link_names_nothing_so_it_makes_no_conflict(self):
+        self.moves('alpha', TO_RELEASE)
+        self.moves('ghost', ['Coding'], run='planted')
+        ledger = self.ws / 'sessions' / 'planted' / 'run-ledger.md'
+        outside = Path(self.tmp.name) / 'outside-ledger.md'
+        outside.write_text(ledger.read_text().replace('ghost', 'sprint'))
+        ledger.unlink()
+        ledger.symlink_to(outside)
+        self.assertNotIn('left out', self.line())
+
     def test_the_seed_names_the_columns_the_measure_reads(self):
         header = next(l for l in SEED.read_text().splitlines() if l.startswith('| ') and 'Class' in l)
         for column in ('Item', 'Class', 'Severity', 'Caught by the self review', 'Source'):

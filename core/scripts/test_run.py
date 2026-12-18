@@ -19,8 +19,10 @@ import agent  # noqa: E402
 import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
+import release_gate  # noqa: E402
 import run  # noqa: E402
 from test_slots import mocked  # noqa: E402
+from test_card_check import record  # noqa: E402
 
 testenv.in_process_slots()
 
@@ -274,6 +276,37 @@ class Dispatch(DispatchWorld):
                                 'approvers:\n  - Robin Vale\n')
         self.assertEqual(cfg['run'], {'allowed_domains': ['a.example.test', 'b.example.test'], 'states': ''})
         self.assertEqual(cfg['approvers'], ['Robin Vale'])
+
+
+class CardCheckDispatch(DispatchWorld):
+    def card(self, text):
+        d = self.ws / 'sessions' / 'W-1'
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'session.md').write_text(text)
+
+    def test_block_refuses_an_item_whose_card_check_is_not_pass(self):
+        self.ready()
+        self.team('hooks:\n  card-check: block\n')
+        self.card(record(tests=[]))
+        said = self.go(status=1)
+        self.assertIn('card check', said)
+        self.assertIn('R1', said)
+
+    def test_block_refuses_an_item_with_no_record(self):
+        self.ready()
+        self.team('hooks:\n  card-check: block\n')
+        self.assertIn('sessions/W-1/session.md', self.go(status=1))
+
+    def test_block_starts_an_item_whose_card_check_passes(self):
+        self.ready()
+        self.team('hooks:\n  card-check: block\n')
+        self.card(record())
+        self.assertIn('--bg', self.go())
+
+    def test_log_and_the_default_start_an_item_with_gaps(self):
+        self.ready()
+        self.card(record(tests=[]))
+        self.assertIn('--bg', self.go())
 
 
 class Dispatch2(DispatchWorld):
@@ -680,8 +713,28 @@ class Confirm(Case):
         ref = self.reviewed()
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
         head = self.slot('code-host', 'status', ref)[0]['head']
+        (self.ws / 'agents').mkdir()
+        (self.ws / 'agents' / 'review-agent.yaml').write_text('kind: review\nassignee: Tin Agent\n')
         self.assertIn(f'no review finished at {head[:7]} on {ref}', self.cmd('confirm', 'W-1', status=1))
         self.review_finished(ref)
+        self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
+
+    def test_with_no_review_agent_confirm_leaves_the_review_to_the_release_gates_signature(self):
+        ref = self.reviewed()
+        self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
+        release_gate.save(self.ws, 'W-1', {'signature': {'commit': '0' * 40, 'by': 'person'}})
+        self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
+
+    def test_an_unreadable_agent_spec_holds_confirm_and_is_named(self):
+        ref = self.reviewed()
+        self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        (self.ws / 'agents').mkdir()
+        (self.ws / 'agents' / 'odd.yaml').write_bytes(b'kind: \xff\xfe\n')
+        self.assertIn('agents/odd.yaml cannot be read or names no kind', self.cmd('confirm', 'W-1', status=1))
+        (self.ws / 'agents' / 'odd.yaml').write_text('assignee: Tin Agent\n')
+        self.assertIn('agents/odd.yaml cannot be read or names no kind', self.cmd('confirm', 'W-1', status=1))
+        (self.ws / 'agents' / 'odd.yaml').write_text('kind: card\nassignee: Tin Agent\n')
         self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
 
     def reviewed(self, report='Committed 3f9c2ab on w-1-export. Acceptance 1: PROVEN, the CSV downloads.\n'):

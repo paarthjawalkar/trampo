@@ -38,6 +38,14 @@ class Rules(unittest.TestCase):
     def test_a_finding_that_meets_every_rule_is_kept(self):
         self.assertEqual(self.verdict(finding()), ['KEEP'])
 
+    def test_a_trusted_finding_is_kept_though_its_path_is_outside_the_change_and_its_quote_is_empty(self):
+        own = finding(path='sessions/W-9/qa-report.md', line=1, evidence_quote='', category='verification')
+        rows, post = review_check.check({'findings': [own]}, self.tree, DIFF, (), 12, trusted=(own,))
+        self.assertEqual([why for _, _, why in rows], ['KEEP'])
+        self.assertEqual(post, {1})
+        rows, _ = review_check.check({'findings': [dict(own)]}, self.tree, DIFF, (), 12, trusted=(own,))
+        self.assertIn('not a readable file', rows[0][2])
+
     def test_the_path_and_the_line_must_exist_at_head(self):
         self.assertIn('not a readable file', self.verdict(finding(path='gone.py'))[0])
         self.assertIn('not a readable file', self.verdict(finding(path='../outside.py'))[0])
