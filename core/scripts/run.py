@@ -471,8 +471,17 @@ def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None):
     real = Path(worktree).resolve()
     f = common.config_dir() / 'bound' / hashlib.sha256(str(real).encode()).hexdigest()[:24]
     f.parent.mkdir(parents=True, exist_ok=True)
+    # the worktree's .git file is in the worker's own folder, so what git says later is the worker's to steer
     f.write_text(json.dumps({'worktree': str(real), 'workspace': str(Path(ws).resolve()), 'run': run, 'item': item,
-                             'hosts': list(hosts), 'ports': list(ports), 'controller': controller}), encoding='utf-8')
+                             'hosts': list(hosts), 'ports': list(ports), 'controller': controller,
+                             'git': git_folders(real)}), encoding='utf-8')
+
+
+def git_folders(tree):
+    """[the worktree's own git folder, the repository's shared one], or [] when git cannot name them."""
+    ok, gitdir = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')
+    ok2, shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    return [gitdir, shared] if ok and ok2 and gitdir and shared else []
 
 
 def worker_config(ws):
@@ -574,14 +583,17 @@ def item_hosts(run, item):
     return None
 
 
-def sandbox(ws, item, tree, hosts=()):
+def sandbox(ws, item, tree, hosts=(), git=None):
     """The sandbox a worker on this item runs in. The spawn check compares a start's settings with this, so a file
-    edited after dispatch wrote it starts nothing."""
+    edited after dispatch wrote it starts nothing. `git` is the binding's record of git_folders; None asks git."""
     ws, tree = Path(ws).resolve(), Path(tree)
     keys = common.listed(worker_config(ws), 'credential_dirs')
-    ok, gitdir = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')
-    ok2, shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-    git_paths = [gitdir, *(f'{shared}/{d}' for d in ('objects', 'refs', 'logs'))] if ok and ok2 else []
+    git = git_folders(tree) if git is None else git
+    gitdir, shared = git if len(git) == 2 else (None, None)
+    git_paths = [gitdir, *(f'{shared}/{d}' for d in ('objects', 'refs', 'logs'))] if gitdir else []
+    # a main checkout's git folder holds every linked worktree's, and the hooks and config every worktree's git runs
+    linked = [f'{shared}/{d}' for d in ('worktrees', 'hooks', 'config')] \
+        if gitdir and os.path.realpath(gitdir) == os.path.realpath(shared) else []
     # A worker opens its own session and files under it: the ledger and the sitting's state, never the records a yes is read
     # from, and never the runbooks every later session reads (its close-out stages facts in its session for promotion)
     state = common.state_dir(ws)
@@ -589,7 +601,7 @@ def sandbox(ws, item, tree, hosts=()):
     box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
            'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state),
                                          *writable_dirs(cfg, keys, ws)],
-                          'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), *keys], 'denyRead': keys},
+                          'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), *linked, *keys], 'denyRead': keys},
            'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
     sockets = [os.path.expanduser(s) for s in common.listed(cfg, 'unix_sockets')]
     if sockets:
@@ -628,21 +640,20 @@ def writable_dirs(cfg, keys, ws):
 WORKER_ENV = 'TRAMPO_WORKER'
 
 
-def worker_cache(tree):
+def worker_cache(tree, git=None):
     """Where a worker's rebuildable tool caches go: a folder in its linked worktree's own git folder, which its sandbox
     already lets it write, and which goes when the worktree does. None for a main checkout, whose git folder every worker
     on it shares, or when git cannot name the folder."""
-    ok, gitdir = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')
-    ok2, shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-    if not (ok and ok2 and gitdir) or os.path.realpath(gitdir) == os.path.realpath(shared):
+    git = git_folders(tree) if git is None else git
+    if len(git) != 2 or os.path.realpath(git[0]) == os.path.realpath(git[1]):
         return None
-    return str(Path(gitdir) / 'trampo-cache')
+    return str(Path(git[0]) / 'trampo-cache')
 
 
-def settings(ws, item, tree, hosts=(), ports=(), controller=None):
+def settings(ws, item, tree, hosts=(), ports=(), controller=None, git=None):
     """The whole settings file of a worker's start. The spawn check compares the file with this, key for key."""
     env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: item}
-    cache = worker_cache(tree)
+    cache = worker_cache(tree, git)
     if cache:
         env['XDG_CACHE_HOME'] = cache
         env['PIP_CACHE_DIR'] = str(Path(cache) / 'pip')
@@ -651,7 +662,7 @@ def settings(ws, item, tree, hosts=(), ports=(), controller=None):
     # messages between sessions of different permission modes, and the controller prompts while the worker does not;
     # it has no setting that accepts one sender only, so a worker with a controller to hear accepts every session's
     # (owner's decision) and its goal names the one it follows
-    out = {'sandbox': sandbox(ws, item, tree, hosts), 'permissions': {'deny': outward.denied(ws)}, 'env': env,
+    out = {'sandbox': sandbox(ws, item, tree, hosts, git), 'permissions': {'deny': outward.denied(ws)}, 'env': env,
            'worktree': {'bgIsolation': 'none'}}
     if controller:
         out['crossSessionInbound'] = 'accept'
