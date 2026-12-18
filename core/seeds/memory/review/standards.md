@@ -16,7 +16,7 @@ agrees to it, often from an accepted candidate in `memory/review/lessons.md`.
 **Evidence:** none yet; the team records how often findings under it are raised and kept.
 **Applies to:** every changed or added comment.
 **Severity:** the rubric's.
-**How to apply:** default to no comment; keep one only for a constraint, a partner's documented behaviour or a race being defended. Flag change narration and any comment that restates a condition. When an edit falsifies a comment, fix or delete it in the same edit.
+**How to apply:** default to no comment; keep one only for a constraint, a partner's documented behaviour or a race being defended, in one line, which may name the runbook section that holds the rest. Flag change narration and any comment that restates a condition. When an edit falsifies a comment, fix or delete it in the same edit. A fact about the running system goes in `runbooks/systems/<system>.md`, not in the code: a measured limit, a timing, a size, what a dependency does, how local differs from deployed, and the reason a limit has its value. A worker stages it in `sessions/<item>/runbooks/<system>.md` instead. A fact about how the team works goes in the mode or the runbook flow. API documentation a generator or a public interface reads stays where its tools read it.
 
 ## std-02 A secret never enters the diff, a log or a message (seed)
 **Why:** a secret committed or logged is exposed to everyone who can read the history, and rotating it is the only repair.

@@ -34,7 +34,8 @@ The files to read before anything else: the item's session record, `modes/card.m
 - Before you hand over a commit, the implementer reviews its own base-to-head diff with the runtime's code review
   (`/code-review` on Claude Code) and checks it against `memory/review/`. Write every finding as a row in
   `sessions/<item>/review-findings.md` (the columns of `memory/review/findings.md`): its class, its severity, and
-  whether the self review caught it. When the diff is over 400 changed lines (added plus removed, as
+  whether the self review caught it. Check every added comment against `std-01`: a fact about the running system
+  moves to the staged runbook (`sessions/<item>/runbooks/<system>.md`) and the comment is deleted. When the diff is over 400 changed lines (added plus removed, as
   `git diff --shortstat` counts them), or the item's colour questions answered yes to `personal-data` or
   `agent-controls`, a second, independent self review runs before you hand over the commit: a helper briefed with the
   whole diff and `memory/review/`, never the first pass's findings. Its findings get rows the same way.

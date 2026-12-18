@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Changed
+- The seeded review standard `std-01` says where a fact about the running system goes instead of a comment: `runbooks/systems/<system>.md`, or `sessions/<item>/runbooks/<system>.md` for a worker, with the process in the mode or the runbook flow. A kept comment is one line of why and may name the runbook section. The card mode's self review and the run brief check every added comment against it. The run brief is read from the plugin, so it applies on upgrade. `memory/review/standards.md` and `modes/card.md` are the team's copies, made at setup: a workspace set up before this copies the new `std-01` text and the card mode's step 3 sentence from the seeds by hand.
+
 ## [0.9.3] - 2026-12-18
 
 ### Fixed

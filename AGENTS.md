@@ -25,7 +25,8 @@ labelled as new in `docs/decisions.md`, with the reason the proven way could not
   that describe it, in the same commit. Delete what describes a removed feature.
 - **One version everywhere:** `core/.claude-plugin/plugin.json`, each mode's `plugin.json` and `module.md`, and
   `core/seeds/workspace.yaml`. The tests compare them.
-- Comments say why, never what. No change narration in code.
+- Comments say why, never what. No change narration in code. Facts about how the system behaves go in `docs/`, not in
+  comments.
 
 ## Layout
 
