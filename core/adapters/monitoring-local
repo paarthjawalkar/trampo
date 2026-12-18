@@ -4,14 +4,15 @@
 Copy this file to slots/monitoring. Each system runbook (runbooks/systems/<system>.md) has a "Production watch" section with
 one `### <check>` entry per check, and in it a `run: <command>` line, optionally `timeout: <seconds>` (1 to 60, 20 by default),
 and the `action:` and `security:` lines the release agent reads. A command is split into words and run with no shell, in the
-workspace, with no input; an exit code of 0 is passing and any other, or a run past its own time limit, is failing. Output is
+workspace, with no input; an exit code of 0 is passing and any other, or a run past its own time limit, is failing; a command that could not be started is `unknown`. Output is
 never passed on beyond a detail of one short line, and a passing check gives none; at most 64 KB of it is read and the rest is
 discarded, with the exit code kept. A command gets only PATH, HOME and LANG, and its whole process group is stopped when it ends.
 The whole call has a time budget of 45 seconds: a check not started inside it, or cut short by it, is reported `unknown`, never
 failing and never dropped, because the monitor does not know whether the system is healthy.
 
 `checks <system>` runs each listed command. `check <system> <check>` runs one, and refuses a name the runbook does not list.
-`alarms` is the checks failing now, over every system with a runbook, and `alarm <id>` reads one of them. Its ids are
+`alarms` is the checks failing now, and those the monitor could not judge (state `unknown`, which keeps an alarm open and starts none),
+over every system with a runbook, and `alarm <id>` reads one of them. Its ids are
 `<system>/<slug of the check's title>` (lowercase letters, digits and dashes), and the row's title is the title as written. A
 title that has no letter or digit gets no usable id. It keeps no logs, so `query` answers no rows.
 
@@ -26,7 +27,7 @@ import shlex
 import signal
 import subprocess
 import sys
-import threading
+import select
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,7 +38,9 @@ KEYS = ('run', 'query', 'threshold', 'action', 'security', 'timeout')
 HEADING = re.compile(r'^(#{1,6})[ \t]+(.+?)[ \t#]*$', re.M)
 NAME = re.compile(r'\w[\w.-]{0,79}', re.ASCII)
 DETAIL = 80
-FENCE = re.compile(r'(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1[ \t]*$')
+FENCE = re.compile(r'(?ms)^[ \t]*(```+|~~~+).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)')
+COMMENT = re.compile(r'(?s)<!--.*?-->')
+BULLET = r'(?:[-*+][ \t]+)?'
 TIMEOUT = (1, 60, 20)
 OUTPUT_BYTES = 64 * 1024
 BUDGET = 45
@@ -58,17 +61,22 @@ def section(text, title):
 
 
 def fields(body):
-    return {k: v.strip() for k, v in ((m.group(1).lower(), m.group(2)) for m in re.finditer(rf'(?mi)^[ \t]*({"|".join(KEYS)}):[ \t]*(.*)$', body))}
+    out = {}
+    for m in re.finditer(rf'(?mi)^[ \t]*{BULLET}({"|".join(KEYS)}):[ \t]*(.*)$', body):
+        key, value = m.group(1).lower(), m.group(2).strip()
+        out[key] = out[key] + '\n' + value if key == 'security' and key in out else value
+    return out
 
 
 def entries(text):
-    parts = re.split(r'(?m)^###[ \t]+(.+?)[ \t#]*$', section(FENCE.sub('', text), WATCH) or '')
+    parts = re.split(r'(?m)^###[ \t]+(.+?)[ \t#]*$', section(FENCE.sub('', COMMENT.sub('', text)), WATCH) or '')
     found, seen = {}, set()
     for i in range(1, len(parts) - 1, 2):
         title = parts[i].strip()
-        if title.casefold() not in seen:
-            seen.add(title.casefold())
+        known = {k for k in (title.casefold(), slug(title)) if k}
+        if not known & seen:
             found[title] = fields(parts[i + 1])
+        seen |= known
     return found
 
 
@@ -118,46 +126,56 @@ def stop(p):
             pass
 
 
+def drain(fd, kept, room):
+    """Read what the pipe holds now, never waiting for more: a process that left the check's group and kept the pipe open must not
+    hold the call. Returns the room left under the cap; the rest is discarded."""
+    while select.select([fd], [], [], 0)[0]:
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        kept.append(chunk[:room])
+        room = max(0, room - len(chunk))
+    return room
+
+
 def run_check(system, name, entry):
     """One check's row: its command run as listed, in a minimal environment, with a time limit, at most 64 KB of its output read,
-    and its process group stopped when it ends. `failing` is a check that ran and failed or ran past its own time limit;
-    `unknown` is one the time budget kept from running or cut short."""
+    and its process group stopped when it ends. Nothing here waits past the limit: the output is read without blocking, so a
+    process that escaped the group holding the pipe cannot keep the call. `failing` is a check that ran and failed or ran past
+    its own time limit; `unknown` is one that could not be judged: not started, kept from running by the time budget, or cut
+    short by it."""
     row = {'system': system, 'check': name, 'at': now()}
     own = limit_of(entry)
     limit = min(own, DEADLINE - time.time())
     if limit <= 0:
         return {**row, 'state': 'unknown', 'detail': 'not run: time budget'}
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG') if k in os.environ}
-    kept = []
-
-    def drain(pipe):
-        room = OUTPUT_BYTES
-        while True:
-            chunk = pipe.read(4096)
-            if not chunk:
-                return
-            kept.append(chunk[:room])
-            room = max(0, room - len(chunk))
     try:
         argv = shlex.split(entry['run'])
         p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-                             start_new_session=True)
-    except (OSError, ValueError):
-        return {**row, 'state': 'failing', 'detail': 'the command could not be started'}
-    reader = threading.Thread(target=drain, args=(p.stdout,), daemon=True)
-    reader.start()
+                             start_new_session=True, bufsize=0)
+    except (OSError, ValueError, KeyError):
+        return {**row, 'state': 'unknown', 'detail': 'not run: the command could not be started'}
+    fd, kept, room, end, timed_out = p.stdout.fileno(), [], OUTPUT_BYTES, time.time() + limit, False
     try:
-        p.wait(timeout=limit)
-        timed_out = False
-    except subprocess.TimeoutExpired:
-        timed_out = True
-    stop(p)
-    try:
-        p.wait(timeout=2)
-    except subprocess.TimeoutExpired:
-        pass
-    reader.join(2)
-    p.stdout.close()
+        while p.poll() is None:
+            left = end - time.time()
+            if left <= 0:
+                timed_out = True
+                break
+            if select.select([fd], [], [], min(left, 0.1))[0]:
+                room = drain(fd, kept, room)
+        stop(p)
+        try:
+            p.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        drain(fd, kept, room)
+    finally:
+        p.stdout.close()
     if timed_out:
         if limit < own:
             return {**row, 'state': 'unknown', 'detail': 'cut short by the time budget'}
@@ -172,17 +190,18 @@ def check_rows(system):
     return [run_check(system, n, e) for n, e in system_entries(system).items()]
 
 
-def failing():
+def unsettled():
+    """The checks failing now and those that could not be judged: an alarm that turns unknown is still open."""
     rows = []
     top = Path('runbooks/systems')
     for f in sorted(top.glob('*.md')) if top.is_dir() and not linked(top / 'x.md') else []:
         if NAME.fullmatch(f.stem):
-            rows += [r for r in check_rows(f.stem) if r['state'] == 'failing']
+            rows += [r for r in check_rows(f.stem) if r['state'] in ('failing', 'unknown')]
     return rows
 
 
 def alarm(row):
-    return {'id': f"{row['system']}/{slug(row['check'])}" if slug(row['check']) else '', 'system': row['system'], 'state': 'firing', 'fired': row['at'], 'cleared': None,
+    return {'id': f"{row['system']}/{slug(row['check'])}" if slug(row['check']) else '', 'system': row['system'], 'state': 'firing' if row['state'] == 'failing' else 'unknown', 'fired': row['at'], 'cleared': None,
             'title': row['check'], 'payload': row.get('detail', '')}
 
 
@@ -197,10 +216,10 @@ def main(argv):
             raise Refused(f'{args[1][:60]!r} is not on the runbook of {args[0][:60]!r}: only a listed check runs')
         print(json.dumps(run_check(args[0], args[1], found[args[1]])))
     elif verb == 'alarms':
-        for r in failing():
+        for r in unsettled():
             print(json.dumps({k: v for k, v in alarm(r).items() if k != 'payload'}))
     elif verb == 'alarm' and len(args) == 1:
-        found = [alarm(r) for r in failing() if alarm(r)['id'] == args[0]]
+        found = [alarm(r) for r in unsettled() if alarm(r)['id'] == args[0]]
         if not found:
             raise Refused(f'there is no alarm {args[0][:60]!r}: it is not failing now')
         print(json.dumps(found[0]))

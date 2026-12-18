@@ -145,7 +145,8 @@ def emit_problem(ws, a):
     if a.ev == 'block' and a.cause in (None, 'untagged'):
         return f"a block needs --cause ({', '.join(c for c in CAUSES if c != 'untagged')}): a wait nobody can attribute is not counted"
     if a.ev == 'end':
-        mine = [e.get('ev') for e in session_events(ws, a.sid)]
+        events = session_events(ws, a.sid)
+        mine = [e.get('ev') for e in events]
         if 'start' not in mine:
             return (f'no start under sid {a.sid}, so there is nothing to end. A session that never opened a ledger is '
                     'backfilled first: event.py open, with --note backfilled')
@@ -153,9 +154,12 @@ def emit_problem(ws, a):
             return f'sid {a.sid} was already ended. More work on the subject opens a new ledger: event.py open'
         if a.outcome not in OUTCOMES:
             return f"an end needs --outcome, one of: {', '.join(OUTCOMES)}"
-        if a.kind == 'triage' and a.outcome in INCIDENT_CLOSES:
-            subject = next((e['subject'] for e in session_events(ws, a.sid) if e.get('subject')), '')
-            why = checks.incident_problem(ws, subject)
+        opened = next(e.get('kind') for e in events if e.get('ev') == 'start')
+        if opened and a.kind != opened:
+            return f'sid {a.sid} was opened as a {opened} ledger and a ledger keeps its kind: end it with --kind {opened}, not {a.kind}'
+        if opened == 'triage' and a.outcome in INCIDENT_CLOSES:
+            subject = next((e['subject'] for e in events if e.get('subject')), '')
+            why = checks.incident_problem(ws, subject, a.sid)
             if why:
                 return why
     done = a.ev == 'end' and a.outcome == 'done'

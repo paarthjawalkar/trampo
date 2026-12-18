@@ -409,9 +409,121 @@ class Round3Holes(IncidentClose):
         self.incident(None)
         self.assertIsNone(checks.problem(self.ws, 'review-check std-05'))
         self.assertIsNone(checks.problem(self.ws, 'review-check Money is exact, applied once and traceable'))
-        self.assertIn('no review check', checks.problem(self.ws, 'review-check std-99'))
+        self.assertIn('no standard', checks.problem(self.ws, 'review-check std-99'))
         (Path(self.ws) / 'memory/review/standards.md').unlink()
         self.assertIn('no review checks are kept', checks.problem(self.ws, 'review-check std-05'))
+
+
+class Round4Holes(IncidentClose):
+    def test_a_ledger_keeps_the_kind_it_was_opened_with(self):
+        self.incident(None)
+        sid = common.active(self.ws, 'c1')[0]
+        with self.assertRaises(SystemExit) as cm:
+            self.emit('--ev', 'end', '--outcome', 'done', '--goal-met', 'x', sid=sid, kind='adhoc')
+        self.assertIn('keeps its kind', str(cm.exception.code))
+        self.assertNotIn('end', [e['ev'] for e in self.events(sid)])
+        with self.assertRaises(SystemExit) as cm:
+            self.emit('--ev', 'end', '--outcome', 'no-action', sid=sid, kind='triage')
+        self.assertIn('names its check', str(cm.exception.code))
+
+    def test_a_readme_that_names_the_ledger_is_held_whatever_the_subject_is(self):
+        self.open('TEC-1', 'triage')
+        sid = common.active(self.ws, 'c1')[0]
+        ws = Path(self.ws)
+        folder = ws / 'incidents/2027-01-05-other-name'
+        folder.mkdir(parents=True)
+        readme = folder / 'README.md'
+        readme.write_text(f'---\nid: x\nstatus: closed\nkind: incident\nledger: {sid}\n---\n')
+        with self.assertRaises(SystemExit) as cm:
+            self.emit('--ev', 'end', '--outcome', 'no-action', sid=sid, kind='triage')
+        self.assertIn('names its check', str(cm.exception.code))
+        readme.write_text(f'---\nid: x\nstatus: closed\nkind: incident\nledger: {sid}\ncheck: none: a vendor outage\n---\n')
+        self.emit('--ev', 'end', '--outcome', 'no-action', sid=sid, kind='triage')
+        self.assertIn('end', [e['ev'] for e in self.events(sid)])
+
+    def test_a_readme_that_is_a_link_or_hides_its_kind_in_the_body_is_held(self):
+        import checks
+        self.incident(None)
+        ws = Path(self.ws)
+        readme = ws / 'incidents' / self.SUBJECT / 'README.md'
+        readme.write_text('---\nid: x\nstatus: closed\n---\nkind: migration\n')
+        self.assertIsNotNone(checks.incident_problem(ws, self.SUBJECT))
+        other = ws / 'migration.md'
+        other.write_text('---\nkind: migration\n---\n')
+        readme.unlink()
+        readme.symlink_to(other)
+        self.assertIsNotNone(checks.incident_problem(ws, self.SUBJECT))
+
+    def test_a_control_character_in_a_check_is_a_refusal_not_a_crash(self):
+        import checks, doctor
+        self.assertIn('control character', checks.problem(self.ws, 'test tests/a\0b.py'))
+        self.assertIn('control character', checks.problem(self.ws, 'runbook billing#e\x1brrors'))
+        self.incident('test tests/a\0b.py')
+        self.assertTrue([f for f in doctor.check_incidents(Path(self.ws)) if 'control character' in f])
+
+    FENCED = ('# orders\n\n## Production watch\n\n```\n### example-health\nrun: true\naction: look\nquery: q\nthreshold: t\n```\n\n'
+              '### live\nrun: true\n\n### noaction\nrun: true\nquery: q\n\n### withaction\naction: a\nquery: q\nthreshold: t\n\n'
+              '<!--\n### hidden\nrun: true\n-->\n\n## Gotchas\n\nSome prose.\n')
+
+    def test_runbook_and_alert_name_a_live_watch_entry_and_nothing_else(self):
+        import checks
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/orders.md').write_text(self.FENCED)
+        for ref in ('runbook orders#example-health', 'runbook orders#Gotchas', 'runbook orders#Production watch', 'runbook orders#orders',
+                    'runbook orders#hidden', 'alert orders#example-health', 'runbook orders#withaction', 'alert orders#noaction',
+                    'alert orders#live'):
+            self.assertIsNotNone(checks.problem(ws, ref), ref)
+        self.assertIsNone(checks.problem(ws, 'runbook orders#live'))
+
+    def test_the_security_flag_fails_closed_for_every_way_it_can_be_written(self):
+        import checks
+        for text in ('security: yes', 'security: Yes.', 'security: "yes"', "security: 'yes'", 'security: true', 'security: y',
+                     'security: yes\nsecurity: no', 'security: no\nsecurity: yes', '- security: yes', 'security:', 'security: no, wait'):
+            entry = checks.entries(f'## Production watch\n\n### login\nrun: true\n{text}\n')['login']
+            self.assertTrue(checks.secure(entry), text)
+        for text in ('security: no', 'security: false', 'security: "no"', 'run: true'):
+            entry = checks.entries(f'## Production watch\n\n### login\nrun: true\n{text}\n')['login']
+            self.assertFalse(checks.secure(entry), text)
+
+    def test_the_health_check_warns_of_an_odd_security_value_and_of_bullet_keys_and_refuses_a_release_agent_with_no_systems(self):
+        import doctor
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text('## Production watch\n\n### a\nrun: true\nsecurity: sure\n\n### b\n- run: true\n')
+        warned = ' '.join(doctor.check(self.ws)[1])
+        self.assertIn('not yes, no, true or false', warned)
+        self.assertIn('as a bullet', warned)
+        (ws / 'agents').mkdir(exist_ok=True)
+        (ws / 'agents/rel.yaml').write_text('kind: release\ninterval: 15\n')
+        self.assertTrue([f for f in doctor.check(self.ws)[0] if 'lists no systems' in f])
+
+    def test_a_test_reads_as_a_test_by_whole_words_only(self):
+        import checks
+        ws = Path(self.ws)
+        (ws / 'lib').mkdir(exist_ok=True)
+        for name in ('latest.py', 'inspect.py', 'spectrum.py', 'contest.rb'):
+            (ws / 'lib' / name).write_text('x\n')
+            self.assertIsNotNone(checks.problem(ws, f'test lib/{name}'), name)
+        for name in ('test_x.py', 'x_test.py', 'x.test.js', 'x.spec.ts', 'tests.py', 'x-spec.rb'):
+            (ws / 'lib' / name).write_text('x\n')
+            self.assertIsNone(checks.problem(ws, f'test lib/{name}'), name)
+
+    def test_a_review_check_is_a_standard_id_or_its_heading_never_the_files_own_title(self):
+        import checks
+        self.incident(None)
+        (Path(self.ws) / 'memory/review/standards.md').write_text(
+            '# Review standards\n\nIntro.\n\n## std-05 Money is exact\n\nBody.\n\n## Notes\n\nProse.\n')
+        for ref in ('Review standards', 'Notes', 'Intro', 'std-99'):
+            self.assertIsNotNone(checks.problem(self.ws, f'review-check {ref}'), ref)
+        for ref in ('std-05', 'Money is exact', 'std-05 Money is exact'):
+            self.assertIsNone(checks.problem(self.ws, f'review-check {ref}'), ref)
+
+    def test_two_titles_with_one_slug_are_a_duplicate_the_doctor_reports(self):
+        import checks
+        text = '## Production watch\n\n### Disk Full\nrun: true\n\n### disk-full!\nrun: false\n'
+        self.assertEqual(list(checks.entries(text)), ['Disk Full'])
+        self.assertTrue(checks.duplicates(text))
 
 
 class CardClose(Case):

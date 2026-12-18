@@ -157,7 +157,7 @@ Where alarms, logs and metrics are read. Read-only.
 
 | Call | Does | Prints |
 | --- | --- | --- |
-| `monitoring alarms` | lists what is firing now | a row per alarm: `id`, `system`, `state`, `fired`, `title` |
+| `monitoring alarms` | lists what is firing now, and what it cannot judge | a row per alarm: `id`, `system`, `state` (`firing`, or `unknown` for one the monitor could not read: it stays open and is never cleared on that row), `fired`, `title` |
 | `monitoring alarm <id>` | reads what fired: the payload, the rule, the fire and clear times | the row, with the payload |
 | `monitoring checks <system>` | reads the system's health checks, for the release monitor | a row per check: `system`, `check`, `state`, `at` |
 | `monitoring query <file>` | runs one bounded, read-only query from the file (`system:` and `since:` lines, optional `until:` and `contains:`) | a row per line found: `system`, `at`, `text`; a query with no system or no start is refused |
@@ -169,8 +169,8 @@ a person's yes.
 **A team with no monitoring service fills the slot from its runbooks.** `<core>/adapters/monitoring-local`, copied to
 `slots/monitoring`, answers `checks <system>` by running the `run:` commands in the "Production watch" section of
 `runbooks/systems/<system>.md` (one command per `###` entry, run with no shell and no input, `timeout:` seconds at most 60,
-20 by default; exit 0 is passing and anything else, or a run past its limit, is failing; a failing check gives one short line of
-detail and a passing one none), and `alarms` as the checks failing now, with the id `<system>/<check>`. It has no verb that takes
+20 by default; exit 0 is passing and anything else, or a run past its limit, is failing; a command that could not be started, or that
+the time budget cut short or kept from running, is `unknown`, never failing; a failing check gives one short line of detail and a passing one none), and `alarms` as the checks failing now (and those unknown, as state `unknown`), with the id `<system>/<check>`. It has no verb that takes
 a command, so it runs only what the runbook lists, and `check <system> <check>` refuses a name the runbook does not list. It keeps
 no logs, so `query` answers no rows.
 
@@ -335,7 +335,7 @@ counts approvals, wants every check passed and no open blocker, and refuses the 
 `code-host sim-deploy <build> <item>...` (a build carrying those items reaches production; the mock answers `deploys`
 only after `sim-rule deploys on`, so by default it is a team without the step; `code-host sim-commits <build> <commit>...` gives that build's deploys the merge commits `deploys` then prints), `code-host sim-diff <review> <file>`
 (the request's diff, which its `diff` answers until `sim-rule diff off`),
-`monitoring sim-alarm`, `sim-clear`, `sim-check` and `sim-log`, and `findings sim-source <name> <what it covers>`,
+`monitoring sim-alarm`, `sim-unknown` (an alarm the monitor cannot judge), `sim-clear`, `sim-check` and `sim-log`, and `findings sim-source <name> <what it covers>`,
 `sim-finding <source> <label> <subject words> [field=value]...` and `sim-close <id>` (a scan reports a finding, or
 stops reporting it), `findings sim-stale <source> [why words]` (a source stops covering what it says, or covers it
 again with no words), and `findings sim-at <commit> <id>...` (a scan of that commit reports those findings, which its `at`

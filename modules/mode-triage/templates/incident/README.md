@@ -5,7 +5,7 @@ closed:
 severity: S?
 status: open
 # check: the one check that would catch this next time, so the incident cannot close without it:
-#   test <path> | runbook <runbook>#<section> | review-check <standard id or title> | alert <runbook>#<section> | none: <reason, three words or more>
+#   test <path> | runbook <runbook>#<section> | review-check <standard id or heading> | alert <runbook>#<section> | none: <reason, three words or more>
 check:
 systems: []
 items: []

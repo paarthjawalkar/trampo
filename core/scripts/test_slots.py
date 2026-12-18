@@ -155,7 +155,7 @@ class MonitoringLocal(unittest.TestCase):
         mod.DEADLINE = time.time() + 1.2
         rows = {r['check']: r['state'] for r in mod.check_rows('billing')}
         self.assertEqual(rows, {'a': 'unknown', 'b': 'unknown', 'healthy': 'unknown'})
-        self.assertEqual(mod.failing(), [])
+        self.assertNotIn('failing', {r['state'] for r in mod.unsettled()})
 
     def test_output_past_the_cap_does_not_fail_a_check_and_the_exit_code_is_kept(self):
         (self.ws / 'runbooks/systems/billing.md').write_text(
@@ -219,6 +219,37 @@ class MonitoringLocal(unittest.TestCase):
         rows = mod.check_rows('billing')
         self.assertEqual({r['check'] for r in rows}, {'up', 'down', 'noisy'})
         self.assertEqual({(r['state'], r['detail']) for r in rows}, {('unknown', 'not run: time budget')})
+
+    def escapee(self, tail):
+        return (f"# billing\n\n## Production watch\n\n### leaves\nrun: {sys.executable} -c \"import subprocess; "
+                f"subprocess.Popen(['sleep', '25'], start_new_session=True){tail}\"\ntimeout: 2\n\n### after\nrun: true\n")
+
+    def test_a_process_that_leaves_the_group_holding_stdout_never_holds_the_call(self):
+        started = time.time()
+        for tail in ('', '; import time; time.sleep(20)'):
+            (self.ws / 'runbooks/systems/billing.md').write_text(self.escapee(tail))
+            rows = {r['check']: r for r in self.call('checks', 'billing')}
+            self.assertEqual(set(rows), {'leaves', 'after'})
+            self.assertEqual(rows['after']['state'], 'passing')
+        self.assertLess(time.time() - started, 15)
+        self.assertEqual({r['state'] for r in self.call('alarms')}, {'firing'})
+
+    def test_a_command_that_could_not_be_started_is_unknown_never_failing(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text(
+            '# billing\n\n## Production watch\n\n### missing\nrun: /nonexistent/binary --x\n\n### broken\nrun: echo "unterminated\n')
+        rows = {r['check']: r for r in self.call('checks', 'billing')}
+        self.assertEqual({k: r['state'] for k, r in rows.items()}, {'missing': 'unknown', 'broken': 'unknown'})
+        self.assertIn('could not be started', rows['missing']['detail'])
+        self.assertEqual({r['state'] for r in self.call('alarms')}, {'unknown'})
+
+    def test_two_titles_with_the_same_slug_are_one_check_and_the_first_wins(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text('# billing\n\n## Production watch\n\n### Disk Full\nrun: true\n\n### disk-full!\nrun: false\n')
+        self.assertEqual([(r['check'], r['state']) for r in self.call('checks', 'billing')], [('Disk Full', 'passing')])
+
+    def test_an_entry_in_an_html_comment_is_never_live_and_a_bullet_key_is_read(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text(
+            '# billing\n\n## Production watch\n\n<!--\n### hidden\nrun: false\n-->\n\n### shown\n- run: false\n')
+        self.assertEqual([(r['check'], r['state']) for r in self.call('checks', 'billing')], [('shown', 'failing')])
 
     def test_a_command_gets_a_minimal_environment(self):
         (self.ws / 'runbooks/systems/billing.md').write_text(

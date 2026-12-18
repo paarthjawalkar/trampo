@@ -1846,7 +1846,8 @@ def opened(ws, item, now):
 
 
 REVERT = 'git revert -m 1'
-REVIEW_ID = re.compile(r'[\w#.-]{1,80}', re.ASCII)
+# the code host answers open-review with its own request id: a bare name or number (`R7`, `12`) or `<repo>#<n>`; it starts with a letter or digit
+REVIEW_ID = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}(?:#[0-9]{1,20})?', re.ASCII)
 REVERT_BRANCH = re.compile(r'revert/[\w.#-]{1,100}', re.ASCII)
 ALARM_ID = re.compile(r'\w[\w./#:-]{0,79}', re.ASCII)
 ALARM_DAYS = 30
@@ -1868,7 +1869,13 @@ def checked(ws, name, cfg, now, dry, cache):
     the monitoring could not give a verdict on (a check that never ran, a slot that gave no answer or no checks). A system is
     asked once for a tick: `cache` holds what it answered. A slot with no answer is told once per outage."""
     bad, unknown = [], []
-    for system in common.listed(cfg, 'systems'):
+    systems = common.listed(cfg, 'systems')
+    if not systems:
+        unknown.append('the definition lists no system, so there is nothing to read and nothing to call passing')
+        if not dry and tell(ws, name, ['checks:nosystems'], f'{name}: its definition lists no systems, so the release watch reads nothing and calls nothing passing: '
+                            'a person adds `systems:`', now, every=float('inf')):
+            cache.setdefault(None, []).append('the release watch has no systems')
+    for system in systems:
         if system not in cache:
             cache[system] = slot_rows(ws, 'monitoring', 'checks', system)
             key = f'checks:unreadable:{system}'
@@ -1888,7 +1895,7 @@ def checked(ws, name, cfg, now, dry, cache):
             if c.get('state') == 'passing':
                 continue
             line = f"{shown(system, 60)}/{shown(c.get('check'), 60)}: {shown(c.get('detail') or c.get('state'), 120)}"
-            (unknown if c.get('state') == 'unknown' else bad).append(line)
+            (bad if c.get('state') == 'failing' else unknown).append(line)
     return bad, unknown
 
 
@@ -1959,8 +1966,10 @@ def revert_draft(ws, name, cfg, item, commits, reason, now):
             draft = mark(ws, name, 'revert', f"Revert {item}: {' '.join(reason.split())[:100]}\n\nThe release watch of {item} failed. "
                          f'Revert its change with {command}. A person merges this request or not.\n')
             made = slot_rows(ws, 'code-host', 'open-review', branch, str(draft))
-            review = made[0].get('review') if made else None
-            ref = str(review) if isinstance(review, (str, int)) and not isinstance(review, bool) and REVIEW_ID.fullmatch(str(review)) else None
+            row = made[0] if made else {}
+            review = row.get('review')
+            failed = str(row.get('state', '')).casefold() == 'error' or 'error' in row
+            ref = str(review) if not failed and isinstance(review, (str, int)) and not isinstance(review, bool) and REVIEW_ID.fullmatch(str(review)) else None
             why = '' if ref else 'the code host answered with no review id that can be used'
     if ref:
         return (f'revert request {ref} opened, a person merges it or not', lines + [f'Review request: {ref}, a person merges it or not'], ref)
@@ -2052,6 +2061,9 @@ def release(ws, name, now=None, dry=False):
         if bad and not revert:
             said, lines, ref = revert_draft(ws, name, cfg, item, watch.get('commits') or [], bad[0], now)
             revert = {'said': said, 'lines': lines, 'review': ref}
+            watching[item] = {**watch, 'revert': revert}
+            mark(ws, name, 'watching', json.dumps(watching))
+            mark(ws, name, 'seen', json.dumps(seen))
         watching[item] = {**watch, 'verdict': verdict, **({'checkpoints': recorded, 'bad': bad, 'unknown': unknown} if recorded is not None else {}),
                           **({'revert': revert} if revert else {})}
         rec.parent.mkdir(parents=True, exist_ok=True)
@@ -2141,6 +2153,7 @@ def alarm_pass(ws, name, cfg, now, dry):
     elif rows is not None and not dry:
         untell(ws, name, outage)
     mine_listed = [r for r in rows or [] if str(r.get('state')) == 'firing' and str(r.get('system')) in systems]
+    open_unknown = {str(r.get('id')) for r in rows or [] if str(r.get('state')) == 'unknown' and str(r.get('system')) in systems}
     for r in mine_listed:
         if not ALARM_ID.fullmatch(str(r.get('id'))):
             say([f"alarm:unusable:{shown(r.get('system'), 40)}:{shown(r.get('id'), 40)}:{shown(r.get('title'), 40)}"],
@@ -2173,7 +2186,7 @@ def alarm_pass(ws, name, cfg, now, dry):
             say([f"alarm:{rid}:{held['record']}:escalated"],
                 f"{approvers}: alarm {rid} on {system} has fired for {(now - held['fired']) / 3600:.0f} hours and no action is recorded: a person records the action taken",
                 held['record'])
-    for rid in [r for r in state if r not in firing] if rows is not None else []:
+    for rid in [r for r in state if r not in firing and r not in open_unknown] if rows is not None else []:
         record = Path(ws) / state[rid]['record']
         if not dry and record.is_file():
             text = record.read_text(encoding='utf-8', errors='replace')
@@ -2204,7 +2217,7 @@ def alarm_pass(ws, name, cfg, now, dry):
             continue
         if not found:
             say([f'check:{rid}:propose'], f'check {rid} on {system} had {why} in {ALARM_DAYS} days and has no runbook entry to say whether it guards security, so it stays on: a person decides any change')
-        elif any(e.get('security', '').casefold().startswith('yes') for e in found):
+        elif any(checks.secure(e) for e in found):
             say([f'check:{rid}:propose'], f'security check {rid} on {system} had {why} in {ALARM_DAYS} days: it stays on and is never quietened without a person, who decides any change')
         else:
             say([f'check:{rid}:propose'], f'check {rid} on {system} had {why} in {ALARM_DAYS} days: propose a fix or its removal, a person decides')

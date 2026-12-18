@@ -167,8 +167,16 @@ def check_runbook_runs(ws):
         for title, entry in checks.watch_parts(f.read_text(encoding='utf-8', errors='replace')):
             run = entry.get('run', '')
             if run and ('_(verify)_' in run or checks.PLACEHOLDER.search(run)):
-                warns.append(f'runbooks/systems/{f.name}: the check {title!r} still has a placeholder in its run line, so it fails '
-                             'for ever and a release watch would call it a failure: finish the command or remove the entry')
+                warns.append(f'runbooks/systems/{f.name}: the check {title!r} still has a placeholder in its run line, so the monitor cannot start it '
+                             'and the release watch reads it as unknown: finish the command or remove the entry')
+            flag = entry.get('security')
+            if flag is not None and any(v.strip().strip('"\'').strip().casefold() not in ('yes', 'no', 'true', 'false') for v in flag.split('\n')):
+                warns.append(f'runbooks/systems/{f.name}: the check {title!r} has a `security:` value that is not yes, no, true or false: '
+                             'any value but no or false counts as security, so it is never proposed for removal')
+        body = checks.section(checks.plain(f.read_text(encoding='utf-8', errors='replace')), checks.WATCH) or ''
+        if re.search(rf'(?mi)^[ \t]*[-*+][ \t]+(?:{"|".join(checks.KEYS)}):', body):
+            warns.append(f'runbooks/systems/{f.name}: a Production watch entry writes a key as a bullet (`- run: ...`): it is read, '
+                         'but write it as a plain `key: value` line so every reader agrees')
     return warns
 
 
@@ -418,6 +426,8 @@ def check(ws, rebuild=False):
         who = {f.stem, str(agent_cfg.get('assignee', ''))}
         if agent_cfg.get('kind') == 'release':
             fails += [f'agents/{f.name}: {why}' for why in (common.checkpoints(agent_cfg)[1], alert_hours_problem(agent_cfg)) if why]
+            if not listed(agent_cfg, 'systems'):
+                fails.append(f'agents/{f.name}: a release agent lists no systems:, so its watch would read nothing and could never call a release passing')
             points = common.checkpoints(agent_cfg)[0]
             try:
                 gap = float(agent_cfg.get('interval', 15))

@@ -4529,6 +4529,32 @@ class ReleaseRevert(ReleaseMonitorWorld):
         self.assertIn('names no commit', text)
         self.assertIn('git revert -m 1', text)
 
+    def test_a_row_that_is_not_exactly_failing_is_never_a_fail_and_opens_no_revert(self):
+        self.define('revert: agents/revert.sh\n')
+        for state in ('broken', 'FAILING', 'error', '', 'degraded'):
+            run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', state or 'x', 'detail')
+            self.go(self.at)
+            self.assertEqual(self.reviews(), [], state)
+            self.assertNotIn('Verdict: FAIL', self.record(), state)
+        self.assertFalse(self.ran.exists())
+
+    def test_a_crash_after_the_review_is_opened_never_opens_a_second(self):
+        self.define('revert: agents/revert.sh\n')
+        with mock.patch.object(agent, 'alarm_pass', side_effect=RuntimeError('crash')):
+            with self.assertRaises(RuntimeError):
+                self.go(self.at)
+        self.assertEqual(len(self.reviews()), 1)
+        self.go(self.at + 60)
+        self.go(self.at + 120)
+        self.assertEqual(len(self.reviews()), 1)
+        self.assertEqual(self.ran.read_text().count(self.items[0]), 1)
+
+    def test_a_request_counts_only_with_a_real_review_id_and_never_on_an_error_row(self):
+        for bad in ('.', '..', '-', '#', '#5', '.x', '-x', 'a b', 'a/b', ''):
+            self.assertIsNone(agent.REVIEW_ID.fullmatch(bad), bad)
+        for good in ('R1', '12', 'repo#12', 'my-repo.x#5'):
+            self.assertIsNotNone(agent.REVIEW_ID.fullmatch(good), good)
+
 
 class ReleaseWatchClose(ReleaseMonitorWorld):
     def setUp(self):
@@ -4612,6 +4638,16 @@ class ReleaseWatchClose(ReleaseMonitorWorld):
         self.assertIn('not a FAIL', said)
 
 
+class ReleaseNoSystems(ReleaseMonitorWorld):
+    def test_a_watch_that_names_no_system_never_passes_and_is_told_once(self):
+        (self.watch / 'agents/release-monitor.yaml').write_text('kind: release\nwindow_hours: 24\ncheckpoint_hours:\n  - 1\n')
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
+        for n in range(3):
+            self.go(time.time() + n * 3 * 3600)
+        self.assertNotIn('Verdict: PASS', self.record())
+        self.assertEqual(len([n for n in self.notes() if 'no systems' in n]), 1)
+
+
 class ReleaseAlerts(ReleaseMonitorWorld):
     ENTRY = '### errors\nrun: true\nquery: errors\nthreshold: over 5\n'
 
@@ -4636,6 +4672,20 @@ class ReleaseAlerts(ReleaseMonitorWorld):
 
     def alarm_notes(self):
         return [n for n in self.notes() if 'billing/errors' in n]
+
+    def test_an_alarm_stays_open_while_its_row_is_unknown_and_clears_only_on_evidence_it_passed(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        self.fire(self.t0)
+        run.slot_rows(self.lead, 'monitoring', 'sim-unknown', 'billing/errors')
+        self.go(self.t0 + 3600)
+        self.go(self.t0 + 25 * 3600)
+        text = self.records()[0].read_text()
+        self.assertRegex(text, r'(?m)^Cleared:$')
+        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(len(self.alarm_notes()), 0)
+        run.slot_rows(self.lead, 'monitoring', 'sim-clear', 'billing/errors')
+        self.go(self.t0 + 26 * 3600)
+        self.assertNotRegex(self.records()[0].read_text(), r'(?m)^Cleared:$')
 
     def test_an_alarm_whose_runbook_entry_names_no_action_is_told_once_when_it_starts(self):
         self.runbook()
