@@ -10,7 +10,7 @@ A signature survives a merge of the base branch and nothing else. The carry is m
 
 ## Green items
 
-The gate also runs three checks on the head and records each pass or fail beside the signature: the tests pass on the exact head, the review agent has no open finding on it, and the test-environment proof names it. A failed check raises the item to Amber in its release record and a person is asked. A check missing from the record counts as failed.
+The gate also runs three checks on the head and records each pass or fail beside the signature: the tests pass on the exact head, the review agent finished a review at that exact head and the code host shows no open finding on it (an approval on the code host is not head-bound, so it does not stand in for the review; a team with no review agent gets Amber, never Green), and the test-environment proof names it. A failed check raises the item to Amber in its release record and a person is asked. A check missing from the record counts as failed.
 
 The one writer of that evidence is `release_gate.evidence`, run by the card agent's ready step. The gate reads nothing else, so an item whose evidence was never written waits with a plain reason and is never raised for it.
 

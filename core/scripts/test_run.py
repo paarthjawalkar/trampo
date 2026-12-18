@@ -15,6 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import agent  # noqa: E402
 import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
@@ -662,11 +663,26 @@ class Confirm(Case):
         self.slot('code-host', 'sim-check', ref, 'build', 'success')
         self.assertIn('build is success (the slot gives passed, failed or pending', self.cmd('confirm', 'W-1', status=1))
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        self.review_finished(ref)
         self.assertIn('every row', self.cmd('confirm', 'W-1'))
         with (self.ws / 'sessions/W-1/qa-report.md').open('a') as f:
             f.write('\n## Pass 2\n\nVerdict: FAIL\n')
         self.assertIn('the last QA verdict in sessions/W-1/qa-report.md is FAIL', self.cmd('confirm', 'W-1', status=1))
 
+
+    def review_finished(self, ref):
+        (self.ws / 'agents').mkdir(exist_ok=True)
+        (self.ws / 'agents' / 'review-agent.yaml').write_text('kind: review\nassignee: Tin Agent\n')
+        head = self.slot('code-host', 'status', ref)[0]['head']
+        agent.mark(self.ws, 'review-agent', 'reviews', json.dumps({ref: {'ref': ref, 'state': 'reviewed', 'head': head}}))
+
+    def test_zero_open_findings_without_a_review_at_the_head_holds_the_item(self):
+        ref = self.reviewed()
+        self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        head = self.slot('code-host', 'status', ref)[0]['head']
+        self.assertIn(f'no review finished at {head[:7]} on {ref}', self.cmd('confirm', 'W-1', status=1))
+        self.review_finished(ref)
+        self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
 
     def reviewed(self, report='Committed 3f9c2ab on w-1-export. Acceptance 1: PROVEN, the CSV downloads.\n'):
         draft = Path(self.tmp.name) / 'r.md'
@@ -685,6 +701,7 @@ class Confirm(Case):
         head = self.slot('code-host', 'status', ref)[0]['head']
         self.assertIn(f'no check ran on {ref} at {head}', self.cmd('confirm', 'W-1', status=1))
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        self.review_finished(ref)
         self.assertNotIn('no check ran', self.cmd('confirm', 'W-1'))
         with mock.patch.object(run, 'slot_rows', return_value=[{'review': ref, 'checks': {}}]):
             out = self.cmd('confirm', 'W-1', status=1)
@@ -694,7 +711,9 @@ class Confirm(Case):
     def test_a_point_a_person_can_see_needs_a_session_other_than_the_writer(self):
         report = 'Committed 3f9c2ab on w-1-export.\nAcceptance 1: PROVEN, the CSV downloads. Evidence: the test log.\n'
         seen = 'Acceptance 2: PROVEN, the export button shows. Evidence: {} sessions/W-1/evidence/a.png. Console errors: {}. Seen by: {}.\n'
-        self.slot('code-host', 'sim-check', self.reviewed(report + seen.format('screenshot', 0, 'w1')), 'build', 'passed')
+        ref = self.reviewed(report + seen.format('screenshot', 0, 'w1'))
+        self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        self.review_finished(ref)
         self.assertIn('Acceptance 2 was proven only by the session that wrote it', self.cmd('confirm', 'W-1', status=1))
         self.assertNotIn('Acceptance 1 was proven', self.cmd('confirm', 'W-1', status=1))
         report_file = self.ws / 'sessions/W-1/report.md'

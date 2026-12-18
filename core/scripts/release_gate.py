@@ -202,10 +202,28 @@ def tests_check(row, head):
     return verdict_of(bool(ran) and not odd, 'no check ran' if not ran else 'check ' + ', '.join(odd))
 
 
-def review_check(row, head):
+def reviewed_at(ws, review, head):
+    """Whether a review agent finished its review of `review` at exactly `head`. The code host's approvals carry no head,
+    so an approval on its own never counts."""
+    import agent
+    for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
+        try:
+            if agent.spec(ws, f.stem)['kind'] != 'review':
+                continue
+            rec = agent.load(ws, f.stem, 'reviews').get(str(review)) or {}
+        except (OSError, ValueError, SystemExit):
+            continue
+        if rec.get('state') == 'reviewed' and head and rec.get('head') == head:
+            return True
+    return False
+
+
+def review_check(ws, row, head):
     why = at_head(row, head)
     if why:
         return verdict_of(False, why)
+    if not reviewed_at(ws, row.get('review'), head):
+        return verdict_of(False, f'no review finished at {head[:7]}')
     open_findings = row.get('open_findings') or 0
     return verdict_of(not open_findings, f'{open_findings} open finding(s) on the review request')
 
@@ -230,7 +248,7 @@ def evidence(ws, item, head, review, now=None):
     import run
     rows = run.slot_rows(ws, 'code-host', 'list')
     row = next((r for r in rows or [] if str(r.get('review')) == str(review)), None)
-    checks = {'tests': tests_check(row, head), 'review': review_check(row, head), 'proof': proof_check(ws, item, head)}
+    checks = {'tests': tests_check(row, head), 'review': review_check(ws, row, head), 'proof': proof_check(ws, item, head)}
     record(ws, item, head, checks, now)
     return checks
 
