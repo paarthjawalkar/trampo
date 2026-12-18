@@ -621,7 +621,7 @@ class MutationProof(Case):
 
     def test_money_and_each_security_surface_ask_for_it(self):
         for word in ('money', *event.card_check.SURFACES):
-            (Path(self.ws) / '.trampo/state/card-check/item-12.json').unlink(missing_ok=True)
+            (Path(self.ws) / '.trampo/state/proof/card-check/item-12.json').unlink(missing_ok=True)
             self.assertIn(f'Touches: {word}', self.close(word) or '', word)
 
     def test_a_mutation_that_did_not_apply_is_no_proof(self):
@@ -660,6 +660,11 @@ class MutationProof(Case):
     def test_a_mutation_line_must_start_its_line(self):
         for bad in ('see ' + self.LINE, '- ' + self.LINE, '> ' + self.LINE, ' ' + self.LINE):
             self.assertIn('Touches: personal-data', self.close(mutation=bad) or '', bad)
+
+    def test_inline_code_does_not_open_a_comment_or_a_fence(self):
+        prose = 'I checked that `<!--` is not in the file and that ```` ``` ```` is not either.'
+        self.assertIsNone(self.close(mutation=prose + '\n\n' + self.LINE))
+        self.assertEqual(HEAD, event.self_review_head_of('\n'.join([SELF[0], '', prose, *SELF[2:]])))
 
     def test_a_valid_line_after_a_closed_fence_or_comment_still_passes(self):
         self.assertIsNone(self.close(mutation=f'```\nx\n```\n<!-- x -->\n{self.LINE}'))

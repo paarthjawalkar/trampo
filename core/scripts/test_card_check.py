@@ -228,16 +228,16 @@ class Round2(Case):
 
     def test_the_proof_reason_names_the_touched_word_or_the_bug(self):
         for word in ('money', 'personal-data', 'gate'):
-            (self.ws / '.trampo/state/card-check/X-1.json').unlink(missing_ok=True)
+            (self.ws / '.trampo/state/proof/card-check/X-1.json').unlink(missing_ok=True)
             self.put(record(word, misuse=[REFUSAL]))
             self.assertEqual(f'Touches: {word}', card_check.mutation_reason(self.ws, 'X-1'), word)
-        (self.ws / '.trampo/state/card-check/X-1.json').unlink(missing_ok=True)
+        (self.ws / '.trampo/state/proof/card-check/X-1.json').unlink(missing_ok=True)
         self.put(record('none'))
         self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
-        (self.ws / '.trampo/state/card-check/X-1.json').unlink(missing_ok=True)
+        (self.ws / '.trampo/state/proof/card-check/X-1.json').unlink(missing_ok=True)
         self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | Bug |'))
         self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'))
-        (self.ws / '.trampo/state/card-check/X-1.json').unlink(missing_ok=True)
+        (self.ws / '.trampo/state/proof/card-check/X-1.json').unlink(missing_ok=True)
         self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | <bug, or task> |'))
         self.assertEqual('Kind is not set', card_check.mutation_reason(self.ws, 'X-1'))
         self.assertIsNone(card_check.mutation_reason(self.ws, 'X-9'))
@@ -302,7 +302,7 @@ class Round2(Case):
         snap = card_check.snapshot(self.ws, 'X-1')
         self.assertEqual({'code', 'reasons', 'touches', 'kind', 'at'}, set(snap))
         self.assertEqual((0, ['money'], ['task']), (snap['code'], snap['touches'], snap['kind']))
-        self.assertEqual({**snap, 'firm': 'Touches: money'}, json.loads((self.ws / '.trampo/state/card-check/X-1.json').read_text()))
+        self.assertEqual({**snap, 'firm': 'Touches: money'}, json.loads((self.ws / '.trampo/state/proof/card-check/X-1.json').read_text()))
         self.put(record('none'))
         self.assertEqual(snap, {k: v for k, v in card_check.snapshot(self.ws, 'X-1').items() if k in snap})
         self.assertEqual(snap['at'], card_check.snapshot_of(self.ws, 'X-1')['at'])
@@ -326,7 +326,7 @@ class Round2(Case):
         self.put(record('money'))
         self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
         self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
-        (self.ws / '.trampo/state/card-check/X-1.json').unlink()
+        (self.ws / '.trampo/state/proof/card-check/X-1.json').unlink()
         self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | bug |'))
         self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'))
 
@@ -340,10 +340,10 @@ class Round2(Case):
         self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'))
         card_check.snapshot(self.ws, 'X-1')
         self.assertEqual(0, card_check.snapshot_of(self.ws, 'X-1')['code'])
-        self.assertEqual('Touches: money', json.loads((self.ws / '.trampo/state/card-check/X-1.json').read_text())['firm'])
+        self.assertEqual('Touches: money', json.loads((self.ws / '.trampo/state/proof/card-check/X-1.json').read_text())['firm'])
 
     def test_a_state_holding_only_a_snapshot_still_gives_its_firm_reason(self):
-        f = self.ws / '.trampo/state/card-check/X-1.json'
+        f = self.ws / '.trampo/state/proof/card-check/X-1.json'
         f.parent.mkdir(parents=True)
         f.write_text(json.dumps({'code': 0, 'reasons': [], 'touches': ['money'], 'kind': None, 'at': 'x'}))
         self.put(record('none'))
@@ -353,6 +353,58 @@ class Round2(Case):
     def test_the_writer_raises_firm_from_the_snapshot_it_writes(self):
         card_check.put_state(self.ws, 'X-1', {'code': 0, 'touches': ['none'], 'kind': ['bugfix']})
         self.assertEqual('bug item', card_check.state_of(self.ws, 'X-1')['firm'])
+
+    def test_a_record_file_that_is_a_link_is_neither_read_nor_written_through(self):
+        target = self.ws / 'elsewhere.json'
+        target.write_text(json.dumps({'code': 0, 'touches': ['money'], 'kind': None, 'firm': 'Touches: money'}))
+        before = target.read_text()
+        f = self.ws / '.trampo/state/proof/card-check/X-1.json'
+        f.parent.mkdir(parents=True)
+        f.symlink_to(target)
+        self.put(record('none'))
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'))
+        card_check.snapshot(self.ws, 'X-1')
+        self.assertEqual(before, target.read_text())
+
+    def test_a_record_with_the_wrong_shape_is_no_snapshot_and_raises_nothing(self):
+        f = self.ws / '.trampo/state/proof/card-check/X-1.json'
+        f.parent.mkdir(parents=True)
+        self.put(record('personal-data'))
+        for bad in ('{"code":0,"touches":5}', '{"code":7,"touches":[]}', '{"code":0,"touches":["a",1]}', '{"code":0,"firm":"anything"}',
+                    '{"code":0,"kind":"bug"}', '[1,2]', 'not json', '{"code":true}', '\x00' * 10, 'x' * 70000):
+            f.write_text(bad)
+            self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'), bad[:20])
+            self.assertEqual('Touches: personal-data', card_check.mutation_reason(self.ws, 'X-1'), bad[:20])
+            card_check.snapshot(self.ws, 'X-1')
+            f.write_text(bad)
+
+    def test_a_fifo_for_the_record_returns_at_once(self):
+        import os, signal
+        d = self.ws / 'sessions' / 'X-1'
+        d.mkdir(parents=True)
+        os.mkfifo(d / 'session.md')
+        signal.signal(signal.SIGALRM, lambda *a: (_ for _ in ()).throw(TimeoutError('hung on a FIFO')))
+        signal.alarm(5)
+        try:
+            self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+            self.assertIsNone(card_check.facts(self.ws, 'X-1'))
+        finally:
+            signal.alarm(0)
+
+    def test_a_row_label_reads_the_same_however_it_is_decorated(self):
+        for label in ('**Touches**', '`Touches`', 'Touches:', '*Touches*', 'Tou\u200bches', 'TOUCHES', '"Touches"'):
+            ws = tempfile.TemporaryDirectory()
+            self.ws = Path(ws.name)
+            self.put(record(None).replace('| Card | X-1 |', f'| Card | X-1 |\n| {label} | money |'))
+            self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'), label)
+            ws.cleanup()
+        for label in ('**Kind**', '`Kind`', 'Kind:', '*Kind*', 'Ki\u200bnd'):
+            ws = tempfile.TemporaryDirectory()
+            self.ws = Path(ws.name)
+            self.put(record(None).replace('| Card | X-1 |', f'| Card | X-1 |\n| {label} | bug |'))
+            self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'), label)
+            ws.cleanup()
 
     def test_nothing_is_kept_inside_a_worker_or_an_agent(self):
         from unittest import mock

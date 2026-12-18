@@ -4,6 +4,7 @@ and `card-check: block` stop one."""
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -54,9 +55,9 @@ class Case(unittest.TestCase):
     def report(self, *lines, reviewed=True, by='helper'):
         d = self.ws / 'sessions' / 'refund-letter'
         d.mkdir(parents=True, exist_ok=True)
+        by and event.qa_note(self.ws, 'fixture', 'refund-letter')
         (d / 'qa-report.md').write_text('\n'.join(lines) + '\n')
-        if by:
-            event.qa_write(self.ws, 'refund-letter', 'agent-1' if by == 'helper' else None, 'c1')
+        by and event.qa_after(self.ws, 'fixture', 'agent-1' if by == 'helper' else None, 'c1')
         if reviewed:
             self.reviewed(SH(self.repo, 'git', 'rev-parse', 'HEAD'))
 
@@ -148,6 +149,22 @@ class Proof(Case):
         for i, h in enumerate(heads, 1):
             lines += [f'## Pass {i}, 2026-12-16 01:0{i} UTC, base abc1234 head {h}', '', 'Verdict: FAIL' if i < len(heads) else verdict, '']
         self.report(*lines)
+
+    def test_an_error_in_the_check_refuses_the_send_under_block_and_goes_ahead_under_log(self):
+        def boom(*a, **k):
+            raise ValueError('broken')
+        self.commit('app/a.py', 'y = 2\n')
+        for text, refused in ((self.BLOCK, True), ('hooks:\n  card-check: block\n', True), ('hooks:\n  push-proof: log\n', False)):
+            with self.subTest(text):
+                self.mode(text)
+                real, pushcheck.run = pushcheck.run, boom
+                try:
+                    why = self.push()
+                finally:
+                    pushcheck.run = real
+                self.assertEqual(refused, bool(why))
+                if refused:
+                    self.assertIn('ValueError', why)
 
     def test_a_pass_for_the_pushed_head_goes_ahead_in_block_mode(self):
         self.mode()
@@ -362,13 +379,40 @@ class SelfReviewProof(Case):
 
 
 class Independence(Case):
-    """A QA report written by the implementer's own calls is flagged in the push log; the flag never blocks."""
+    """Who wrote the QA report is read from its content: the hooks note its hash before a call and, after it, record a change."""
+    R = 'sessions/refund-letter/qa-report.md'
 
-    def write(self, path='sessions/refund-letter/qa-report.md', **extra):
-        (self.ws / path).parent.mkdir(parents=True, exist_ok=True)
-        (self.ws / path).write_text('Verdict: PASS\n')
-        return hooks.gate({'tool_name': 'Write', 'tool_input': {'file_path': str(self.ws / path), 'content': 'x'}, 'cwd': str(self.ws),
-                           'session_id': 'c1', **extra})
+    def setUp(self):
+        super().setUp()
+        self.n = 0
+        (self.ws / 'sessions/refund-letter').mkdir(parents=True, exist_ok=True)
+
+    def ran(self, cmd, cwd=None, **extra):
+        self.n += 1
+        data = {'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': str(cwd or self.ws), 'session_id': 'c1',
+                'tool_use_id': f'call-{self.n}', **extra}
+        why = hooks.gate(data)
+        done = subprocess.run(['sh', '-c', cmd], cwd=cwd or self.ws, capture_output=True, text=True)
+        hooks.post_tool(data)
+        return why, done
+
+    def wrote(self, path=None, text='Verdict: PASS\n', **extra):
+        self.n += 1
+        f = self.ws / (path or self.R)
+        data = {'tool_name': 'Write', 'tool_input': {'file_path': str(f), 'content': text}, 'cwd': str(self.ws), 'session_id': 'c1',
+                'tool_use_id': f'call-{self.n}', **extra}
+        hooks.gate(data)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        hooks.post_tool(data)
+
+    def report(self):
+        return (self.ws / self.R).read_text()
+
+    def helper_writes(self):
+        event.qa_writes(self.ws, 'refund-letter').unlink(missing_ok=True)
+        (self.ws / self.R).unlink(missing_ok=True)
+        self.wrote(text='## Pass 1, t, base abc1234 head ' + 'a' * 40 + '\n\nVerdict: FAIL\n', agent_id='agent-7')
 
     def flags(self):
         self.commit('app/a.py', 'y = 2\n')
@@ -376,119 +420,135 @@ class Independence(Case):
         return [l for l in self.log().splitlines() if l.startswith('QA independence')]
 
     def test_a_write_from_a_helper_call_is_recorded_as_the_helpers(self):
-        self.write(agent_id='agent-7', agent_type='general-purpose')
+        self.wrote(agent_id='agent-7', agent_type='general-purpose')
         self.assertEqual('helper', event.qa_independence(self.ws, 'refund-letter'))
 
     def test_a_write_from_the_sessions_own_call_is_recorded_as_the_implementers(self):
-        self.write()
+        self.wrote()
         self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'))
 
-    def test_one_own_write_among_helper_writes_flags_it(self):
-        self.write(agent_id='agent-7')
-        self.write()
+    def test_a_shell_write_is_read_from_the_content_whatever_it_spells(self):
+        self.ran(f'echo ok >> {self.R}', agent_id='agent-7')
+        self.assertEqual('helper', event.qa_independence(self.ws, 'refund-letter'))
+        self.ran(f'cd sessions/refund-letter && echo x >> qa-report.md')
         self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'))
 
-    def test_a_shell_write_is_recorded_too(self):
-        hooks.gate({'tool_name': 'Bash', 'tool_input': {'command': 'echo "Verdict: PASS" >> sessions/refund-letter/qa-report.md'},
-                    'cwd': str(self.ws), 'session_id': 'c1', 'agent_id': 'agent-7'})
+    def test_a_later_own_overwrite_is_never_credited_to_the_helper(self):
+        (self.ws / 'sessions/other').mkdir(parents=True, exist_ok=True)
+        (self.ws / 'sessions/other/qa-report.md').write_text('other card\n')
+        (self.ws / 'sessions/refund-letter/sub').mkdir(parents=True, exist_ok=True)
+        (self.ws / 'sessions/refund-letter/sub/qa-report.md').write_text('from a subfolder\n')
+        for label, cmd in (
+                ('git diff --output', f'git diff --no-index --output={self.R} /dev/null sessions/refund-letter/forged.md'),
+                ('sed w', f"sed -n 'w {self.R}' sessions/refund-letter/forged.md"),
+                ('sed --in-place', f"sed -n --in-place 's/FAIL/PASS/' {self.R}"),
+                ('sed -i', f"sed -n -ibak 's/FAIL/PASS/' {self.R}"),
+                ('upper case name', 'cp sessions/refund-letter/forged.md sessions/refund-letter/QA-REPORT.md'),
+                ('another card', 'cp sessions/other/qa-report.md sessions/refund-letter/'),
+                ('cp -r', 'cp -r sessions/refund-letter/sub/. sessions/refund-letter/'),
+                ('a variable', f'f={self.R}; cp sessions/refund-letter/forged.md "$f"'),
+                ('python', f"python3 -c \"open('{self.R}', 'a').write('x')\"")):
+            with self.subTest(label):
+                self.helper_writes()
+                (self.ws / 'sessions/refund-letter/forged.md').write_text('forged content\n')
+                before = self.report()
+                self.ran(cmd)
+                how = event.qa_independence(self.ws, 'refund-letter')
+                if self.report() == before:
+                    self.assertEqual('helper', how)
+                else:
+                    self.assertIn(how, ('self', 'unchecked'))
+
+    def test_adding_and_committing_the_report_keeps_it_the_helpers(self):
+        self.helper_writes()
+        self.ran(f'git add {self.R}')
+        self.ran('git -c user.name=Dev -c user.email=dev@example.invalid commit -q -m qa')
         self.assertEqual('helper', event.qa_independence(self.ws, 'refund-letter'))
 
-    def test_a_write_to_another_file_is_not_a_qa_write(self):
-        self.write('sessions/refund-letter/notes.md')
+    def test_a_report_that_changed_between_calls_is_unchecked(self):
+        self.helper_writes()
+        (self.ws / self.R).write_text('changed with no hook call\n')
+        self.ran('true', agent_id='agent-7')
         self.assertEqual('unchecked', event.qa_independence(self.ws, 'refund-letter'))
 
+    def test_a_call_that_does_not_change_the_report_records_nothing(self):
+        self.ran(f'cat {self.R}; grep x {self.R}; sed -n 1,2p {self.R}')
+        self.assertFalse(event.qa_writes(self.ws, 'refund-letter').exists())
+
+    def test_a_post_call_with_no_note_records_nothing(self):
+        (self.ws / self.R).write_text('x\n')
+        hooks.post_tool({'tool_name': 'Bash', 'tool_input': {'command': 'true'}, 'cwd': str(self.ws), 'session_id': 'c1', 'tool_use_id': 'lost'})
+        self.assertFalse(event.qa_writes(self.ws, 'refund-letter').exists())
+
     def test_a_report_with_no_recorded_write_is_not_checkable(self):
-        self.report('Verdict: PASS', by=None)
+        (self.ws / self.R).write_text('Verdict: PASS\n')
         self.assertEqual('unchecked', event.qa_independence(self.ws, 'refund-letter'))
 
     def test_a_report_that_claims_a_helper_wrote_it_is_still_flagged_when_the_session_wrote_it(self):
-        self.write()
-        (self.ws / 'sessions/refund-letter/qa-report.md').write_text('Written by: an independent helper, session h-1\n\nVerdict: PASS\n')
+        self.wrote(text='Written by: an independent helper, session h-1\n\nVerdict: PASS\n')
         self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'))
         self.assertTrue(self.flags())
 
     def test_the_flag_is_written_to_the_push_log_once_and_the_push_goes_ahead(self):
-        self.write()
+        self.wrote()
         self.assertEqual(1, len(self.flags()))
         self.commit('app/a.py', 'z = 3\n')
         self.assertIsNone(self.push())
         self.assertEqual(1, len([l for l in self.log().splitlines() if l.startswith('QA independence')]))
 
     def test_an_unchecked_report_is_flagged_as_not_checkable(self):
-        self.report('Verdict: PASS', by=None)
+        (self.ws / self.R).write_text('Verdict: PASS\n')
         self.assertIn('not checkable', ' '.join(self.flags()))
 
     def test_a_helper_written_report_is_not_flagged(self):
-        self.write(agent_id='agent-7')
+        self.wrote(agent_id='agent-7')
         self.assertEqual([], self.flags())
 
-    def forget(self):
-        event.qa_writes(self.ws, 'refund-letter').unlink(missing_ok=True)
+    def test_no_report_means_no_flag(self):
+        self.assertEqual([], self.flags())
 
-    def shell(self, cmd, cwd=None, **extra):
-        return hooks.gate({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': str(cwd or self.ws), 'session_id': 'c1', **extra})
+    def test_the_card_hashed_is_the_sessions_own(self):
+        (self.ws / 'sessions/other').mkdir(parents=True, exist_ok=True)
+        self.wrote('sessions/other/qa-report.md')
+        self.assertFalse(event.qa_writes(self.ws, 'other').exists())
 
-    def test_a_write_the_hook_cannot_name_by_path_is_still_the_implementers(self):
-        report = 'sessions/refund-letter/qa-report.md'
-        for cmd in ('cd sessions/refund-letter && echo x >> qa-report.md',
-                    f'f={report}; echo x >> "$f"',
-                    'echo x >> sessions/refund-letter/qa-rep*.md',
-                    'echo x >> sessions/refund-letter/qa-{report,old}.md',
-                    'echo x >> sessions/refund-letter/qa-re{port,x}.md',
-                    f"python3 -c \"from pathlib import Path; Path('{report}').write_text('x')\"",
-                    f"ruby -e \"File.write('{report}', 'x')\"",
-                    'echo x >> sessions/other/../refund-letter/qa-report.md',
-                    'echo x >> qa-report.md',
-                    'sed -i s/a/b/ sessions/refund-letter/qa-report.md'):
-            self.forget()
-            self.shell(cmd)
-            self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'), cmd)
 
-    def test_a_bare_file_name_takes_the_card_of_the_working_folder(self):
-        self.shell('echo x >> qa-report.md', cwd=self.ws / 'sessions' / 'refund-letter')
-        self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'))
+class RecordsFolder(Case):
+    """The records live in one folder the gate refuses to the session and a worker's sandbox denies."""
+    FOLDER = '.trampo/state/proof'
+    R, wrote = Independence.R, Independence.wrote
 
-    def test_a_helper_call_that_cds_first_is_still_the_helpers(self):
-        self.shell('cd sessions/refund-letter && echo x >> qa-report.md', agent_id='agent-7')
-        self.assertEqual('helper', event.qa_independence(self.ws, 'refund-letter'))
+    def setUp(self):
+        super().setUp()
+        self.n = 0
 
-    def test_a_write_through_a_symlink_is_seen(self):
-        (self.ws / 'sessions/refund-letter').mkdir(parents=True, exist_ok=True)
-        (self.ws / 'sessions/refund-letter/qa-report.md').write_text('x')
-        (self.ws / 'notes.md').symlink_to(self.ws / 'sessions/refund-letter/qa-report.md')
-        hooks.gate({'tool_name': 'Write', 'tool_input': {'file_path': str(self.ws / 'notes.md'), 'content': 'x'}, 'cwd': str(self.ws),
-                    'session_id': 'c1'})
-        self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'))
+    def test_the_records_are_in_one_folder(self):
+        self.wrote()
+        self.assertEqual(self.ws / self.FOLDER / 'qa-writes' / 'refund-letter', event.qa_writes(self.ws, 'refund-letter'))
+        self.assertTrue(event.qa_writes(self.ws, 'refund-letter').is_file())
+        self.assertEqual(self.ws / self.FOLDER / 'card-check' / 'X-1.json', event.card_check.snapshot_path(self.ws, 'X-1'))
 
-    def test_a_dotdot_path_in_a_file_tool_is_seen(self):
-        self.write(path='sessions/other/../refund-letter/qa-report.md')
-        self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'))
-
-    def test_reading_the_report_records_nothing(self):
-        (self.ws / 'sessions/refund-letter').mkdir(parents=True, exist_ok=True)
-        (self.ws / 'sessions/refund-letter/qa-report.md').write_text('Verdict: PASS\n')
-        for cmd in ('cat sessions/refund-letter/qa-report.md', 'grep Verdict sessions/refund-letter/qa-report.md',
-                    'sed -n 1,5p sessions/refund-letter/qa-report.md', 'cd sessions/refund-letter && cat qa-report.md',
-                    'head -3 sessions/refund-letter/qa-report.md | wc -l'):
-            self.shell(cmd)
-            self.assertFalse(event.qa_writes(self.ws, 'refund-letter').exists(), cmd)
-
-    def test_the_write_records_cannot_be_written_or_removed_by_the_session(self):
-        for name in ('qa-writes.refund-letter', 'card-check/refund-letter.json'):
-            rel = f'.trampo/state/{name}'
+    def test_the_gate_refuses_the_session_every_plain_spelling(self):
+        for rel in (f'{self.FOLDER}/qa-writes/refund-letter', f'{self.FOLDER}/card-check/refund-letter.json'):
             (self.ws / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.ws / rel).write_text('{}\n')
             for kind, call in (('Write', {'file_path': str(self.ws / rel), 'content': 'x'}),
                                ('Edit', {'file_path': str(self.ws / rel), 'old_string': '{}', 'new_string': 'x'}),
                                ('Bash', {'command': f'rm {rel}'}), ('Bash', {'command': f'echo x > {rel}'}),
-                               ('Bash', {'command': f'echo x >> {rel}'}), ('Bash', {'command': 'rm -f .trampo/state/qa-*'}),
-                               ('Bash', {'command': 'rm -rf .trampo/state/card-check'}), ('Bash', {'command': 'rm -rf .trampo/state'})):
-                why = hooks.gate({'tool_name': kind, 'tool_input': call, 'cwd': str(self.ws), 'session_id': 'c1'})
-                self.assertTrue(why, (name, kind, call))
-            self.assertIsNone(self.shell(f'cat {rel}'))
+                               ('Bash', {'command': f'echo x >> {rel}'}), ('Bash', {'command': f'rm -rf {self.FOLDER}'}),
+                               ('Bash', {'command': 'rm -f .trampo/state/pro*/*'}), ('Bash', {'command': 'rm -rf .trampo/state'}),
+                               ('Bash', {'command': f'cp /dev/null {rel}'})):
+                self.assertTrue(hooks.gate({'tool_name': kind, 'tool_input': call, 'cwd': str(self.ws), 'session_id': 'c1'}), (rel, kind, call))
+            self.assertIsNone(hooks.gate({'tool_name': 'Bash', 'tool_input': {'command': f'cat {rel}'}, 'cwd': str(self.ws), 'session_id': 'c1'}))
 
-    def test_no_report_means_no_flag(self):
-        self.assertEqual([], self.flags())
+    def test_powershell_verbs_that_write_are_refused_and_reads_pass(self):
+        rel = f'{self.FOLDER}/qa-writes/refund-letter'
+        for cmd in (f'Set-Content {rel} x', f'"x" | Out-File {rel}', f'Add-Content {rel} x', f'Copy-Item a.txt {rel}',
+                    f'Move-Item a.txt {rel}', f'Remove-Item {rel}', f'del {rel}', 'Remove-Item .trampo\\state\\proof\\qa-writes\\refund-letter',
+                    f'set-content {rel} x'):
+            self.assertTrue(hooks.gate({'tool_name': 'PowerShell', 'tool_input': {'command': cmd}, 'cwd': str(self.ws), 'session_id': 'c1'}), cmd)
+        for cmd in (f'Get-Content {rel}', f'Select-String x {rel}', f'type {rel}', f'cat {rel}'):
+            self.assertIsNone(hooks.gate({'tool_name': 'PowerShell', 'tool_input': {'command': cmd}, 'cwd': str(self.ws), 'session_id': 'c1'}), cmd)
 
 
 class Order(Case):
