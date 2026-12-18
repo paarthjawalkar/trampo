@@ -333,7 +333,7 @@ class Round3Holes(IncidentClose):
                 with self.assertRaises(SystemExit):
                     self.run_cmd(*self.DONE)
                 self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
-        for n, kind in enumerate(('planned-maintenance', 'migration')):
+        for n, kind in enumerate(('planned-maintenance', 'Migration')):
             self.SUBJECT = f'2027-04-1{n}-double-charge'
             with self.subTest(kind):
                 self.incident(None, kind=kind)
