@@ -291,6 +291,7 @@ installed core.
 | [Measured results](docs/wiki/Measured-results.md) | what was measured on the reference system, with its caveats |
 | [How it was built](docs/wiki/How-it-was-built.md) | how each practice was tried, and kept or dropped on the numbers |
 | [Slots and adapters](docs/wiki/Slots-and-adapters.md) | the core slots, a team's own, and how a team fills one |
+| [Review and QA](docs/review-and-qa.md) | the recommended PR and QA setup for a solo or team workspace, with the evidence behind each stage |
 
 The reference docs: `core/constitution.md` (the core rules, each with what checks it), `core/protocols/`
 (`read.md`, `write.md`, `gates.md`, `slots.md`), `docs/parts.md`, `docs/agents.md`, `docs/principles.md`,

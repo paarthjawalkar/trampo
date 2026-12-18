@@ -10,6 +10,7 @@ that delivery runs only once both checks it relies on are in place.
 | Release | Adds | Why it is here |
 | --- | --- | --- |
 | 0.6.x | Hardening | The differences from the practice it was built from, listed under "Known differences" in the 0.6.0 entry of `CHANGELOG.md` |
+| 0.11 | PR and QA: the recommended setup in `docs/review-and-qa.md` | Issue #81, in build order: T131 the reviewer reads the verification evidence; T132 the self review and QA leave proof; T133 measures people can trust, and a way to share them; T134 the lens reviewer, its cost cap and its estimate; T135 after release; T136 setup suggests the settings; T137 intake (#74) |
 
 ## On trial: unattended delivery for low-risk work (released in 0.9.0)
 
