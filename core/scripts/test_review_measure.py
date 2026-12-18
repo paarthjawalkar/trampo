@@ -484,6 +484,25 @@ class Escapes(unittest.TestCase):
         self.record(days=1)
         self.assertEqual([e for e in self.escapes() if e[2]], [])
 
+    def test_a_qa_report_whose_last_verdict_is_fail_is_no_pass(self):
+        self.released(verdict='FAIL', qa=False)
+        report = self.ws / 'sessions' / 'alpha' / 'qa-report.md'
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text('## Pass 1 at 2026-12-01 head abcdef1\n\nVerdict: FAIL\n')
+        self.record(days=1)
+        self.assertEqual(self.escapes(), [('alpha', 'watch-failed', ['review'])])
+
+    def test_a_change_no_stage_passed_gets_no_escape_line_at_all(self):
+        self.released(verdict='FAIL', review=False, qa=False)
+        self.record(days=1)
+        self.assertEqual(self.escapes(), [])
+
+    def test_an_escape_against_a_stage_outside_the_list_is_refused_and_writes_nothing(self):
+        before = common.load_events(self.ws)[0]
+        with self.assertRaises(ValueError):
+            event.write_escape(self.ws, 'day', 'release', 'alpha', 'watch-failed', ['deploy'])
+        self.assertEqual(common.load_events(self.ws)[0], before)
+
     def test_a_review_that_did_not_review_the_change_is_no_pass(self):
         self.released(verdict='FAIL', review=False, qa=False)
         common.append(self.ws, 'rev', {'kind': 'review', 'ev': 'finding', 'verdict': 'not-reviewed', 'subject': 'R-alpha'})
