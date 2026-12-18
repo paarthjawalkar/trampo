@@ -302,6 +302,13 @@ class CardCheckDispatch(DispatchWorld):
         self.card(record())
         self.assertIn('--bg', self.go())
 
+    def test_a_dispatch_takes_the_snapshot_in_any_mode(self):
+        self.ready()
+        self.card(record('money'))
+        self.assertIn('--bg', self.go())
+        snap = json.loads((self.ws / '.trampo/state/card-check/W-1.json').read_text())
+        self.assertEqual(['money'], snap['touches'])
+
     def test_log_and_the_default_start_an_item_with_gaps(self):
         self.ready()
         self.card(record(tests=[]))
