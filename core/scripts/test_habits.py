@@ -335,19 +335,24 @@ class Seeds(Case):
         for words in ('## std-01', 'no comment', 'why, never what', 'change narration', 'restate', 'falsif'):
             self.assertIn(words, text)
 
-    def test_the_comment_rule_says_where_a_system_fact_goes_instead(self):
+    def test_the_comment_rule_flags_a_system_fact_and_names_no_route(self):
         text = self.flat('seeds/memory/review/standards.md')
-        for words in ('runbooks/systems/<system>.md', 'by whatever route the mode in use records runbook facts',
-                      'measured limit', 'with no `runbooks/` folder, to the work\'s own record',
-                      'the mode or the runbook flow', 'one line', 'may name the runbook section'):
+        for words in ('a partner\'s documented behaviour', 'measured fact about the running system',
+                      'is not a why', 'may name where the fact is recorded',
+                      'in the work\'s own record when the mode has no other place for it'):
             self.assertIn(words, text)
-        self.assertNotIn('modes/', text)
+        for words in ('what a dependency does', 'the reason a limit has its value', 'whatever route', 'runbooks/',
+                      'modes/'):
+            self.assertNotIn(words, text)
+
+    def test_the_card_and_run_self_reviews_send_a_system_fact_to_close_out_item_6(self):
         root = HERE.parent.parent
-        for rel in ('modules/mode-card/seeds/modes/card.md', 'modules/mode-run/templates/brief.md'):
-            steps = ' '.join((root / rel).read_text().split())
-            self.assertIn('every added comment against `std-01`', steps, rel)
-            self.assertIn('close-out item 6', steps, rel)
-            self.assertIn('deleted or cut to one line of why', steps, rel)
+        card = ' '.join((root / 'modules/mode-card/seeds/modes/card.md').read_text().split())
+        brief = ' '.join((root / 'modules/mode-run/templates/brief.md').read_text().split())
+        for steps in (card, brief):
+            self.assertIn('every added comment against `std-01`', steps)
+            self.assertIn('close-out item 6', steps)
+            self.assertIn('deleted or cut to one line of why', steps)
         self.assertIn('Facts about how the system behaves go in `docs/`', ' '.join((root / 'AGENTS.md').read_text().split()))
 
     def test_the_starter_standards_each_carry_an_id_and_a_severity_on_the_review_scale(self):
@@ -479,7 +484,7 @@ class Release(unittest.TestCase):
     ROOT = HERE.parent.parent
 
     def test_the_version_is_one_number_in_every_manifest_and_the_seed(self):
-        self.assertEqual(testenv.VERSION, '0.10.0')
+        self.assertEqual(testenv.VERSION, '0.10.1')
         self.assertEqual(json.loads((self.ROOT / 'package.json').read_text())['version'], testenv.VERSION)
         self.assertIn(f'core_version: {testenv.VERSION}\n', (SEEDS / 'workspace.yaml').read_text())
         self.assertIn(f'Status: {testenv.VERSION}', (self.ROOT / 'README.md').read_text())

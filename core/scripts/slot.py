@@ -49,6 +49,8 @@ OPTIONAL = {('tracker', 'attachments'): "a session reads the item's own text and
                                    "worker's own diff decides nothing"}
 DEPLOY = ('deploy', 'at', 'build', 'last_good')
 DEPLOYS_MAX, DEPLOYS_CHARS = 20, 16 * 1024
+COMMITS_MAX = 20
+COMMIT = re.compile(r'[0-9a-f]{7,64}')
 DIFF_CHARS = 8 * 1024 * 1024
 DEPLOY_NAME = re.compile(r'[\w#@][\w .#@:+/-]{0,79}', re.ASCII)
 # a clock that runs ahead of the code host's by a little still reads its deploy as past
@@ -213,7 +215,11 @@ def deploy_row(row, now):
     at = past(row.get('at'), now)
     if at is None:
         return None, 'at is not a past time with its offset, such as 2026-11-30T01:02:03Z'
-    return {**{f: row[f] for f in DEPLOY}, 'at': at}, None
+    commits = row.get('commits', [])
+    commits = [commits] if isinstance(commits, str) else commits
+    if not isinstance(commits, list) or len(commits) > COMMITS_MAX or not all(isinstance(c, str) and COMMIT.fullmatch(c) for c in commits):
+        return None, f'commits is up to {COMMITS_MAX} commit ids, each 7 to 64 hexadecimal characters'
+    return {**{f: row[f] for f in DEPLOY}, 'at': at, 'commits': commits}, None
 
 
 def deploy_rows(text, now):

@@ -46,7 +46,7 @@ over. Read the items from the tracker. Sweep the open review requests in a helpe
 
 ## Close-out of an item
 
-`run.py confirm <item>` reads the item's own records: a session ended done with how its goal was checked, a last QA verdict of PASS in `sessions/<item>/qa-report.md` (or a recorded skip with an approver's yes to closing the item that way), a report with a commit id and no NOT PROVEN, checks passed and no open findings on its review request. It is not re-run by hand. Workers commit their code in their own worktree and report; their sandbox cannot write the workspace's git, so you commit the worker's records under `sessions/<item>/` and share with the sync script.
+`run.py confirm <item>` reads the item's own records: a session ended done with how its goal was checked, a last QA verdict of PASS in `sessions/<item>/qa-report.md` (or a recorded skip with an approver's yes to closing the item that way), a report with a commit id and no NOT PROVEN, checks passed and no open findings on its review request, and, when the workspace keeps a review agent, its review finished at the request's head. With no review agent the release gate raises the item to Amber and a person signs it before release. It is not re-run by hand. Workers commit their code in their own worktree and report; their sandbox cannot write the workspace's git, so you commit the worker's records under `sessions/<item>/` and share with the sync script.
 
 The worker's rows in `sessions/<item>/review-findings.md`, and a row for each finding of the review after the push, are copied into `memory/review/findings.md` at close-out, with whether the self review caught each.
 
