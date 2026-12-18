@@ -7,6 +7,8 @@
                                   one tick of the card agent, agents monitor, release monitor or review agent NAME
   agent.py --ws W reviewed NAME REVIEW --findings FILE --diff FILE
   agent.py --ws W not-reviewed NAME REVIEW WHY   a review worker's last word (review_agent.py)
+  agent.py --ws W freeze|replay|judge NAME [--current]
+                                  judge a change to the reviewer before it lands (review_judge.py): a person's verbs, never a worker's
   agent.py --ws W monitor|release NAME --dry-run
                                   a trial tick: prints what it would tell; posts, shares and remembers nothing
   agent.py --ws W handover NAME ITEM  a card worker's last word: its commit, proof or question are files in sessions/ITEM/,
@@ -27,6 +29,7 @@ agents/NAME.yaml:
   interval: minutes between ticks (default 15)
   launch: a program in the workspace that starts one worker for a unit (args: UNIT), run by the tick
   review_minutes / intake_hours / max_comments: (review) see review_agent.py
+  replay / replay_minutes / judges / judge_minutes: (review) the programs that replay the held-out set and grade it, see review_judge.py
   watches: (monitor) one agent name per line
   stuck_hours / dirty_hours: (monitor) limits, default 8 and 1
   claim_hours: (monitor) a claim taken this many hours before its holder's last tick is told to a person once (default 8)
@@ -326,6 +329,7 @@ def launch(ws, cfg, item, ports=(), brief=None, extra=None):
 
 AGENT_ENV = 'TRAMPO_AGENT'
 STARTS = ('run', 'tick', 'monitor', 'release', 'review', 'pause', 'resume', 'recover')
+JUDGING = ('freeze', 'replay', 'judge')
 QUIET_VERBS = ('new', 'reviewed', 'not-reviewed', 'wait', 'handover', 'last')
 
 
@@ -366,7 +370,10 @@ def not_the_monitor(ws, clone=False):
     return f'the agent {who}'
 
 
-def launch_refusal(who):
+def launch_refusal(who, judging=False):
+    if judging:
+        return (f'freezing the held-out set, replaying it and judging a reviewer change spend a person\'s money and decide what the '
+                f'reviewer becomes, so they are for a person, and this session is {who}')
     return (f'starting, stopping, pausing or scheduling an agent is for the agents monitor or a person, and this session is '
             f'{who}: leave it to them and say in your report what you would change')
 
@@ -2003,19 +2010,22 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog='agent.py')
     p.add_argument('--ws', default='.')
     p.add_argument('verb', choices=('run', 'new', 'tick', 'monitor', 'release', 'review', 'reviewed', 'not-reviewed', 'wait',
-                                    'handover', 'pause', 'resume', 'last', 'questions', 'recover'))
+                                    'handover', 'pause', 'resume', 'last', 'questions', 'recover', *JUDGING))
     p.add_argument('name')
     p.add_argument('rest', nargs='*', help='new: KIND; wait: ITEM KEY; handover: ITEM; reviewed: REVIEW; not-reviewed: REVIEW WHY')
     for flag in ('--findings', '--diff'):
         p.add_argument(flag, help='reviewed: what the review worker wrote, in its worktree or sessions/REVIEW/')
+    p.add_argument('--current', action='store_true', help='replay: a run of the reviewer as it stands, kept as one of the two the change is judged against')
     p.add_argument('--controller', help='recover: the id of this controller start; recovery runs once for each id')
     p.add_argument('--worktree', help='reviewed: ignored; the evidence is checked in the worktree the launch program named')
     p.add_argument('--dry-run', action='store_true', help='monitor, release: a trial tick that posts, shares and remembers nothing')
     a = p.parse_args(argv)
     ws = Path(a.ws).resolve()
-    who = not_the_monitor(ws) if a.verb in STARTS else None
+    who = not_the_monitor(ws) if a.verb in STARTS + JUDGING else None
+    if a.verb in JUDGING and not who and os.environ.get(AGENT_ENV):
+        who = f'the agent {os.environ[AGENT_ENV]}'
     if who:
-        print(f'agent.py: {launch_refusal(who)}', file=sys.stderr)
+        print(f'agent.py: {launch_refusal(who, a.verb in JUDGING)}', file=sys.stderr)
         return 2
     if a.verb == 'wait':
         if len(a.rest) != 2:
@@ -2031,6 +2041,9 @@ def main(argv=None):
             p.error('recover takes --controller ID (or TRAMPO_CONTROLLER): the id of this controller start')
         word, notes = recover(ws, a.name, controller)
         print('\n'.join(notes) if notes else word)
+    elif a.verb in JUDGING:
+        import review_judge
+        print(getattr(review_judge, a.verb)(ws, a.name, time.time(), *([a.current] if a.verb == 'replay' else [])))
     elif a.verb == 'new':
         if len(a.rest) != 1:
             p.error('new takes NAME KIND')

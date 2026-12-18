@@ -43,7 +43,10 @@ EVS = ('start', 'touch', 'block', 'clear', 'spawn', 'end', 'usage', 'wrong')
 OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", 'write': 'event.py journal', 'remove': 'event.py journal',
               'spend': 'slot.py, when a merge uses an approver\'s yes',
               'settle': 'the rule book, when an approved rule settles findings or a rule runs dry (findings_rules.py)',
-              'finding': 'the review agent, from what it posted and what people said of it (review_agent.py)'}
+              'finding': 'the review agent, from what it posted and what people said of it (review_agent.py)',
+              'promoted': 'the review agent, on the day its daily pass first reads a candidate as accepted (review_agent.py)',
+              'replay': 'the review agent, when a person has it replay the held-out set (review_judge.py)',
+              'judged': 'the review agent, when a person has it judge a reviewer change (review_judge.py)'}
 # `untagged` is what the prompt hook writes before the close gives a touch its cause
 CAUSES = ('criteria', 'direction', 'verification', 'tooling', 'collision', 'approval-gate', 'prompt', 'intake', 'other', 'untagged')
 ASKS = ('grant', 'secret', 'access', 'direction', 'scope', 'environment', 'reviewer', 'ci')
@@ -61,6 +64,8 @@ SEVERITIES = ('safety', 'quality', 'velocity')
 # lines unchanged since a head the review had already been reported at
 FINDING_VERDICTS = ('posted', 'accepted', 'accepted-risk', 'fixed', 'rejected', 'ignored', 'missed', 'not-reviewed')
 NOTE_CAP, SUBTAG_CAP = 140, 40
+CATEGORY = re.compile(r'[a-z0-9][a-z0-9_.-]{0,39}')
+FORMS = ('check', 'standard', 'suppression')
 NOT_A_PERSON = ('loop', 'peer', 'notification')
 SPAWN_FIELDS = ('worker', 'model', 'effort')
 FIELDS = ('parent', 'subject', 'cause', 'subtag', 'ask', 'by', 'source', 'risk', 'prior', 'fp', 'outcome', 'refs', 'min', 'note',
@@ -169,7 +174,13 @@ def emit(ws, a):
     return append(ws, a.sid, ev)
 
 
-def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=None):
+def category_of(value):
+    """A finding's category as a class name, or None when it is not a plain word: it is a worker's text."""
+    word = str(value or '').strip().lower()
+    return word if CATEGORY.fullmatch(word) else None
+
+
+def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=None, category=None, review=None, head=None):
     """The one place a finding line is written, as OWN_WRITER says. A verdict, rank or note the scales do not hold is refused
     with ValueError, the way the command line would have refused it."""
     if verdict not in FINDING_VERDICTS:
@@ -178,8 +189,30 @@ def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=Non
         raise ValueError(f'a finding rank is one of {", ".join(severity.RANKS)}, got {rank!r}')
     if note is not None and len(note) > NOTE_CAP:
         raise ValueError(f'a note is at most {NOTE_CAP} characters, got {len(note)}')
+    if category is not None and category_of(category) != category:
+        raise ValueError(f'a finding category is a lower-case word of at most 40 characters, got {category!r}')
     return append(ws, sid, {'kind': 'review', 'ev': 'finding', 'subject': subject, 'verdict': verdict, 'refs': refs, 'rank': rank,
-                            'note': note, 'who': identity(ws) or None})
+                            'note': note, 'category': category, 'review': review, 'head': head, 'who': identity(ws) or None})
+
+
+def write_promoted(ws, sid, category, form):
+    """The one place a promoted line is written: the day a person's acceptance of a class's candidate was first read."""
+    if form not in FORMS or category_of(category) != category:
+        raise ValueError(f'a promotion is a class name and one of {", ".join(FORMS)}, got {category!r} and {form!r}')
+    return append(ws, sid, {'kind': 'review', 'ev': 'promoted', 'subject': category, 'note': form, 'who': identity(ws) or None})
+
+
+def write_replay(ws, sid, run, role, fp, refs, usage, outcome, note):
+    """The one place a replay line is written: which changes a replay of the held-out set covered, at which fingerprint of the
+    reviewer, what it spent and why it stopped."""
+    return append(ws, sid, {'kind': 'review', 'ev': 'replay', 'subject': run, 'subtag': role, 'fp': fp, 'refs': refs, 'usage': usage,
+                            'outcome': outcome, 'note': note[:NOTE_CAP], 'who': identity(ws) or None})
+
+
+def write_judged(ws, sid, run, verdict, refs, usage, note):
+    """The one place a judged line is written: the verdict on a reviewer change, the runs it was set against and every score."""
+    return append(ws, sid, {'kind': 'review', 'ev': 'judged', 'subject': run, 'verdict': verdict, 'refs': refs, 'usage': usage,
+                            'note': note[:NOTE_CAP], 'who': identity(ws) or None})
 
 
 def emit_args(**given):
@@ -809,6 +842,10 @@ def report(ws, since=None, until=None):
         out.append(f"review findings: posted {verdicts['posted']}, accepted {verdicts['accepted']}, rejected {verdicts['rejected']}, "
                    f"ignored {verdicts['ignored']}, not reviewed {verdicts['not-reviewed']}; people accepted {verdicts['accepted']} of the {decided} they decided; "
                    f"{precision_text(everything, since, until)}; missed {verdicts['missed']}")
+    moved = {f: {e.get('subject') for e in events if e.get('ev') == 'promoted' and e.get('note') == f} for f in FORMS}
+    if verdicts or any(moved.values()):
+        out.append(f"review classes moved: accepted as checks {len(moved['check'])}, as standards {len(moved['standard'])}, "
+                   f"as suppressions {len(moved['suppression'])}")
     ranked = Counter(severity.RANKS[severity.rank(e['rank'], {}, set())] for e in events
                      if e.get('ev') == 'finding' and e.get('verdict') == 'posted' and 'rank' in e)
     if ranked:
