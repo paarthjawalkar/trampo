@@ -427,7 +427,7 @@ class Round4Holes(IncidentClose):
         self.assertIn('names its check', str(cm.exception.code))
 
     def test_a_readme_that_names_the_ledger_is_held_whatever_the_subject_is(self):
-        self.open('TEC-1', 'triage')
+        self.open('orders-key', 'triage')
         sid = common.active(self.ws, 'c1')[0]
         ws = Path(self.ws)
         folder = ws / 'incidents/2027-01-05-other-name'
