@@ -1413,6 +1413,35 @@ class GitFolders(Caches):
         self.ready()
         self.assertIn('does not point back', self.go(status=1))
 
+    def test_a_worktree_made_with_relative_paths_is_dispatched(self):
+        rel = Path(self.tmp.name) / 'code-rel'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '--relative-paths', '-b', 'rel', str(rel))
+        self.assertTrue(run.git_folders(rel))
+
+    def test_a_binding_whose_worktree_is_gone_does_not_hold_a_new_one(self):
+        self.ready()
+        self.go()
+        testenv.sh(self.code, 'git', 'worktree', 'remove', '--force', str(self.tree))
+        inner = self.tree / 'inner'
+        self.tree.mkdir()
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'inner', str(inner))
+        self.assertEqual(run.work_area(self.ws, inner), inner.resolve())
+
+    def test_a_refusal_for_a_held_worktree_names_the_binding_to_remove(self):
+        self.ready()
+        self.go()
+        nested = self.tree / 'inner2'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'inner2', str(nested))
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, nested)
+        self.assertIn(str(common.config_dir() / 'bound'), str(said.exception))
+
+    def test_file_tools_never_write_a_git_file_in_any_letter_case(self):
+        self.ready()
+        self.go()
+        for name in ('.GIT', '.Git'):
+            self.assertIn('outside what its sandbox', self.write_as_worker(self.tree / name), name)
+
     def test_a_main_checkout_is_never_a_work_area(self):
         self.ready()
         said = self.cmd('dispatch', 'W-1', '--brief', self.brief(BRIEF), '--worktree', str(self.code), run_name='export', status=1)

@@ -489,7 +489,8 @@ def git_folders(tree):
         back = (Path(gitdir) / 'gitdir').read_text(encoding='utf-8').strip()
     except OSError:
         return []
-    if Path(gitdir).parent != Path(shared) / 'worktrees' or os.path.realpath(back) != os.path.realpath(Path(tree) / '.git'):
+    if Path(gitdir).parent != Path(shared) / 'worktrees' or \
+            os.path.realpath(Path(gitdir) / back) != os.path.realpath(Path(tree) / '.git'):
         return []
     return [gitdir, shared]
 
@@ -702,8 +703,12 @@ def work_area(ws, worktree):
         raise Refused(f'the git folder {tree}/.git names does not point back at {tree}: make the worktree again (git worktree add)')
     for b in common.bindings():
         other = Path(os.path.realpath(str(b.get('worktree'))))
-        if other != tree and (other in tree.parents or tree in other.parents):
-            raise Refused(f'{tree} sits inside or holds {other}, another worker\'s worktree: a worktree is a folder of its own')
+        if other == tree or not (other in tree.parents or tree in other.parents) or not other.is_dir():
+            continue
+        ok, top = common.git(other, 'rev-parse', '--path-format=absolute', '--show-toplevel')
+        if ok and Path(os.path.realpath(top)) == other:
+            raise Refused(f'{tree} sits inside or holds {other}, another worker\'s worktree: a worktree is a folder of its own. '
+                          f'Once that worker is done, a person removes its binding from {common.config_dir() / "bound"}')
     shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1]
     repo = Path(os.path.realpath(shared))
     folder = repo.parent if repo.name == '.git' else repo
