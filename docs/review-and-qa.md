@@ -1,10 +1,10 @@
 # Review and QA: the recommended setup
 
-This is for a team that ships code written, reviewed and checked by agents, and wants one recommended setup for the whole chain from the card to the watch after release. It comes in two tiers: **solo** (one person, or a few, who read most changes themselves) and **team** (several people review code and release on a rhythm). Setup suggests the tier and every tier-dependent setting, and the person accepts or edits each one.
+This is for a team that ships code written, reviewed and checked by agents, and wants one recommended setup for the whole chain from the card to the watch after release. It comes in two tiers: **solo** (one person, or a few, who read most changes themselves) and **team** (several people review code and release on a rhythm). The tiers are a recommendation today: the settings that already exist, such as `push-proof`, are set by hand in `workspace.yaml`. T136 has setup suggest the tier and every tier-dependent setting, and the person accepts or edits each one.
 
 The order of goals is **security, then quality, then velocity**. When two pull against each other, the earlier one wins.
 
-The numbers come from one team's review agent and QA process in daily use, read from its records on 2026-12-18. Each is a rate with its sample size (`n=`). A pattern seen once says so. Nothing here names a company, a system, a person or an incident.
+The numbers come from one team's review agent and QA process in daily use, read from its records on 2026-12-18. A rate carries its sample size (`n=`), a comparison without one says so, and a pattern seen once says so. Nothing here names a company, a system, a person or an incident.
 
 The chain is partly built. The Status column says which rows exist today (`built:` and the file that implements it) and which slice of the 0.11 release builds the rest (`planned:`). The slices are listed in `ROADMAP.md`.
 
@@ -26,9 +26,9 @@ Rule 1 is already in the code: the review agent never proposes a suppression for
 | QA | an independent helper writes the report; a verdict at the shipped commit | the same, with the helper's inputs and session recorded and a mutation check on money, security and personal data (T132) | seen once: independent QA broke a personal-data filter that five review rounds had confirmed | built: `core/scripts/event.py` |
 | push | `push-proof: log` writes a push with no proof to a log | `push-proof: block` refuses it and names the missing proof (record checks from T132) | none yet | built: `core/scripts/pushcheck.py` |
 | review agent | single pass, plus the security pass | three finders and a verifier, with a daily cost cap (T134); reads the QA report and CI result (T131) | precision 0.95 (n=2,136) live, 0.85 (n=853) on the old reviewer, ignored findings left out | built: `core/scripts/review_agent.py` |
-| release gate | a person signs every item at its commit | the same; Green items also pass three checks at the head | none yet | built: `core/scripts/release_gate.py` |
+| release gate | a person signs every item at its commit; a Green item also passes three checks at the head | the same | none yet | built: `core/scripts/release_gate.py` |
 | watch after release | the monitor watches 24 h (T135) | +1 h, +3 h, +24 h, then daily to day 7; a failure drafts a revert (T135) | n=617 changes watched, 8% ended incomplete | built: `modules/mode-agents/skills/release-monitor` |
-| learning (labels and measures) | label check ad hoc; ignored share and escapes in the report (T133) | label check weekly; the same measures; a shared export a person submits (T133) | seen once: 5 learning batches rejected for wrong links | built: `core/scripts/event.py` |
+| learning (labels and measures) | label check weekly, ad hoc suggested for a new team; ignored share and escapes in the report (T133) | the same; a shared export a person submits (T133) | seen once: 5 learning batches rejected for wrong links | built: `core/scripts/event.py` |
 
 ## Stage by stage
 
@@ -55,7 +55,7 @@ These are why the measures in T133 exist.
 - **Past findings given back to the reviewer as prompt lessons.** They caught 1 of 84 later fixed findings, so the practice was stopped. Lessons now become checks, suppressions or standards a person accepts.
 - **Inferred labels.** "Fixed" meant that a later commit touched the cited line, and 5 learning batches were rejected for wrong links. A label can be wrong, so a person checks a sample.
 - **A self check that failed to start was recorded as a pass.** A record of "ran" has to show what was read. T132 records the files read and marks a review that read none as not run.
-- **A replay gate that holds good batches.** At about 210 USD per run of 33 changes, about 56% of harmless batches were expected to be held by noise alone. A change to the reviewer is kept only when it beats two runs of the current reviewer on every judge.
+- **A replay gate that holds good batches.** At about 210 USD per run of 33 changes, about 56% of harmless batches were expected to be held by noise alone. A change to the reviewer is kept only when it beats the noise of two runs on both judges, never on agreement alone.
 
 ## How it improves over time
 
@@ -63,7 +63,7 @@ The report is the instrument. It prints:
 
 - precision, with the share of findings ignored beside it, because precision leaves ignored findings out (46% ignored on the old reviewer, 12% live);
 - the label agreement from the label check, at the cadence the team chose;
-- escapes per stage: a failed watch, or a fix within 14 days that touches the lines a change added, counted against that change's review and QA;
+- escapes per stage: a failed watch, or a fix within 14 days that touches the lines a change touched, counted against that change's review and QA;
 - the measured cost per review against the estimate.
 
 A person can run the share command (T133) to write an anonymous export (precision band, ignored share, label agreement, QA verdicts, gate refusals per check, escapes, rounds, minutes and cost per review) and open a prefilled issue form. The person reads all of it and submits it by hand, and nothing is sent without that.
