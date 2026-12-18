@@ -166,6 +166,32 @@ class Proof(Case):
                 if refused:
                     self.assertIn('ValueError', why)
 
+    def test_an_error_on_a_call_that_is_not_a_push_never_refuses_it(self):
+        def boom(*a, **k):
+            raise ValueError('broken')
+        self.mode()
+        real, hooks.subject_of = hooks.subject_of, boom
+        try:
+            why = self.push('git status')
+        finally:
+            hooks.subject_of = real
+        self.assertIsNone(why)
+
+    def test_a_push_whose_check_mode_cannot_be_read_is_refused(self):
+        real = common.hook_mode
+
+        def unreadable(ws, name, default='block'):
+            if name in ('push-proof', 'card-check'):
+                raise OSError('unreadable')
+            return real(ws, name, default)
+        self.commit('app/a.py', 'y = 2\n')
+        common.hook_mode = unreadable
+        try:
+            why = self.push()
+        finally:
+            common.hook_mode = real
+        self.assertIn('OSError', why or '')
+
     def test_a_pass_for_the_pushed_head_goes_ahead_in_block_mode(self):
         self.mode()
         self.commit('app/a.py', 'y = 2\n')
@@ -480,6 +506,24 @@ class Independence(Case):
         self.ran(f"python3 -c \"open('{self.R}', 'w').write('x' * (4 * 1024 * 1024 + 1))\"", agent_id='agent-7')
         self.assertEqual('unchecked', event.qa_independence(self.ws, 'refund-letter'))
 
+    def test_a_large_report_from_a_helper_is_still_credited_to_the_helper(self):
+        self.wrote(text='Verdict: PASS\n' + 'x' * 100000 + '\n', agent_id='agent-7')
+        self.assertEqual('helper', event.qa_independence(self.ws, 'refund-letter'))
+
+    def test_the_note_taken_before_a_call_is_dropped_after_it(self):
+        self.wrote(agent_id='agent-7')
+        self.assertEqual([], list((common.proof_dir(self.ws) / 'qa-notes').glob('*')))
+
+    def test_the_post_step_runs_by_its_name_on_the_hook_command_line(self):
+        self.n += 1
+        f = self.ws / self.R
+        data = {'tool_name': 'Write', 'tool_input': {'file_path': str(f), 'content': 'x'}, 'cwd': str(self.ws), 'session_id': 'c1',
+                'tool_use_id': f'call-{self.n}', 'agent_id': 'agent-7'}
+        hooks.gate(data)
+        f.write_text('Verdict: PASS\n')
+        subprocess.run([sys.executable, '-B', hooks.__file__, 'post-tool'], input=json.dumps(data), text=True, capture_output=True, check=True)
+        self.assertEqual('helper', event.qa_independence(self.ws, 'refund-letter'))
+
     def test_a_call_that_does_not_change_the_report_records_nothing(self):
         self.ran(f'cat {self.R}; grep x {self.R}; sed -n 1,2p {self.R}')
         self.assertFalse(event.qa_writes(self.ws, 'refund-letter').exists())
@@ -554,7 +598,7 @@ class RecordsFolder(Case):
         rel = f'{self.FOLDER}/qa-writes/refund-letter'
         for cmd in (f'Set-Content {rel} x', f'"x" | Out-File {rel}', f'Add-Content {rel} x', f'Copy-Item a.txt {rel}',
                     f'Move-Item a.txt {rel}', f'Remove-Item {rel}', f'del {rel}', 'Remove-Item .trampo\\state\\proof\\qa-writes\\refund-letter',
-                    f'set-content {rel} x'):
+                    f'set-content {rel} x', 'Get-Content a.txt > .trampo\\state\\proof\\qa-writes\\refund-letter'):
             self.assertTrue(hooks.gate({'tool_name': 'PowerShell', 'tool_input': {'command': cmd}, 'cwd': str(self.ws), 'session_id': 'c1'}), cmd)
         for cmd in (f'Get-Content {rel}', f'Select-String x {rel}', f'type {rel}', f'cat {rel}'):
             self.assertIsNone(hooks.gate({'tool_name': 'PowerShell', 'tool_input': {'command': cmd}, 'cwd': str(self.ws), 'session_id': 'c1'}), cmd)
