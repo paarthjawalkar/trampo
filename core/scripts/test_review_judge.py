@@ -143,6 +143,84 @@ class Replays(Judged):
         self.assertIn('never written by hand', str(caught.exception.code))
 
 
+class Judging(Replays):
+    def setUp(self):
+        super().setUp()
+        for letter in 'ab':
+            f = self.bot / f'agents/judge-{letter}.sh'
+            f.write_text('#!/bin/sh\n[ "$1" = -- ] && shift\n'
+                         f'python3 -c \'import json,sys; print(json.load(open(sys.argv[2]))[json.load(open(sys.argv[1]))["run"]])\' "$1" "$SCORES_{letter.upper()}"\n')
+            f.chmod(0o755)
+            os.environ[f'SCORES_{letter.upper()}'] = str(Path(self.tmp.name) / f'scores-{letter}.json')
+            self.addCleanup(os.environ.pop, f'SCORES_{letter.upper()}')
+        self.define('judges:\n  - agents/judge-a.sh alpha\n  - agents/judge-b.sh beta\n')
+
+    def runs(self):
+        self.replay(current=True)
+        self.replay(current=True)
+        self.reviewer_changes()
+        self.replay()
+        return [e['subject'] for e in self.records()]
+
+    def scores(self, ids, a, b):
+        for letter, got in (('A', a), ('B', b)):
+            Path(os.environ[f'SCORES_{letter}']).write_text(json.dumps(dict(zip(ids, got))))
+
+    def judge(self, a, b):
+        self.scores(self.runs(), a, b)
+        return review_judge.judge(self.bot, 'review-agent', NOW)
+
+    def test_the_change_is_kept_with_its_scores_when_it_is_above_both_current_runs_on_both_judges(self):
+        said = self.judge((0.5, 0.6, 0.8), (0.4, 0.5, 0.7))
+        self.assertEqual(said.splitlines()[0], 'keep')
+        for score in ('0.8', '0.6', '0.5', '0.7', '0.4'):
+            self.assertIn(score, said)
+        (rec,) = [e for e in common.load_events(self.bot)[0] if e.get('ev') == 'judged']
+        self.assertEqual(rec['verdict'], 'keep')
+
+    def test_the_change_is_not_kept_when_it_is_above_the_current_runs_on_one_judge_only(self):
+        said = self.judge((0.5, 0.6, 0.8), (0.4, 0.5, 0.45))
+        self.assertEqual(said.splitlines()[0], 'do not keep')
+        self.assertIn('0.45', said)
+
+    def test_the_change_is_not_kept_when_it_is_within_the_current_runs(self):
+        self.assertEqual(self.judge((0.5, 0.6, 0.55), (0.4, 0.5, 0.45)).splitlines()[0], 'do not keep')
+
+    def test_the_change_is_not_kept_when_it_only_equals_the_better_current_run(self):
+        self.assertEqual(self.judge((0.5, 0.6, 0.6), (0.4, 0.5, 0.7)).splitlines()[0], 'do not keep')
+
+    def test_two_judges_of_two_families_are_not_warned_about(self):
+        self.assertNotIn('only', self.judge((0.5, 0.6, 0.8), (0.4, 0.5, 0.7)))
+
+    def test_two_judges_of_one_family_are_said_so_on_a_line_of_their_own(self):
+        self.define('judges:\n  - agents/judge-a.sh alpha\n  - agents/judge-b.sh alpha\n')
+        said = self.judge((0.5, 0.6, 0.8), (0.4, 0.5, 0.7)).splitlines()
+        self.assertEqual(said[0], 'keep')
+        self.assertIn('one model family only: alpha', said)
+
+    def test_one_judge_is_said_so_on_a_line_of_its_own_and_decides_alone(self):
+        self.define('judges:\n  - agents/judge-a.sh alpha\n')
+        said = self.judge((0.5, 0.6, 0.8), (0, 0, 0)).splitlines()
+        self.assertEqual(said[0], 'keep')
+        self.assertIn('one judge only', said)
+
+    def test_a_change_with_no_two_current_runs_or_with_the_reviewer_unchanged_is_not_judged(self):
+        self.replay(current=True)
+        self.reviewer_changes()
+        self.replay()
+        with self.assertRaises(SystemExit) as caught:
+            review_judge.judge(self.bot, 'review-agent', NOW)
+        self.assertIn('two runs of the current reviewer', str(caught.exception.code))
+
+    def test_a_findings_file_changed_after_its_replay_is_not_judged(self):
+        ids = self.runs()
+        self.scores(ids, (0.5, 0.6, 0.8), (0.4, 0.5, 0.7))
+        next(self.replays.glob(f'{ids[0]}-*.json')).write_text('{}')
+        with self.assertRaises(SystemExit) as caught:
+            review_judge.judge(self.bot, 'review-agent', NOW)
+        self.assertIn('changed since its replay', str(caught.exception.code))
+
+
 class Frozen(Judged):
     def verb(self, *words, env=None):
         out, err = io.StringIO(), io.StringIO()

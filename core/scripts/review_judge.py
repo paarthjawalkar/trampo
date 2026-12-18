@@ -107,23 +107,29 @@ def sha_of(path):
     return hashlib.sha256(f.read_bytes()).hexdigest()
 
 
-def run_one(ws, cfg, run, review, head):
-    """(findings file, worker session, None) of the team's replay program run for one change at its recorded head, or
-    (None, None, why). The program prints the findings file's path, then the worker session's id, as its last two lines; it
-    runs with the agent's mark, so what it starts cannot start, replay or judge anything."""
-    why = collides(ws, review, agent=cfg['name'])
-    if why:
-        return None, None, why
-    env = {**os.environ, **credential_env(worker_config(ws))[0], agent.AGENT_ENV: cfg['name'], 'TRAMPO_REPLAY_HEAD': head,
-           'TRAMPO_REPLAY_RUN': run}
+def call(ws, cfg, prog, arg, minutes, **env):
+    """(the program's output lines, None) of a team program run with the agent's mark, so what it starts cannot start, replay or
+    judge anything, or (None, why)."""
     try:
-        r = subprocess.run([str(Path(ws) / cfg['replay']), '--', review], cwd=ws, capture_output=True, text=True, env=env,
-                           stdin=subprocess.DEVNULL, timeout=float(cfg.get('replay_minutes', 30)) * 60)
+        r = subprocess.run([str(Path(ws) / prog), '--', arg], cwd=ws, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env={**os.environ, **credential_env(worker_config(ws))[0], agent.AGENT_ENV: cfg['name'], **env},
+                           timeout=float(minutes) * 60)
     except subprocess.TimeoutExpired:
-        return None, None, f"the replay program ran past {cfg.get('replay_minutes', 30)} minutes"
+        return None, f'it ran past {minutes} minutes'
     lines = r.stdout.strip().splitlines()
     if r.returncode or not lines:
-        return None, None, shown((r.stderr or r.stdout).strip() or 'it printed no findings file', agent.NOTICE_CHARS)
+        return None, shown((r.stderr or r.stdout).strip() or 'it printed nothing', agent.NOTICE_CHARS)
+    return lines, None
+
+
+def run_one(ws, cfg, run, review, head):
+    """(findings file, worker session, None) of the replay program run for one change at its recorded head, or (None, None, why).
+    It prints the findings file's path, then the worker session's id, as its last two lines."""
+    why = collides(ws, review, agent=cfg['name'])
+    lines, why = (None, why) if why else call(ws, cfg, cfg['replay'], review, cfg.get('replay_minutes', 30),
+                                               TRAMPO_REPLAY_HEAD=head, TRAMPO_REPLAY_RUN=run)
+    if why:
+        return None, None, why
     return lines[-2] if len(lines) > 1 else lines[-1], lines[-1] if len(lines) > 1 else None, None
 
 
@@ -175,3 +181,67 @@ def replay(ws, name, now, current=False):
     event.write_replay(ws, agent.day_ledger(ws, name, 'review', now), run, 'current' if current else 'changed', fp,
                        [f"{r['review']}@{r['head']}" for r in ran], {'cost': spent, 'cap': cap}, outcome, why or 'every change replayed')
     return f'{run}: {len(ran)} of {sum(map(len, held.values()))} changes replayed, spent {spent:g} of {cap:g}' + (f'; {why}' if why else '')
+
+
+def judges_of(ws, cfg):
+    """[(program, model family)] from the definition's `judges:`, each line a program and the family of the model behind it."""
+    out = []
+    for line in common.listed(cfg, 'judges'):
+        prog, _, family = str(line).partition(' ')
+        if not (Path(ws) / prog).is_file() or not family.strip():
+            raise SystemExit(f'agent.py: the judge {shown(line, 80)!r} is not a program in the workspace followed by its model family')
+        out.append((prog, family.strip()))
+    if not out:
+        raise SystemExit(f"agent.py: agents/{cfg['name']}.yaml names no judges: one line each, a program and its model family")
+    return out
+
+
+def decide(scores):
+    """True when the changed reviewer scores above both current runs on every judge: [(current, current, changed)] per judge."""
+    return all(changed > max(a, b) for a, b, changed in scores)
+
+
+def score(ws, cfg, prog, manifest):
+    lines, why = call(ws, cfg, prog, manifest, cfg.get('judge_minutes', 30))
+    try:
+        got = float(lines[-1]) if lines else None
+    except ValueError:
+        got = None
+    if got is None or got != got:
+        raise SystemExit(f'agent.py: the judge {prog} printed no score for {Path(manifest).name}: {why or shown(lines[-1], 80)}')
+    return got
+
+
+def judge(ws, name, now):
+    """The verdict on the changed reviewer's replay against the two runs of the current one, graded by each judge: "keep" only
+    when it scores above both current runs on every judge, else "do not keep", with every score and a line for what the judges
+    could not cover. Recorded as a judged line."""
+    cfg = agent.spec(ws, name)
+    judges = judges_of(ws, cfg)
+    done = [e for e in records(ws, 'replay') if e.get('outcome') == 'done']
+    changed = next((e for e in reversed(done) if e['subtag'] == 'changed'), None)
+    before = [e for e in done if e['subtag'] == 'current'][-2:]
+    if not (changed and len(before) == 2 and before[0]['fp'] == before[1]['fp'] != changed['fp']
+            and before[0]['refs'] == before[1]['refs'] == changed['refs']):
+        raise SystemExit('agent.py: a judgement needs two runs of the current reviewer and one of the changed reviewer, finished, '
+                         'over the same changes, with the two current runs at one fingerprint and the changed one at another')
+    runs = [*before, changed]
+    paths = []
+    for e in runs:
+        f = agent.mark(ws, name, f"replay-{e['subject']}")
+        if not f.is_file():
+            raise SystemExit(f"agent.py: the files of the replay {e['subject']} are not on this machine, so it cannot be judged here")
+        if any(sha_of(r['findings']) != r['sha256'] for r in json.loads(f.read_text(encoding='utf-8'))['replays']):
+            raise SystemExit(f"agent.py: a findings file of the replay {e['subject']} has changed since its replay: nothing was judged")
+        paths.append(str(f))
+    got = [[score(ws, cfg, prog, f) for f in paths] for prog, _ in judges]
+    keep = decide(got)
+    families = sorted({family for _, family in judges})
+    lines = ['keep' if keep else 'do not keep']
+    lines += [f'judge {n} ({family}): changed {c:g}, current {a:g} and {b:g}' for n, ((_, family), (a, b, c)) in enumerate(zip(judges, got), 1)]
+    lines += ['one judge only'] * (len(judges) == 1) + [f'one model family only: {families[0]}'] * (len(judges) > 1 and len(families) == 1)
+    lines += ['two judges from two model families'] * (len(judges) > 1 and len(families) > 1)
+    usage = {f'judge{n}_{k}': v for n, row in enumerate(got, 1) for k, v in zip(('current1', 'current2', 'changed'), row)}
+    event.write_judged(ws, agent.day_ledger(ws, name, 'review', now), changed['subject'], 'keep' if keep else 'do-not-keep',
+                       [e['subject'] for e in before], usage, '; '.join(lines[len(judges) + 1:]) or 'two judges, two families')
+    return '\n'.join(lines)
