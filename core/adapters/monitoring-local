@@ -41,6 +41,7 @@ DETAIL = 80
 FENCE = re.compile(r'(?ms)^[ \t]*(```+|~~~+).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)')
 COMMENT = re.compile(r'(?s)<!--.*?-->')
 BULLET = r'(?:[-*+][ \t]+)?'
+DECOR = r'[*_`]*'
 TIMEOUT = (1, 60, 20)
 OUTPUT_BYTES = 64 * 1024
 BUDGET = 45
@@ -62,7 +63,7 @@ def section(text, title):
 
 def fields(body):
     out = {}
-    for m in re.finditer(rf'(?mi)^[ \t]*{BULLET}({"|".join(KEYS)}):[ \t]*(.*)$', body):
+    for m in re.finditer(rf'(?mi)^[ \t]*{BULLET}{DECOR}({"|".join(KEYS)}){DECOR}[ \t]*:{DECOR}[ \t]*(.*)$', body):
         key, value = m.group(1).lower(), m.group(2).strip()
         out[key] = out[key] + '\n' + value if key == 'security' and key in out else value
     return out
@@ -126,10 +127,11 @@ def stop(p):
             pass
 
 
-def drain(fd, kept, room):
-    """Read what the pipe holds now, never waiting for more: a process that left the check's group and kept the pipe open must not
-    hold the call. Returns the room left under the cap; the rest is discarded."""
-    while select.select([fd], [], [], 0)[0]:
+def drain(fd, kept, room, until):
+    """Read what the pipe holds now, never waiting for more and never past `until`: a process that left the check's group and
+    kept the pipe open, even one writing nonstop, must not hold the call. Returns the room left under the cap; the rest is
+    read and discarded, so a command that prints more than the cap still ends."""
+    while time.time() < until and select.select([fd], [], [], 0)[0]:
         try:
             chunk = os.read(fd, 65536)
         except OSError:
@@ -167,13 +169,13 @@ def run_check(system, name, entry):
                 timed_out = True
                 break
             if select.select([fd], [], [], min(left, 0.1))[0]:
-                room = drain(fd, kept, room)
+                room = drain(fd, kept, room, end)
         stop(p)
         try:
             p.wait(timeout=2)
         except subprocess.TimeoutExpired:
             pass
-        drain(fd, kept, room)
+        drain(fd, kept, room, time.time() + 0.5)
     finally:
         p.stdout.close()
     if timed_out:

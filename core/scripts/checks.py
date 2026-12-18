@@ -21,6 +21,7 @@ FENCE = re.compile(r'(?ms)^[ \t]*(```+|~~~+).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)')
 COMMENT = re.compile(r'(?s)<!--.*?-->')
 CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 BULLET = r'(?:[-*+][ \t]+)?'
+DECOR = r'[*_`]*'
 TEST_WORD = re.compile(r'(?:^|[^a-z0-9])(?:test|tests|spec|specs)(?:[^a-z0-9]|$)')
 STANDARD_ID = re.compile(r'std-\d+', re.I)
 TEST_DIRS = ('test', 'tests', 'spec', 'specs', '__tests__')
@@ -71,10 +72,10 @@ def plain(text):
 
 
 def fields(body):
-    """{key: value} of an entry's lines, a bullet or not. A key written twice keeps its last value, except `security`, which keeps
+    """{key: value} of an entry's lines, a bullet or not, the key plain, bold, italic or in code, with spaces before its colon. A key written twice keeps its last value, except `security`, which keeps
     every occurrence (one per line), so a later `security: no` never hides an earlier flag."""
     out = {}
-    for m in re.finditer(rf'(?mi)^[ \t]*{BULLET}({"|".join(KEYS)}):[ \t]*(.*)$', body):
+    for m in re.finditer(rf'(?mi)^[ \t]*{BULLET}{DECOR}({"|".join(KEYS)}){DECOR}[ \t]*:{DECOR}[ \t]*(.*)$', body):
         key, value = m.group(1).lower(), m.group(2).strip()
         out[key] = out[key] + '\n' + value if key == 'security' and key in out else value
     return out
@@ -136,7 +137,7 @@ def candidates(ws, system, *names):
     """Every entry of the system's watch section, repeated titles included, that answers to any of `names`: what a decision that
     must fail closed (a security flag) reads, so no entry that could be the one is passed over."""
     f = runbook_file(ws, system)
-    wanted = {str(n).casefold() for n in names if n}
+    wanted = set().union(*(keys(str(n)) for n in names if n))
     parts = watch_parts(f.read_text(encoding='utf-8', errors='replace')) if f else []
     return [entry for title, entry in parts if wanted & keys(title)]
 

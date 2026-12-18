@@ -526,6 +526,70 @@ class Round4Holes(IncidentClose):
         self.assertTrue(checks.duplicates(text))
 
 
+class Round5Holes(IncidentClose):
+    def standards(self, text='# Review standards\n\n## std-05 Money is exact\n\nBody.\n'):
+        f = Path(self.ws) / 'memory/review/standards.md'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        return f
+
+    def test_a_record_folder_is_a_record_in_any_spelling_of_its_name(self):
+        import checks
+        ws = Path(self.ws)
+        for folder in ('Sessions', 'INCIDENTS', 'sessions'):
+            (ws / folder / 'x1' / 'tests').mkdir(parents=True, exist_ok=True)
+            (ws / folder / 'x1' / 'tests' / 'test_x.py').write_text('x\n')
+            self.assertIsNotNone(checks.problem(ws, f'test {folder}/x1/tests/test_x.py'), folder)
+
+    def test_a_check_found_by_its_slug_or_by_its_title_is_the_same_entry(self):
+        import checks
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text('## Production watch\n\n### orders-api-latency\nrun: true\nsecurity: yes\n\n### Disk Full\nrun: true\n')
+        self.assertEqual(len(checks.candidates(ws, 'billing', 'billing/orders-api-latency', 'Orders API latency')), 1)
+        self.assertEqual(len(checks.candidates(ws, 'billing', 'disk-full')), 1)
+        self.assertEqual(len(checks.candidates(ws, 'billing', 'Orders API latency')), 1)
+
+    def test_a_review_standards_file_that_is_a_link_is_no_standard(self):
+        import checks
+        ws = Path(self.ws)
+        real = ws / 'elsewhere.md'
+        real.write_text('## std-05 Money is exact\n')
+        f = ws / 'memory/review/standards.md'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        if f.exists():
+            f.unlink()
+        f.symlink_to(real)
+        self.assertIn('cannot be used', checks.problem(ws, 'review-check std-05'))
+        f.unlink()
+        self.standards()
+        self.assertIsNone(checks.problem(ws, 'review-check std-05'))
+        folder = ws / 'memory/review'
+        moved = ws / 'review-real'
+        folder.rename(moved)
+        folder.symlink_to(moved)
+        self.assertIn('cannot be used', checks.problem(ws, 'review-check std-05'))
+
+    def test_only_the_readme_that_names_this_ledger_is_this_triages_record(self):
+        import checks
+        ws = Path(self.ws)
+        for name, sid, check in (('2027-01-05-mine', 'led-aaa', '\ncheck: none: a vendor outage'), ('2027-01-06-other', 'led-bbb', '')):
+            (ws / 'incidents' / name).mkdir(parents=True, exist_ok=True)
+            (ws / 'incidents' / name / 'README.md').write_text(f'---\nid: x\nkind: incident\nledger: {sid}{check}\n---\n')
+        self.assertEqual(checks.ledger_folders(ws, 'led-aaa'), ['2027-01-05-mine'])
+        self.assertIsNone(checks.incident_problem(ws, 'no-such-subject', 'led-aaa'))
+        self.assertIsNotNone(checks.incident_problem(ws, 'no-such-subject', 'led-bbb'))
+
+    def test_a_key_reads_the_same_plain_bold_italic_in_code_or_spaced(self):
+        import checks
+        for key in ('security', '**security**', '__security__', '*security*', '`security`', 'security ', '**security:**', '* **security**', '- `security`'):
+            text = f'## Production watch\n\n### login\nrun: true\n{key}: yes\n' if not key.endswith(':**') else f'## Production watch\n\n### login\nrun: true\n{key} yes\n'
+            entry = checks.entries(text)['login']
+            self.assertTrue(checks.secure(entry), key)
+        run = checks.entries('## Production watch\n\n### a\n**run**: ./probe --x\n`timeout` : 5\n')['a']
+        self.assertEqual((run.get('run'), run.get('timeout')), ('./probe --x', '5'))
+
+
 class CardClose(Case):
     open = OpenClose.open
     """A card that closes as done says what it learned about the systems and where that now lives."""

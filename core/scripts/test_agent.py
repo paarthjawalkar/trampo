@@ -4549,6 +4549,21 @@ class ReleaseRevert(ReleaseMonitorWorld):
         self.assertEqual(len(self.reviews()), 1)
         self.assertEqual(self.ran.read_text().count(self.items[0]), 1)
 
+    def test_an_open_review_row_that_reports_an_error_opens_no_request_whatever_its_id(self):
+        self.define('revert: agents/revert.sh\n')
+        real = agent.slot_rows
+        for row in ({'review': 'R1', 'state': 'error'}, {'review': 'R1', 'error': 'refused'}):
+            def fake(ws, slot, verb, *a, **k):
+                return [row] if verb == 'open-review' else real(ws, slot, verb, *a, **k)
+            with mock.patch.object(agent, 'slot_rows', fake):
+                self.go(self.at)
+            self.assertIn('no revert request was opened', self.notes()[-1], row)
+            self.assertNotIn('Review request: R1', self.record(), row)
+            self.assertEqual(self.reviews(), [])
+            self.tearDown()
+            self.setUp()
+            self.define('revert: agents/revert.sh\n')
+
     def test_a_request_counts_only_with_a_real_review_id_and_never_on_an_error_row(self):
         for bad in ('.', '..', '-', '#', '#5', '.x', '-x', 'a b', 'a/b', ''):
             self.assertIsNone(agent.REVIEW_ID.fullmatch(bad), bad)

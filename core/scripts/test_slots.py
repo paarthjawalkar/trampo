@@ -7,7 +7,9 @@ import os
 import hashlib
 import io
 import json
+import select
 import shutil
+import threading
 import subprocess
 import sys
 import tempfile
@@ -219,6 +221,67 @@ class MonitoringLocal(unittest.TestCase):
         rows = mod.check_rows('billing')
         self.assertEqual({r['check'] for r in rows}, {'up', 'down', 'noisy'})
         self.assertEqual({(r['state'], r['detail']) for r in rows}, {('unknown', 'not run: time budget')})
+
+    def test_the_budget_is_counted_from_the_load_of_the_adapter(self):
+        before = time.time()
+        mod = self.adapter()
+        self.assertGreater(mod.DEADLINE, before)
+        self.assertLessEqual(mod.DEADLINE, time.time() + mod.BUDGET)
+
+    def test_the_bytes_kept_never_pass_the_cap(self):
+        mod = self.adapter()
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        def feed():
+            with os.fdopen(write, 'wb') as w:
+                for _ in range(16):
+                    w.write(b'x' * 65536)
+        threading.Thread(target=feed).start()
+        kept, room, end = [], mod.OUTPUT_BYTES, time.time() + 5
+        while time.time() < end:
+            room = mod.drain(read, kept, room, end)
+            if room == 0 and sum(map(len, kept)) == mod.OUTPUT_BYTES and not select.select([read], [], [], 0.2)[0]:
+                break
+        self.assertEqual(sum(map(len, kept)), mod.OUTPUT_BYTES)
+
+    def test_a_reading_is_bounded_by_its_own_deadline_when_the_writer_never_stops(self):
+        mod = self.adapter()
+        started = time.time()
+
+        def endless(fd, n):
+            if time.time() > started + 3:
+                raise OSError('test guard')
+            return b'y' * n
+
+        with mock.patch('select.select', return_value=([0], [], [])), mock.patch('os.read', endless):
+            kept = []
+            room = mod.drain(0, kept, mod.OUTPUT_BYTES, started + 0.3)
+        self.assertLess(time.time() - started, 1.5)
+        self.assertEqual((room, sum(map(len, kept))), (0, mod.OUTPUT_BYTES))
+
+    def test_a_check_that_prints_far_past_the_cap_and_exits_zero_passes(self):
+        mod = self.adapter()
+        self.chdir()
+        (self.ws / 'runbooks/systems/billing.md').write_text(
+            f'# billing\n\n## Production watch\n\n### loud\nrun: {sys.executable} -c "print(\'x\' * 1000000)"\ntimeout: 10\n')
+        [row] = mod.check_rows('billing')
+        self.assertEqual(row['state'], 'passing')
+
+    def test_a_detached_child_writing_nonstop_never_holds_the_call_past_the_limit(self):
+        mod = self.adapter()
+        self.chdir()
+        (self.ws / 'writer.py').write_text(
+            'import sys, time\nt = time.time() + 20\nwhile time.time() < t:\n    sys.stdout.write("y" * 65536)\n    sys.stdout.flush()\n')
+        (self.ws / 'spam.py').write_text(
+            'import subprocess, sys, time\nfor _ in range(6):\n    subprocess.Popen([sys.executable, "writer.py"], start_new_session=True)\n'
+            'time.sleep(float(sys.argv[1]))\n')
+        for lingers in ('0', '30'):
+            (self.ws / 'runbooks/systems/billing.md').write_text(
+                f'# billing\n\n## Production watch\n\n### spam\nrun: {sys.executable} spam.py {lingers}\ntimeout: 2\n')
+            started = time.time()
+            mod.DEADLINE = time.time() + 45
+            mod.check_rows('billing')
+            self.assertLess(time.time() - started, 3.5, lingers)
 
     def escapee(self, tail):
         return (f"# billing\n\n## Production watch\n\n### leaves\nrun: {sys.executable} -c \"import subprocess; "
