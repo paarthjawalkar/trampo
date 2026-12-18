@@ -302,10 +302,10 @@ class Round2(Case):
         snap = card_check.snapshot(self.ws, 'X-1')
         self.assertEqual({'code', 'reasons', 'touches', 'kind', 'at'}, set(snap))
         self.assertEqual((0, ['money'], ['task']), (snap['code'], snap['touches'], snap['kind']))
-        self.assertEqual(snap, json.loads((self.ws / '.trampo/state/card-check/X-1.json').read_text()))
+        self.assertEqual({**snap, 'firm': 'Touches: money'}, json.loads((self.ws / '.trampo/state/card-check/X-1.json').read_text()))
         self.put(record('none'))
-        self.assertEqual(snap, card_check.snapshot(self.ws, 'X-1'))
-        self.assertEqual(snap, card_check.snapshot_of(self.ws, 'X-1'))
+        self.assertEqual(snap, {k: v for k, v in card_check.snapshot(self.ws, 'X-1').items() if k in snap})
+        self.assertEqual(snap['at'], card_check.snapshot_of(self.ws, 'X-1')['at'])
 
     def test_a_snapshot_lists_the_gaps_and_a_record_that_cannot_be_read_is_not_kept(self):
         self.put(record('gate'))
@@ -325,8 +325,22 @@ class Round2(Case):
         self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
         self.put(record('money'))
         self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+        (self.ws / '.trampo/state/card-check/X-1.json').unlink()
         self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | bug |'))
         self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_a_read_records_the_firm_reason_in_any_context_and_sets_no_result(self):
+        from unittest import mock
+        self.put(record('money'))
+        with mock.patch.dict('os.environ', {'TRAMPO_AGENT': '1'}):
+            card_check.check(self.ws, 'X-1')
+        self.put(record('none'))
+        self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'))
+        card_check.snapshot(self.ws, 'X-1')
+        self.assertEqual(0, card_check.snapshot_of(self.ws, 'X-1')['code'])
+        self.assertEqual('Touches: money', json.loads((self.ws / '.trampo/state/card-check/X-1.json').read_text())['firm'])
 
     def test_nothing_is_kept_inside_a_worker_or_an_agent(self):
         from unittest import mock

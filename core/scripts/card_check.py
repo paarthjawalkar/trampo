@@ -188,54 +188,79 @@ def snapshot_path(ws, item):
     return common.state_dir(ws) / 'card-check' / (re.sub(r'[^\w.-]', '', str(item)) + '.json')
 
 
-def snapshot_of(ws, item):
-    """The snapshot of the item's card check, {code, reasons, touches, kind, at}, or None when none was taken."""
+def state_of(ws, item):
+    """The raw state file of an item's card check: the snapshot fields, once taken, and `firm`, the reason that only rises."""
     try:
         got = json.loads(snapshot_path(ws, item).read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return None
-    return got if isinstance(got, dict) else None
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def snapshot_of(ws, item):
+    """The snapshot of the item's card check, {code, reasons, touches, kind, at, ...}, or None when none was taken."""
+    got = state_of(ws, item)
+    return got if 'code' in got else None
+
+
+def put_state(ws, item, state):
+    try:
+        f = snapshot_path(ws, item)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(state), encoding='utf-8')
+    except OSError:
+        pass
+
+
+def ratchet(ws, item):
+    """The firm mutation reason of the item, which only rises. Every read of the card check, in any context, records the
+    firm reason it sees in the item's state when none is kept, and nothing lowers it: the record is a file the worker
+    writes, and lowering Touches or Kind later must not lift a proof. What protects the file is the gate, which refuses
+    the session's own writes to that folder."""
+    state = state_of(ws, item)
+    if FIRM.fullmatch(str(state.get('firm') or '')):
+        return state['firm']
+    got = facts(ws, item)
+    reason = reason_of(*got) if got else None
+    if reason and FIRM.fullmatch(reason):
+        put_state(ws, item, {**state, 'firm': reason})
+        return reason
+    return None
 
 
 def trusted():
-    """Whether this process is neither a worker nor an agent: only a trusted path takes a snapshot, since a worker could
-    take one of an item it does not work on, with a record it has written."""
+    """Whether this process is neither a worker nor an agent. Only a trusted path sets the card-check result of an item,
+    since a worker could set one for an item it does not work on, from a record it has written."""
     import telemetry
     return not (telemetry.in_worker() or os.environ.get('TRAMPO_WORKER') or os.environ.get('TRAMPO_AGENT'))
 
 
 def snapshot(ws, item):
-    """Take the snapshot of the item's card check where work on it starts, and keep the first one: the record is a file the
-    worker writes, and lowering Touches or Kind later must not lift a proof. It lives in hook-owned state, which the
-    session cannot write. A record that cannot be read, or a call made inside a worker or an agent, returns the
-    snapshot and keeps nothing. Never raises."""
+    """Take the snapshot of the item's card check where work on it starts (a dispatch, a person's card session start), and
+    keep the first one. The mutation reason is recorded here too, as in every read. A record that cannot be read, or a call
+    made inside a worker or an agent, returns the snapshot and keeps no result. Never raises."""
     kept = snapshot_of(ws, item)
     if kept:
+        ratchet(ws, item)
         return kept
     r = _check(ws, item)
     got = facts(ws, item)
+    firm = ratchet(ws, item)
     snap = {'code': r.code, 'reasons': [g['kind'] for g in r.gaps] or ([r.reason] if r.reason else []),
             'touches': got[0] if got else None, 'kind': got[1] if got else None,
             'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
     if r.code != 2 and trusted():
-        try:
-            f = snapshot_path(ws, item)
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(json.dumps(snap), encoding='utf-8')
-        except OSError:
-            pass
+        put_state(ws, item, {**state_of(ws, item), **snap, **({'firm': firm} if firm else {})})
     return snap
 
 
 def mutation_reason(ws, card):
-    """Why a PASS on this card needs a mutation proof, or None. A firm reason (a Touches word of money, personal-data or
-    a security surface, or a bug Kind) in the snapshot of the card check holds. Otherwise the record is read as it is now,
-    so a firm reason added later counts, and an unknown word or an unset Kind lifts when the record is fixed. The
-    snapshot ratchets only upward."""
-    snap = snapshot(ws, card)
-    kept = reason_of(snap.get('touches'), snap.get('kind'))
-    if kept and FIRM.fullmatch(kept):
-        return kept
+    """Why a PASS on this card needs a mutation proof, or None: the firm reason the item has had (a Touches word of money,
+    personal-data or a security surface, or a bug Kind), else the record as it is now, where an unknown word or an unset
+    Kind lifts when the record is fixed."""
+    firm = ratchet(ws, card)
+    if firm:
+        return firm
     got = facts(ws, card)
     return reason_of(*got) if got else None
 
@@ -300,9 +325,9 @@ def gaps_of(text):
 
 
 def check(ws, card):
-    """The card check of `sessions/<card>/session.md`, which also takes the item's snapshot if none was taken. Never raises."""
+    """The card check of `sessions/<card>/session.md`, which also records the item's firm mutation reason. Never raises."""
     r = _check(ws, card)
-    snapshot(ws, card)
+    ratchet(ws, card)
     return r
 
 

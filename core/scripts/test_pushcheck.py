@@ -334,6 +334,18 @@ class SelfReviewProof(Case):
         self.assertIn(f'No passing check at {sha}.', why)
         self.assertIn('Touches: personal-data', why)
 
+    def test_a_worker_that_lowers_touches_after_a_hook_read_still_needs_the_proof(self):
+        from unittest import mock
+        sha = self.ready()
+        (self.ws / 'sessions/refund-letter/session.md').write_text(record('money'))
+        with mock.patch.dict('os.environ', {'TRAMPO_WORKER': '1'}):
+            self.assertIn('Touches: money', self.push())
+            (self.ws / 'sessions/refund-letter/session.md').write_text(record('none'))
+            why = self.push()
+        self.assertIn(f'No passing check at {sha}.', why)
+        self.assertIn('Touches: money', why)
+        self.assertIsNone(event.card_check.snapshot_of(self.ws, 'refund-letter'))
+
     def test_a_mutation_item_with_a_valid_line_goes_ahead(self):
         self.ready()
         (self.ws / 'sessions/refund-letter/session.md').write_text(record('money'))
