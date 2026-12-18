@@ -609,6 +609,7 @@ class MutationProof(Case):
 
     def test_money_and_each_security_surface_ask_for_it(self):
         for word in ('money', *event.card_check.SURFACES):
+            (Path(self.ws) / '.trampo/state/mutation-reason.item-12').unlink(missing_ok=True)
             self.assertIn(f'Touches: {word}', self.close(word) or '', word)
 
     def test_a_mutation_that_did_not_apply_is_no_proof(self):

@@ -33,6 +33,8 @@ DECLARES = re.compile(r'(?<!\w)TRAMPO_USER\s*=')
 DECLARED_FILES = ['trampo/user', 'trampo/areas', 'trampo/bound']
 GIT_CONFIG_FILES = [r'\.git/config', r'\.gitconfig', r'\.config/git/config']
 ASK_FILE = re.compile(r'state/ask/([\w.-]+)')
+HOOK_RECORD = r'state/(?:qa-writes|mutation-reason)\.[\w.#:-]+|state/(?:qa-|mutation-)\S*[*?]\S*'
+REMOVES = re.compile(r'(?<![\w-])(?:rm|unlink|shred|rmdir)\b[^;&|\n]*?(?:' + HOOK_RECORD + r'|\.trampo(?:/state)?/?(?=\s|$))')
 AGENT_STATE = r'(?:state/agent-[\w.-]+|\.trampo/agents/[\w.-]+|sessions/agents/[\w.-]+)'
 LEDGER_FILE = r'''telemetry/events/[^\s;&|<>"']*\.jsonl'''
 PROPOSAL = re.compile(r'proposals/([\w.-]+)\.md')
@@ -153,6 +155,10 @@ def records_why(ws, cmd, path):
         return ('the ask-a-person records are written only by the team\'s bridge adapter: an answer a session could write '
                 'would be a yes it gave itself. Read them, never write them')
     state = common.state_dir(ws)
+    if (path and inside(path, state) and Path(path).name.startswith(('qa-writes.', 'mutation-reason.'))) \
+            or (cmd and (shellread.shell_write(cmd, [HOOK_RECORD], raw=True) or REMOVES.search(cmd))):
+        return ('the record of who wrote a QA report and the reason a card needs a mutation proof are written only by the hooks '
+                'and checks that read them: a record the session could write or remove would prove nothing. Read them, never change them')
     if (path and ((inside(path, state) and Path(path).name.startswith('agent-')) or inside(path, state.parent / 'agents')
                   or inside(path, Path(ws) / 'sessions' / 'agents'))) \
             or (cmd and shellread.shell_write(cmd, [AGENT_STATE], raw=True)):
@@ -1216,7 +1222,7 @@ def gate_why(data):
     filed(ws, data.get('session_id'))
     gated(ws, data.get('session_id'))
     try:
-        qa_written(ws, data, tool, cmd, path)
+        qa_written(ws, data, tool, cmd, path, cwd)
     except Exception as e:
         common.hook_log(ws, {'hook': 'qa-write', 'error': type(e).__name__})
     reach = worker_reach_why(ws, data, path)
@@ -1325,18 +1331,72 @@ def changed(ws, *paths):
     return [rec[3:] for rec in recs if len(rec) > 3 and not rec.startswith('R')]
 
 
-QA_REPORT = re.compile(r'sessions/([\w.#:-]+)/qa-report\.md')
+QA_NAME = 'qa-report.md'
+QA_CARD = re.compile(r'sessions/([\w.#:-]+)/')
+SED_READS = re.compile(r'\s*(?:\S*/)?sed\s+-n\b')
 
 
-def qa_written(ws, data, tool, cmd, path):
-    """Record who writes a card's QA report: a call inside a helper carries `agent_id`, the session's own call does not."""
+def braces(word):
+    """The spellings a shell makes of a word with {a,b} in it."""
+    m = re.search(r'\{([^{}]*)\}', word)
+    if not m or ',' not in m[1]:
+        return [word]
+    return [e for part in m[1].split(',') for e in braces(word[:m.start()] + part + word[m.end():])]
+
+
+def names_report(seg):
+    """Whether a shell part names the QA report: by its file name anywhere in the text, or by a word that a glob or a
+    brace expansion turns into it."""
+    if QA_NAME in seg:
+        return True
+    for tok in (t for ws_ in shellread.words(seg) for t in ws_):
+        tok = re.sub(r'^\w+=', '', tok)
+        if any(fnmatch.fnmatchcase(QA_NAME, os.path.basename(e)) for e in braces(tok) if os.path.basename(e)):
+            return True
+    return False
+
+
+def writes_report(cmd):
+    """Whether a command names the QA report in a part that does not only read: a part that starts with a reading program
+    (`cat`, `grep`, `sed -n`, ...) and redirects nowhere is a read. Anything else that names it is taken as a write, a
+    variable holding the name and an interpreter included."""
+    for seg in shellread.segments(cmd):
+        if not names_report(seg):
+            continue
+        reads = (shellread.ONLY_READS.match(seg) or SED_READS.match(seg)) and not shellread.WRITES_FILE.search(seg) \
+            and not re.search(r'\s-\w*i\b', seg)
+        if not reads:
+            return True
+    return False
+
+
+def qa_card_of(ws, data, cmd, cwd):
+    """The card whose QA report a command names: the card in the path it spells (after `..`), else a `sessions/<card>/` in
+    the command, else in the folder it runs in, else the session's own card."""
+    for tok in (t for seg in shellread.words(cmd) for t in seg):
+        for e in braces(re.sub(r'^\w+=', '', tok)):
+            found = QA_CARD.search(os.path.normpath(e))
+            if found and fnmatch.fnmatchcase(QA_NAME, os.path.basename(e)):
+                return found[1]
+    found = QA_CARD.search(cmd) or QA_CARD.search(str(cwd).rstrip('/') + '/')
+    return found[1] if found else subject_of_active(ws, data)
+
+
+def qa_written(ws, data, tool, cmd, path, cwd):
+    """Record who writes a card's QA report: a call inside a helper carries `agent_id`, the session's own call does not.
+    A file tool is read by the path it resolves to; a shell command by what it names, so a name split across strings is not seen."""
+    card = None
     if path and tool in WRITERS:
-        found = QA_REPORT.fullmatch(_workspace_rel(path, ws, str(ws).rstrip('/') + '/') or '')
-    else:
-        found = cmd and QA_REPORT.search(cmd)
-        found = found if found and shellread.shell_write(cmd, [found.group(0)], by_target=True) else None
-    if found:
-        event.qa_write(ws, found.group(1), data.get('agent_id'), data.get('session_id'))
+        tops = {str(ws).rstrip('/') + '/', os.path.realpath(ws).rstrip('/') + '/'}
+        for cand, top in ((c, p) for c in dict.fromkeys((os.path.normpath(path), os.path.realpath(path))) for p in tops):
+            found = re.fullmatch(r'sessions/([\w.#:-]+)/qa-report\.md', _workspace_rel(cand, ws, top) or '')
+            if found:
+                card = found[1]
+                break
+    elif cmd and writes_report(cmd):
+        card = qa_card_of(ws, data, cmd, cwd)
+    if card:
+        event.qa_write(ws, card, data.get('agent_id'), data.get('session_id'))
 
 
 def filed(ws, session):

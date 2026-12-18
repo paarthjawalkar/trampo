@@ -122,13 +122,25 @@ def table(rows, heading, columns):
     return [{c: cell(r[head.index(c.lower())]) if head.index(c.lower()) < len(r) else '' for c in columns} for r in rows[1:]]
 
 
+EDGE = '`*_"\'.,;:!?()[]'
+KNOWN = SURFACES + PROVED + ('none',)
+FIRM = re.compile(r'Touches: [\w-]+|bug item')
+
+
+def words_of(text):
+    """The words of a cell, lower case, with backticks, asterisks, quotes and trailing punctuation taken off each, and
+    `personal data` and `personal_data` read as personal-data."""
+    text = re.sub(r'personal[\s_]+data', 'personal-data', text.lower())
+    return [w for w in (w.strip(EDGE) for w in re.split(r'[\s,;]+', text)) if w]
+
+
 def touch_words(secs):
-    """Every word of the Touches rows, lower case, or None when there is no Touches row."""
+    """Every word of the Touches rows, normalised by words_of, or None when there is no Touches row."""
     words, seen = [], False
     for row in secs[''][1:]:
         if row and row[0].lower() == 'touches':
             seen = True
-            words += [w for w in re.split(r'[\s,;]+', ' '.join(row[1:]).strip().lower()) if w] or ['?']
+            words += words_of(' '.join(row[1:])) or ['?']
     return words if seen else None
 
 
@@ -136,14 +148,16 @@ def touches(secs):
     """True when any Touches row names a surface, False when they all say none, money or personal-data, None when there is none
     or a word is unknown. Money and personal data need no misuse table."""
     words = touch_words(secs)
-    if words is None or any(w not in SURFACES + PROVED and w != 'none' for w in words):
+    if words is None or any(w not in KNOWN for w in words):
         return None
     return any(w in SURFACES for w in words)
 
 
-def mutation_reason(ws, card):
-    """`Touches: <word>` for the first Touches word that is money, personal-data or a security surface, `bug item` when a
-    `Kind` row says bug, else None, also when the record cannot be read."""
+def current_reason(ws, card):
+    """The reason the record says now: `Touches: <word>` for a Touches word that is money, personal-data or a security
+    surface, `Touches: <word> is not a known word`, `bug item` for a Kind word that starts with bug (or is defect),
+    `Kind is not set` for a Kind row that is empty or unedited. A record with neither row gives None, and so does one that
+    cannot be read."""
     try:
         rel = f'sessions/{card}/session.md'
         if not CARD.fullmatch(str(card)) or common.path_problem(ws, rel):
@@ -151,11 +165,38 @@ def mutation_reason(ws, card):
         secs, _ = sections((Path(ws) / rel).read_text(encoding='utf-8'))
     except (OSError, UnicodeDecodeError):
         return None
-    for word in touch_words(secs) or []:
+    words = touch_words(secs) or []
+    for word in words:
         if word in SURFACES + PROVED:
             return f'Touches: {word}'
-    kinds = [' '.join(row[1:]).strip().lower() for row in secs[''][1:] if row and row[0].lower() == 'kind']
-    return 'bug item' if 'bug' in kinds else None
+    for word in words:
+        if word not in KNOWN:
+            return f'Touches: {word} is not a known word'
+    kinds = [words_of(cell(' '.join(row[1:]))) for row in secs[''][1:] if row and row[0].lower() == 'kind']
+    if any(w.startswith('bug') or w == 'defect' for k in kinds for w in k):
+        return 'bug item'
+    return 'Kind is not set' if any(not k for k in kinds) else None
+
+
+def mutation_reason(ws, card):
+    """Why a PASS on this card needs a mutation proof, or None. The first firm reason any check reads is kept in the
+    workspace's state, which the session cannot write, and from then on the kept one holds: the record is a file the
+    worker writes, and lowering Touches or Kind must not lift the proof."""
+    now = current_reason(ws, card)
+    kept = common.state_dir(ws) / ('mutation-reason.' + re.sub(r'[^\w.-]', '', str(card)))
+    try:
+        said = kept.read_text(encoding='utf-8').strip()
+        if FIRM.fullmatch(said):
+            return said
+    except OSError:
+        pass
+    if now and FIRM.fullmatch(now):
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text(now + '\n', encoding='utf-8')
+        except OSError:
+            pass
+    return now
 
 
 def gaps_of(text):
@@ -237,6 +278,7 @@ def check(ws, card):
             gaps = gaps_of(text)
         except Unreadable as e:
             raise Unreadable(f'{rel}: {e}')
+        mutation_reason(ws, card)
         return Result(1 if gaps else 0, gaps)
     except Unreadable as e:
         return Result(2, reason=str(e))

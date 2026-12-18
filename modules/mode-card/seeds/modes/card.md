@@ -155,11 +155,11 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
    review down** in `sessions/<item>/self-review.md` (template: `self-review.md`): one section per run, its heading naming
    the base and the full head commit, `Read:` the files it read, each finding with its verdict, and a last line
    `Self review: ran` or `Self review: not run, <reason>`. A section whose `Read:` names no file reads as not run. The
-   self review that ran at the head being pushed is what the push proof wants. Check every added comment against `std-01`: a fact about the running system is recorded as close-out item 6 (section 7) records runbook facts, and the comment is deleted or cut to one line of why that may name the runbook section. As a worker, write the rows to
+   self review that ran at the head being pushed is what the push proof wants. The record is the implementer's own statement: the files it lists are not checked against the diff. Check every added comment against `std-01`: a fact about the running system is recorded as close-out item 6 (section 7) records runbook facts, and the comment is deleted or cut to one line of why that may name the runbook section. As a worker, write the rows to
    `sessions/<item>/review-findings.md` instead; the controller or the tick copies them over. **A large or exposed
    change gets a second self review:** when the base-to-head diff is over 400 changed lines (added plus removed, as
    `git diff --shortstat` counts them), or the item's colour questions answered yes to `personal-data` or
-   `agent-controls`, a second, independent self review runs before the push: a helper briefed with the whole diff and
+   `agent-controls`, a second, independent self review runs before the push (asked for, not checked): a helper briefed with the whole diff and
    `memory/review/`, never the first pass's findings. Its findings get rows like the first pass's, and the helper of the second self review writes its own section in the same file.
 4. **One review round is one push.** Before fixing a finding, ask whether it is one symptom of a shared cause: search
    the other callers of what it flags, and fix it once where they all route through, not only on the flagged line.
@@ -219,12 +219,15 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
 - Each pass records what the helper was given on a `Given:` line (the criteria, the diff's base and head, the runbooks) and
   who wrote it on a `Written by:` line, which is the helper's own statement. The hooks record separately who wrote the
   file: a write made inside a helper (the runtime's hook input carries an agent id there) counts as the helper's, a write
-  by the session's own call flags the report, and a runtime that cannot say flags independence as not checkable. A flag is
-  written once to the card's push log and shown at close, and never blocks.
+  by the session's own call flags the report, and a runtime that cannot say flags independence as not checkable. The record
+  covers the writes the hooks can name: any sub-agent counts as a helper, a file tool is read by the path it resolves to,
+  a shell command by the QA report's file name or a glob or brace spelling of it, and a write spelled to hide that name
+  (a name split across strings) is not seen. A flag is written once to the card's push log and shown at close, and never
+  blocks.
 - **Mutation proof.** When the record's `Touches` field names `money`, `personal-data` or a security surface (gate,
   approval, sandbox, path-check, untrusted-input), or its `Kind` field is `bug` (a bug item), a PASS counts only when its pass
   carries a line `Mutation: <file> | <what was removed> | applied: yes | <test> | failed`: a test failing with the guarded
-  behaviour removed. `applied: no`, a result other than `failed` or no line is no proof: the close refuses done and the push
+  behaviour removed. A `Mutation:` line inside a code fence or an HTML comment, or with a `<...>` placeholder for its file, what was removed or test, is no proof. The first reason a check reads for a card is kept by the hooks, so lowering `Touches` or `Kind` later does not lift the proof; an unknown `Touches` word or an unset `Kind` also asks for it. `applied: no`, a result other than `failed` or no line is no proof: the close refuses done and the push
   proof treats the pass as no passing check.
 - Three verdicts: **PASS** with evidence; **FAIL**, which goes back to the implementer; **CANNOT-VERIFY**, which means
   the runbook was not enough: update the runbook, then run again. Never proceed past it.

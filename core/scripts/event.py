@@ -342,6 +342,35 @@ BULLET = re.compile(r'[ \t]*[-*] +(.*)$')
 MUTATION = re.compile(r'(?mi)^Mutation: *([^|\n]+?) *\| *([^|\n]+?) *\| *applied: *(yes|no) *\| *([^|\n]+?) *\| *(\w[\w-]*) *$')
 
 
+FENCE_LINE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+CLOSED_COMMENT = re.compile(r'<!--.*?-->')
+
+
+def visible(text):
+    """The text with fenced code blocks and HTML comments left out, as a record shows it. An unclosed fence or comment hides
+    the rest. What a record only quotes or hides proves nothing."""
+    out, fence, comment = [], None, False
+    for line in text.split('\n'):
+        if comment:
+            if '-->' not in line:
+                continue
+            line, comment = line.split('-->', 1)[1], False
+        elif fence:
+            m = FENCE_LINE.match(line)
+            if m and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not line.strip().strip(fence[0]):
+                fence = None
+            continue
+        line = CLOSED_COMMENT.sub('', line)
+        if '<!--' in line:
+            line, comment = line.split('<!--', 1)[0], True
+        m = FENCE_LINE.match(line)
+        if m:
+            fence = m[1]
+            continue
+        out.append(line)
+    return '\n'.join(out)
+
+
 def read_files(section):
     """The files a self review section names after `Read:`, on that line or as the bullets under it."""
     found = READ_LINE.search(section)
@@ -353,12 +382,14 @@ def read_files(section):
         if not bullet:
             break
         items.append(bullet[1])
-    return [f for f in (card_check.cell(i) for i in re.split(r'[,;]|\n', ' , '.join(items))) if f]
+    listed = re.split(r'[,;]|\n', re.sub(r'<[^<>]*>', '', ' , '.join(items)))
+    return [f for f in (card_check.cell(i) for i in listed) if f and f.lower() != 'nothing']
 
 
 def self_review_head_of(text):
     """The head of the last section of a self review record that ran: its last `Self review:` line says `ran` and its
     `Read:` names at least one file. A section that read no file is not run whatever it says. Only line starts count."""
+    text = visible(text)
     heads = list(SELF_HEADING.finditer(text))
     out = None
     for i, m in enumerate(heads):
@@ -415,14 +446,15 @@ def qa_flag(ws, card):
 
 
 def mutation_gap(ws, card):
-    """The reason (`Touches: money`, `bug item`) when the card needs a mutation proof and the last QA pass has none, else None.
+    """The reason (`Touches: money`, `bug item`, `Kind is not set`) when the card needs a mutation proof and the last QA pass has none, else None.
     A proof is one `Mutation:` line of that pass with `applied: yes` and a result of `failed`."""
     reason = card_check.mutation_reason(ws, card)
     if not reason:
         return None
     report = Path(ws) / f'sessions/{card}/qa-report.md'
     body = qa_last_pass(report.read_text(encoding='utf-8', errors='replace'))[0] if report.is_file() else None
-    proved = any(m[3].lower() == 'yes' and m[5].lower() == 'failed' for m in MUTATION.finditer(body or ''))
+    proved = any(m[3].lower() == 'yes' and m[5].lower() == 'failed' and all(map(card_check.cell, (m[1], m[2], m[4])))
+                 for m in MUTATION.finditer(visible(body or '')))
     return None if proved else reason
 
 
@@ -480,7 +512,7 @@ def qa_problem(ws, subject):
     if last == 'PASS':
         gap = mutation_gap(ws, subject)
         return None if not gap else (
-            f'{subject} is a {gap} item, and a PASS on it counts only with a mutation line in its pass in {rel}: '
+            f'{subject} needs a mutation proof ({gap}), and a PASS on it counts only with a mutation line in its pass in {rel}: '
             '"Mutation: <file> | <what was removed> | applied: yes | <test> | failed", a test that failed with the guarded '
             'behaviour removed. A mutation that did not apply, or that no test failed on, is no proof')
     if last == 'SKIPPED' and skip_approved(ws, subject):

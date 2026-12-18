@@ -228,14 +228,18 @@ class Round2(Case):
 
     def test_the_proof_reason_names_the_touched_word_or_the_bug(self):
         for word in ('money', 'personal-data', 'gate'):
+            (self.ws / '.trampo/state/mutation-reason.X-1').unlink(missing_ok=True)
             self.put(record(word, misuse=[REFUSAL]))
             self.assertEqual(f'Touches: {word}', card_check.mutation_reason(self.ws, 'X-1'), word)
+        (self.ws / '.trampo/state/mutation-reason.X-1').unlink(missing_ok=True)
         self.put(record('none'))
         self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+        (self.ws / '.trampo/state/mutation-reason.X-1').unlink(missing_ok=True)
         self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | Bug |'))
         self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'))
+        (self.ws / '.trampo/state/mutation-reason.X-1').unlink(missing_ok=True)
         self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | <bug, or task> |'))
-        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertEqual('Kind is not set', card_check.mutation_reason(self.ws, 'X-1'))
         self.assertIsNone(card_check.mutation_reason(self.ws, 'X-9'))
 
     def reason(self, touches='none', kind=None):
