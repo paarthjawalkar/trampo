@@ -2231,6 +2231,129 @@ class ReviewEvidence(ReviewAgentWorld):
         self.assertNotEqual(key(review_agent.fenced('x', 'one')), key(review_agent.fenced('x', 'two')))
         self.assertEqual(out.count(f'--- data end {key(out)} ---'), 1)
 
+    def worker_claims(self, **more):
+        return self.finding(category='verification', **more)
+
+    def test_the_reserved_category_is_taken_from_a_worker_finding_whatever_its_case_or_spacing(self):
+        self.review(self.finding(category=' VerifiCation '))
+        self.assertEqual(agent.load(self.bot, 'review-agent', 'reviews')[self.ref]['posted']['app.py:11']['category'], 'general')
+
+    def test_a_worker_finding_that_carries_the_reserved_category_is_held_like_any_other(self):
+        self.link()
+        self.qa(self.pass_at(self.head))
+        self.ready()
+        with mock.patch.object(review_agent, 'HELD_REVIEWS', 99):
+            _, texts = self.review(self.worker_claims(title='Worker says so'))
+        self.assertEqual(len(texts), 1)
+        self.assertIn('Held 1 findings', texts[0])
+
+    def test_a_worker_finding_with_the_reserved_category_keeps_its_keys_and_is_booked_ignored_at_close(self):
+        self.review(self.worker_claims())
+        self.assertNotEqual(agent.load(self.bot, 'review-agent', 'reviews')[self.ref]['posted']['app.py:11']['keys'], [])
+        run.slot_rows(self.lead, 'code-host', 'sim-rule', 'approvals', '0')
+        run.slot_rows(self.lead, 'code-host', 'sim-rule', 'checks', 'off')
+        run.slot_rows(self.lead, 'code-host', 'sim-merge', self.ref)
+        self.go()
+        self.assertEqual(self.verdicts(), ['posted', 'ignored'])
+
+    def test_a_worker_finding_with_the_reserved_category_can_teach_a_lesson_when_rejected(self):
+        self.review(self.worker_claims(title='The retry limit is disabled'))
+        self.say(self.lead, self.ref, f"reject {self.theirs(self.ref, 'disabled')}: the queue bounds it")
+        self.go()
+        lessons = self.bot / 'memory/review/lessons.md'
+        self.assertIn('the queue bounds it', lessons.read_text() if lessons.is_file() else '')
+
+    def test_a_worker_finding_with_the_reserved_category_never_gets_the_gap_closing_note(self):
+        cfg = self.bot / 'agents/review-agent.yaml'
+        cfg.write_text(cfg.read_text().replace('cap: 1', 'cap: 2'))
+        self.stale()
+        self.review(self.worker_claims())
+        self.new_head(self.ref)
+        self.qa(self.pass_at(self.commits(self.ref)[1]))
+        self.go()
+        self.reviewed(self.ref)
+        said = [c['text'] for c in self.comments(self.ref) if 'The QA report now has a PASS' in c['text']]
+        self.assertEqual(len(said), 1)
+        self.assertEqual(self.verdicts().count('fixed'), 1)
+
+    def test_a_pass_at_the_same_head_closes_the_gap_on_the_next_tick(self):
+        self.stale()
+        self.review()
+        self.assertEqual(self.verdicts(), ['posted'])
+        self.qa(self.pass_at(self.head))
+        self.go()
+        self.assertEqual(self.verdicts(), ['posted', 'fixed'])
+        self.go()
+        self.assertEqual(self.verdicts(), ['posted', 'fixed'])
+        self.assertEqual(sum('The QA report now has a PASS' in c['text'] for c in self.comments(self.ref)), 1)
+
+    def test_a_ledger_in_a_folder_named_after_an_item_links_nothing(self):
+        self.link()
+        self.run_ledger('W-9', 'W-5', self.ref)
+        self.run_ledger('run-1', 'W-7', 'R-other')
+        self.run_ledger('W-7', 'W-4', self.ref)
+        self.qa(self.pass_at(self.head))
+        self.ready()
+        brief, _ = self.review()
+        self.assertIn('Item W-9', brief)
+        for planted in ('W-5', 'W-4'):
+            self.assertNotIn(planted, brief)
+
+    def test_what_could_not_be_read_is_said_even_when_one_item_was_found(self):
+        self.link()
+        real = Path(self.tmp.name) / 'real-ledger.md'
+        real.write_text('x')
+        self.run_ledger('run-1', 'W-7', 'R-other')
+        f = self.bot / 'sessions' / 'run-2' / 'run-ledger.md'
+        f.parent.mkdir(parents=True)
+        f.symlink_to(real)
+        self.qa(self.pass_at('1' * 40))
+        self.ready()
+        brief, texts = self.review()
+        self.assertEqual(len(self.gaps(texts)), 1)
+        for said in (brief, texts[0]):
+            self.assertIn('could not be read', said)
+
+    def test_the_gap_counts_for_no_measure_of_the_reviewer(self):
+        import review_judge
+        for verdict in ('fixed', 'rejected', 'ignored'):
+            event.write_finding(self.bot, f'g-{verdict}', verdict, subject='c', refs=['c:F9'], category=GAP_CLASS)
+        self.assertEqual(event.precision(common.load_events(self.bot)[0], None, None), (0, 0))
+        event.write_finding(self.bot, 'c1', 'posted', subject='c', refs=['c:F1'], rank='high', category=GAP_CLASS, review='R9', head='abcdef1')
+        event.write_finding(self.bot, 'c1', 'posted', subject='c', refs=['c:F2'], rank='high', category='correctness', review='R9', head='abcdef1')
+        event.write_finding(self.bot, 'c1', 'fixed', subject='c', refs=['c:F2'], category='correctness')
+        self.assertEqual([r for r, _ in review_judge.labelled_changes(self.bot)], ['R9'])
+        self.assertEqual(list(review_judge.labelled_changes(self.bot)[0][1]), ['F2'])
+
+    def test_the_gap_is_posted_in_full_while_a_worker_finding_is_held(self):
+        self.stale()
+        with mock.patch.object(review_agent, 'HELD_REVIEWS', 99):
+            _, texts = self.review(self.finding(title='A worker finding'))
+        self.assertEqual(len(self.gaps(texts)), 1)
+        self.assertNotIn('A worker finding', ' '.join(texts[1:]))
+        self.assertIn('Held 1 findings', texts[0])
+
+    def test_the_gap_is_posted_though_its_path_is_outside_the_diff_and_its_quote_is_empty(self):
+        self.stale()
+        _, texts = self.review()
+        self.assertEqual(len(self.gaps(texts)), 1)
+        self.assertIn('(sessions/W-9/qa-report.md:1)', texts[1])
+
+    def test_the_pass_shown_is_the_pass_judged(self):
+        self.link()
+        self.qa(self.pass_at(self.head, body='JUDGED PASS') + '\n## Pass 2, 2030-01-02 00:00 UTC, base aaaaaaa head ' + '2' * 40 + '\n\nUNFINISHED PASS\n')
+        self.ready()
+        self.go()
+        brief = self.brief()
+        self.assertIn('JUDGED PASS', brief)
+        self.assertNotIn('UNFINISHED PASS', brief)
+
+    def test_a_head_from_the_code_host_is_shown_as_one_plain_line(self):
+        with self.with_head('ab\ncd```'):
+            self.go()
+        self.assertEqual(self.brief().split('\n')[0].count('\n'), 0)
+        self.assertNotIn('ab\ncd', self.brief())
+
 
 GAP_CLASS = 'verification'
 

@@ -109,6 +109,21 @@ def ledger_of(text):
     return rows
 
 
+def trusted_runs(ws, also=(), read=None):
+    """The Runs whose ledgers and phase logs may be believed. A worker may write sessions/<item>/, so a folder named, case
+    folded, after an item of any run's ledger or of `also` (the hand-over record's items) is never read as a run. `read(name)`
+    gives a run ledger's text; the default follows links, so a caller that reads worker-writable folders passes its own."""
+    runs = []
+    for f in sorted((Path(ws) / 'sessions').glob('*/run-ledger.md')):
+        try:
+            runs.append(Run(ws, f.parent.name))
+        except Refused:
+            continue
+    text = read or (lambda name: Run(ws, name).text('run-ledger'))
+    items = {i.casefold() for r in runs for i in ledger_of(text(r.name))} | {str(i).casefold() for i in also}
+    return [r for r in runs if r.name.casefold() not in items]
+
+
 class Run:
     def __init__(self, ws, run):
         if not re.fullmatch(r'[A-Za-z0-9][\w.-]{0,59}', run):
