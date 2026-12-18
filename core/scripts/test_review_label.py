@@ -375,10 +375,15 @@ class LabelCheck(unittest.TestCase):
         self.assertIn('labels checked: 1, matched 0', event.report(self.ws, '2026-12-01', None))
 
     def test_a_check_is_refused_to_a_worker(self):
+        import agent
+        import run
         self.labels(1)
-        with mock.patch.dict(os.environ, {reader.ENV: '1'}):
-            with self.assertRaises(SystemExit):
-                self.run_check(iter([]), since='2026-12-01')
+        for name in (reader.ENV, run.WORKER_ENV, agent.AGENT_ENV):
+            with self.subTest(name), mock.patch.dict(os.environ, {name: 'x'}):
+                with self.assertRaises(SystemExit):
+                    self.run_check(iter([]), since='2026-12-01')
+            self.assertEqual([e for e in common.load_events(self.ws)[0] if e.get('ev') in ('labelcheck', 'finding')
+                              and e.get('verdict') != 'fixed'], [])
         self.assertEqual([e for e in common.load_events(self.ws)[0] if e.get('ev') == 'labelcheck'], [])
 
 

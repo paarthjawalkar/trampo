@@ -497,11 +497,14 @@ class Share(Case):
                 self.assertNotIn('issues/new', said)
 
     def test_a_worker_cannot_run_it(self):
+        import agent
+        import run
         self.fill()
-        with mock.patch.dict(os.environ, {telemetry.reader.ENV: '1'}):
-            code, said = self.share()
-        self.assertEqual(code, 1)
-        self.assertEqual(self.exported()[0], [])
+        for name in (telemetry.reader.ENV, run.WORKER_ENV, agent.AGENT_ENV):
+            with self.subTest(name), mock.patch.dict(os.environ, {name: 'x'}):
+                code, said = self.share()
+            self.assertEqual(code, 1)
+            self.assertEqual(self.exported()[0], [])
 
     def test_the_export_fields_are_all_in_telemetry_md_with_a_reason(self):
         doc = (ROOT / 'TELEMETRY.md').read_text()

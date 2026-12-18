@@ -122,7 +122,10 @@ def endpoint(ws):
 
 
 def in_worker():
-    return bool(os.environ.get(reader.ENV)) or common.bound_workspace(os.getcwd()) is not None
+    import agent
+    import run
+    return any(os.environ.get(n) for n in (reader.ENV, run.WORKER_ENV, agent.AGENT_ENV)) \
+        or common.bound_workspace(os.getcwd()) is not None
 
 
 def week(now):
