@@ -367,29 +367,38 @@ class Sync:
         self.restore_carried()
 
     def abandoned(self, folder):
-        """Whether a recorded replay never started: its folder is gone or empty, or it is a worktree with no pick under way
-        whose head the team's copy already holds, which is all a setup killed before the replay leaves."""
+        """Whether a recorded replay never started: its folder is gone or empty, or it is this repository's linked worktree
+        with no pick under way, holding no work of a person's, whose head is missing or already on the team's copy. That is
+        all a setup killed before the replay leaves, at any point of it."""
         try:
             if not folder.is_dir() or not any(folder.iterdir()):
                 return True
+            # read by hand, not by git: a worktree killed before its HEAD was written is no repository to git
+            pointer = (folder / '.git').read_text(encoding='utf-8').strip() if (folder / '.git').is_file() else ''
         except OSError:
             return False
-        code, top = run(folder, 'rev-parse', '--path-format=absolute', '--show-toplevel')
-        if code or os.path.realpath(top.strip()) != os.path.realpath(folder) or (folder / '.git').is_dir():
+        if not pointer.startswith('gitdir: '):
             return False
-        code, gitdir = run(folder, 'rev-parse', '--path-format=absolute', '--git-dir')
-        code2, shared = run(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-        if code or code2 or os.path.realpath(shared.strip()) != os.path.realpath(self.common_dir):
+        gitdir = Path(os.path.realpath(folder / pointer[len('gitdir: '):]))
+        try:
+            back = (gitdir / 'gitdir').read_text(encoding='utf-8').strip()
+        except OSError:
             return False
-        if any((Path(gitdir.strip()) / n).exists() for n in ('CHERRY_PICK_HEAD', 'sequencer', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD')):
+        if gitdir.parent != Path(os.path.realpath(self.common_dir)) / 'worktrees' or \
+                os.path.realpath(gitdir / back) != os.path.realpath(folder / '.git'):
             return False
-        # a setup killed before checkout leaves the .git file alone; anything else must hold no work of a person's
-        if [p.name for p in folder.iterdir()] != ['.git']:
-            code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
-            if code or said.strip():
-                return False
+        if any((gitdir / n).exists() for n in ('CHERRY_PICK_HEAD', 'sequencer', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD')):
+            return False
         code, head = run(folder, 'rev-parse', '-q', '--verify', 'HEAD')
-        return not code and ok(self.ws, 'merge-base', '--is-ancestor', head.strip(), self.origin)
+        if code:
+            return not (gitdir / 'HEAD').exists()
+        if not ok(self.ws, 'merge-base', '--is-ancestor', head.strip(), self.origin):
+            return False
+        # with no index, git never finished a checkout here, so whatever the folder holds is git's own half-written copy
+        if not (gitdir / 'index').exists():
+            return True
+        code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
+        return not code and not said.strip()
 
     def set_up_worktree(self):
         out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(self.w), self.origin)

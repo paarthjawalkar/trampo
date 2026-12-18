@@ -251,9 +251,9 @@ class RefusedWorktree(Case):
                 self.assertEqual(code, 0, text)
                 self.assertTrue(self.level())
 
-    def killed_setup(self, checkout):
+    def killed_setup(self, checkout, tag=''):
         """The state a hard kill leaves between the record write and the replay: a registered worktree at the team's copy."""
-        self.commit(self.ws, f'mine {checkout}', **{'notes.md': f'one\n{checkout}\n'})
+        self.commit(self.ws, f'mine {checkout}{tag}', **{'notes.md': f'one\n{checkout}{tag}\n'})
         testenv.sh(self.ws, 'git', 'fetch', '-q', 'origin')
         w = Path(tempfile.mkdtemp(dir=self.tmp.name))
         testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(w), 'origin/main')
@@ -270,6 +270,20 @@ class RefusedWorktree(Case):
                 code, text = self.sync()
                 self.assertEqual(code, 0, text)
                 self.assertIn('cleared the record', text)
+                self.assertFalse(w.exists())
+                self.assertTrue(self.level())
+
+    def test_a_setup_killed_inside_checkout_or_before_head_leaves_no_waiting_replay(self):
+        for state in ('half checked out', 'no head'):
+            with self.subTest(state=state):
+                w = self.killed_setup(False, state)
+                gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
+                if state == 'half checked out':
+                    (w / 'notes.md').write_text('one\n')
+                else:
+                    (gitdir / 'HEAD').unlink()
+                code, text = self.sync()
+                self.assertEqual(code, 0, text)
                 self.assertFalse(w.exists())
                 self.assertTrue(self.level())
 
