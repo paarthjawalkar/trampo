@@ -25,8 +25,8 @@ NOW = 1_800_000_000
 
 
 class Judged(ReviewAgentWorld):
-    def change(self, n, labels=('fixed', 'rejected'), head=True):
-        ref = f'repo#{n}'
+    def change(self, n, labels=('fixed', 'rejected'), head=True, ref=None):
+        ref = ref or f'repo#{n}'
         subject = review_agent.subject_of(ref)
         for k, label in enumerate(labels):
             more = {'review': ref, 'head': f'{n:07x}'} if head else {}
@@ -137,6 +137,12 @@ class Replays(Judged):
         self.assertEqual(rec['outcome'], 'parked')
         self.assertIn('priced', rec['note'])
 
+    def test_a_third_current_run_at_one_fingerprint_is_refused_and_writes_no_replay_event(self):
+        self.replay(current=True)
+        self.replay(current=True)
+        self.assertIn('already has its two current runs', self.refused(current=True))
+        self.assertEqual(len(self.records()), 2)
+
     def test_no_replay_event_is_written_by_hand(self):
         with self.assertRaises(SystemExit) as caught:
             event.emit(self.bot, event.emit_args(sid='x-1', kind='review', ev='replay'))
@@ -211,6 +217,17 @@ class Judging(Replays):
         with self.assertRaises(SystemExit) as caught:
             review_judge.judge(self.bot, 'review-agent', NOW)
         self.assertIn('two runs of the current reviewer', str(caught.exception.code))
+
+    def test_a_changed_run_at_the_same_fingerprint_as_the_two_current_runs_is_not_judged(self):
+        self.replay()
+        self.replay(current=True)
+        self.replay(current=True)
+        ids = [e['subject'] for e in self.records()]
+        self.scores(ids, (0.5, 0.6, 0.8), (0.4, 0.5, 0.7))
+        with self.assertRaises(SystemExit) as caught:
+            review_judge.judge(self.bot, 'review-agent', NOW)
+        self.assertIn('two runs of the current reviewer', str(caught.exception.code))
+        self.assertEqual([e for e in common.load_events(self.bot)[0] if e.get('ev') == 'judged'], [])
 
     def test_a_findings_file_changed_after_its_replay_is_not_judged(self):
         ids = self.runs()
@@ -287,6 +304,23 @@ class Frozen(Judged):
         self.assertEqual(code, 0)
         self.assertIn(review_judge.HELDOUT, said)
         self.assertEqual(len(review_judge.heldout(self.bot)), 30)
+
+    def test_the_agents_monitor_is_refused_the_verbs_too(self):
+        (self.bot / 'agents/mon.yaml').write_text('kind: monitor\nwatches:\n  - review-agent\n')
+        self.thirty()
+        for verb in ('freeze', 'replay', 'judge'):
+            code, _, said = self.verb(verb, 'review-agent', env={'TRAMPO_AGENT': 'mon'})
+            self.assertEqual(code, 2, verb)
+        self.assertFalse((self.bot / review_judge.HELDOUT).exists())
+
+    def test_a_review_reference_that_would_not_read_back_stops_the_freeze_and_writes_nothing(self):
+        for n in range(1, 31):
+            if n == 3:
+                self.change(n, ref='my repo#3')
+            else:
+                self.change(n)
+        self.assertIn('would not read back', self.refused())
+        self.assertFalse((self.bot / review_judge.HELDOUT).exists())
 
     def test_a_held_out_change_is_not_counted_when_promoting_a_class(self):
         for n in range(1, 31):
