@@ -311,7 +311,7 @@ class CheckRuleHoles(IncidentClose):
         self.assertFalse([f for f in doctor.check(self.ws)[0] if self.SUBJECT in f and 'check' in f])
 
 
-class Round3Holes(IncidentClose):
+class CloseRuleInput(IncidentClose):
     def test_a_raw_emit_of_a_closing_end_is_held_to_the_rule_and_a_non_closing_end_is_not(self):
         self.incident(None)
         sid = common.active(self.ws, 'c1')[0]
@@ -414,7 +414,7 @@ class Round3Holes(IncidentClose):
         self.assertIn('no review checks are kept', checks.problem(self.ws, 'review-check std-05'))
 
 
-class Round4Holes(IncidentClose):
+class CloseRuleChecks(IncidentClose):
     def test_a_ledger_keeps_the_kind_it_was_opened_with(self):
         self.incident(None)
         sid = common.active(self.ws, 'c1')[0]
@@ -526,7 +526,7 @@ class Round4Holes(IncidentClose):
         self.assertTrue(checks.duplicates(text))
 
 
-class Round5Holes(IncidentClose):
+class CloseRuleSpellings(IncidentClose):
     def standards(self, text='# Review standards\n\n## std-05 Money is exact\n\nBody.\n'):
         f = Path(self.ws) / 'memory/review/standards.md'
         f.parent.mkdir(parents=True, exist_ok=True)
