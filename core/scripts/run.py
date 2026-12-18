@@ -478,10 +478,20 @@ def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None):
 
 
 def git_folders(tree):
-    """[the worktree's own git folder, the repository's shared one], or [] when git cannot name them."""
+    """[the linked worktree's own git folder, the repository's shared one], or [] when git cannot name them or the git
+    folder the worktree's .git file names does not point back at it."""
     ok, gitdir = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')
     ok2, shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-    return [gitdir, shared] if ok and ok2 and gitdir and shared else []
+    if not (ok and ok2 and gitdir and shared):
+        return []
+    gitdir, shared = os.path.realpath(gitdir), os.path.realpath(shared)
+    try:
+        back = (Path(gitdir) / 'gitdir').read_text(encoding='utf-8').strip()
+    except OSError:
+        return []
+    if Path(gitdir).parent != Path(shared) / 'worktrees' or os.path.realpath(back) != os.path.realpath(Path(tree) / '.git'):
+        return []
+    return [gitdir, shared]
 
 
 def worker_config(ws):
@@ -591,9 +601,6 @@ def sandbox(ws, item, tree, hosts=(), git=None):
     git = git_folders(tree) if git is None else git
     gitdir, shared = git if len(git) == 2 else (None, None)
     git_paths = [gitdir, *(f'{shared}/{d}' for d in ('objects', 'refs', 'logs'))] if gitdir else []
-    # a main checkout's git folder holds every linked worktree's, and the hooks and config every worktree's git runs
-    linked = [f'{shared}/{d}' for d in ('worktrees', 'hooks', 'config')] \
-        if gitdir and os.path.realpath(gitdir) == os.path.realpath(shared) else []
     # A worker opens its own session and files under it: the ledger and the sitting's state, never the records a yes is read
     # from, and never the runbooks every later session reads (its close-out stages facts in its session for promotion)
     state = common.state_dir(ws)
@@ -601,7 +608,7 @@ def sandbox(ws, item, tree, hosts=(), git=None):
     box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
            'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state),
                                          *writable_dirs(cfg, keys, ws)],
-                          'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), *linked, *keys], 'denyRead': keys},
+                          'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), *keys], 'denyRead': keys},
            'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
     sockets = [os.path.expanduser(s) for s in common.listed(cfg, 'unix_sockets')]
     if sockets:
@@ -645,9 +652,7 @@ def worker_cache(tree, git=None):
     already lets it write, and which goes when the worktree does. None for a main checkout, whose git folder every worker
     on it shares, or when git cannot name the folder."""
     git = git_folders(tree) if git is None else git
-    if len(git) != 2 or os.path.realpath(git[0]) == os.path.realpath(git[1]):
-        return None
-    return str(Path(git[0]) / 'trampo-cache')
+    return str(Path(git[0]) / 'trampo-cache') if len(git) == 2 else None
 
 
 def settings(ws, item, tree, hosts=(), ports=(), controller=None, git=None):
@@ -690,6 +695,15 @@ def work_area(ws, worktree):
     ok, top = common.git(tree, 'rev-parse', '--path-format=absolute', '--show-toplevel') if tree.is_dir() else (False, '')
     if not ok or Path(os.path.realpath(top)) != tree:
         raise Refused(f'{worktree} is not a git worktree (its top folder): make one first (git worktree add)')
+    if (tree / '.git').is_dir():
+        raise Refused(f'{tree} is a repository\'s main checkout, whose git folder holds every worktree\'s: a worker works in '
+                      'a linked worktree of its own (git worktree add)')
+    if not git_folders(tree):
+        raise Refused(f'the git folder {tree}/.git names does not point back at {tree}: make the worktree again (git worktree add)')
+    for b in common.bindings():
+        other = Path(os.path.realpath(str(b.get('worktree'))))
+        if other != tree and (other in tree.parents or tree in other.parents):
+            raise Refused(f'{tree} sits inside or holds {other}, another worker\'s worktree: a worktree is a folder of its own')
     shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1]
     repo = Path(os.path.realpath(shared))
     folder = repo.parent if repo.name == '.git' else repo

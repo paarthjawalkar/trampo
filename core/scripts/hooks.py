@@ -761,7 +761,9 @@ def worker_reach_why(ws, data, path):
         box = run.sandbox(ws or Path(str(bound.get('workspace'))), item, bound['worktree'], bound.get('hosts') or [], git)['filesystem']
     except run.Refused as e:
         return f'the sandbox of the worker on {item} cannot be worked out ({e}), so its file tools write nothing'
-    if any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
+    # git writes a git folder through the shell sandbox fixed at start; a file tool has no business in one but its own
+    in_git = any(part == '.git' for part in Path(os.path.realpath(path)).parts) and not (git and inside(path, git[0]))
+    if not in_git and any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
             not any(inside(path, os.path.expanduser(top)) for top in box['denyWrite']):
         return None
     return (f'{path} is outside what its sandbox allows the worker on {item} to write: its worktree, sessions/{item}/ and '

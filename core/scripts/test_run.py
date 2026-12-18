@@ -1392,8 +1392,8 @@ class Caches(DispatchWorld):
 
 
 class GitFolders(Caches):
-    def go_main(self):
-        return self.cmd('dispatch', 'W-1', '--brief', self.brief(BRIEF), '--worktree', str(self.code), run_name='export')
+    def bindings(self):
+        return sorted((common.config_dir() / 'bound').glob('*'))
 
     def test_a_worker_that_rewrites_its_git_file_is_still_fenced_to_the_git_folder_dispatch_recorded(self):
         other = self.repo(Path(self.tmp.name) / 'code2', Path(self.tmp.name) / 'code-w2')
@@ -1405,27 +1405,58 @@ class GitFolders(Caches):
         self.assertIn('outside what its sandbox', self.write_as_worker(Path(theirs) / 'HEAD'))
         self.assertEqual(self.write_as_worker(Path(mine) / 'trampo-cache' / 'uv' / 'x'), '')
 
+    def test_a_worktree_whose_git_folder_does_not_point_back_at_it_is_not_dispatched(self):
+        other = Path(self.tmp.name) / 'code-w2'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'w2', str(other))
+        theirs = testenv.sh(other, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip()
+        (self.tree / '.git').write_text(f'gitdir: {theirs}\n')
+        self.ready()
+        self.assertIn('does not point back', self.go(status=1))
+
+    def test_a_main_checkout_is_never_a_work_area(self):
+        self.ready()
+        said = self.cmd('dispatch', 'W-1', '--brief', self.brief(BRIEF), '--worktree', str(self.code), run_name='export', status=1)
+        self.assertIn('main checkout', said)
+
+    def test_a_worktree_inside_or_holding_another_bound_one_is_not_dispatched(self):
+        self.ready()
+        self.go()
+        nested = self.repo(Path(self.tmp.name) / 'code3', self.tree / 'inner')
+        line = f'  - {(Path(self.tmp.name) / "code3").resolve()}\n'
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().replace(f'  - {self.code.resolve()}\n', f'  - {self.code.resolve()}\n{line}'))
+        said = self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(nested), run_name='export', status=1)
+        self.assertIn('another worker', said)
+
+    def test_file_tools_never_write_a_git_folder_but_the_workers_own(self):
+        shared = testenv.sh(self.code, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip()
+        self.ready()
+        self.go()
+        for rel in ('hooks/pre-commit', 'config', 'worktrees/other/HEAD'):
+            self.assertIn('outside what its sandbox', self.write_as_worker(Path(shared) / rel), rel)
+        self.assertIn('outside what its sandbox', self.write_as_worker(self.tree / '.git'))
+
     def test_a_binding_with_no_recorded_git_folder_opens_no_git_folder_to_file_tools(self):
         mine = testenv.sh(self.tree, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip()
         self.ready()
         self.go()
-        for f in (common.config_dir() / 'bound').glob('*'):
+        for f in self.bindings():
             b = json.loads(f.read_text())
             b.pop('git', None)
             f.write_text(json.dumps(b))
         self.assertIn('outside what its sandbox', self.write_as_worker(Path(mine) / 'trampo-cache' / 'uv' / 'x'))
         self.assertEqual(self.write_as_worker(self.tree / 'src' / 'app.py'), '')
 
-    def test_a_worker_on_the_main_checkout_cannot_write_the_linked_worktrees_git_folders_hooks_or_config(self):
-        shared = testenv.sh(self.code, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip()
+    def test_an_old_binding_to_a_main_checkout_still_keeps_file_tools_out_of_its_git_folder(self):
         self.ready()
-        self.go_main()
-        self.assertIn(str(Path(shared) / 'worktrees'), self.settings()['sandbox']['filesystem']['denyWrite'])
-        for rel in ('worktrees/code-w/HEAD', 'hooks/pre-commit', 'config'):
-            self.assertIn('outside what its sandbox', self.write_as_worker(Path(shared) / rel), rel)
-        self.assertEqual(self.write_as_worker(Path(shared) / 'index'), '')
+        self.go()
+        for f in self.bindings():
+            b = json.loads(f.read_text())
+            b.pop('git', None)
+            b['worktree'] = str(self.code.resolve())
+            f.write_text(json.dumps(b))
+        self.assertIn('outside what its sandbox', self.write_as_worker(self.code / '.git' / 'hooks' / 'pre-commit'))
         self.assertEqual(self.write_as_worker(self.code / 'src' / 'app.py'), '')
-
 
 if __name__ == '__main__':
     unittest.main()
