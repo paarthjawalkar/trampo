@@ -355,6 +355,19 @@ class Round3Holes(IncidentClose):
             self.assertTrue([f for f in doctor.check(self.ws)[0] if self.SUBJECT in f and 'check' in f], status)
             self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
 
+    def test_titles_are_compared_case_folded_and_a_linked_runbook_folder_is_no_runbook(self):
+        import checks
+        self.assertEqual(list(checks.entries('## Production watch\n\n### Foo\nrun: a\n\n### foo\nrun: b\n')), ['Foo'])
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text(self.RUNBOOK)
+        self.assertIsNotNone(checks.runbook_file(ws, 'billing'))
+        real = ws.parent / (ws.name + '-real')
+        (ws / 'runbooks/systems').rename(real)
+        (ws / 'runbooks/systems').symlink_to(real)
+        self.assertIsNone(checks.runbook_file(ws, 'billing'))
+        self.assertIsNone(checks.runbook_file(ws, 'runbooks/systems/billing.md'))
+
     def test_a_reason_of_fewer_than_three_words_is_no_reason(self):
         for n, check in enumerate(('none: .', 'none: n', 'none: later', 'none: not needed')):
             self.SUBJECT = f'2027-06-0{n + 1}-double-charge'

@@ -923,6 +923,16 @@ class ReleaseMonitor(ReleaseMonitorWorld):
         self.assertNotIn('## Revert', self.record())
         self.assertEqual(self.notes(), [])
 
+    def test_an_unknown_check_through_the_whole_window_ends_incomplete_and_is_told_once(self):
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'unknown', 'not run: time budget')
+        now = time.time()
+        self.go(now)
+        self.go(now + 25 * 3600)
+        self.go(now + 26 * 3600)
+        self.assertIn('Verdict: INCOMPLETE', self.record())
+        self.assertEqual(len([n for n in self.notes() if 'INCOMPLETE' in n]), 1)
+        self.assertNotIn('Verdict: PASS', self.record())
+
     def test_a_release_check_writes_a_line_with_its_verdict_to_the_agents_day_ledger_when_the_verdict_changes(self):
         now = 1798761600.0
         run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
