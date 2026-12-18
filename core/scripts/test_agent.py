@@ -931,11 +931,14 @@ class ReleaseMonitor(ReleaseMonitorWorld):
         run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
         self.go(now)
         self.assertEqual([e for e in common.load_events(self.watch)[0] if e.get('ev') == 'escape' and e.get('refs')], [])
+        qa = self.watch / 'sessions' / self.items[0] / 'qa-report.md'
+        qa.parent.mkdir(parents=True, exist_ok=True)
+        qa.write_text('## Pass 1 head abcdef1\n\nVerdict: PASS\n')
         run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'failing', 'error rate up')
         self.go(now + 900)
         self.go(now + 1800)
         found = [(e['subject'], e['note'], e['refs']) for e in common.load_events(self.watch)[0] if e.get('ev') == 'escape' and e.get('refs')]
-        self.assertEqual(found, [(self.items[0], 'watch-failed', ['review', 'qa'])])
+        self.assertEqual(found, [(self.items[0], 'watch-failed', ['qa'])])
 
     def test_a_done_item_whose_id_could_read_as_a_path_is_never_watched_or_written(self):
         d = Path(self.tmp.name) / 'odd.md'

@@ -213,6 +213,8 @@ def write_escape(ws, sid, kind, item, why, stages=ESCAPE_STAGES):
         raise ValueError(f'an escape is one of {", ".join(ESCAPE_WHYS)}, got {why!r}')
     if why in SCAN_STATES:
         stages = ()
+    elif not set(stages) <= set(ESCAPE_STAGES):
+        raise ValueError(f'a stage is one of {", ".join(ESCAPE_STAGES)}, got {list(stages)!r}')
     return append(ws, sid, {'kind': kind, 'ev': 'escape', 'subject': item, 'note': why, 'refs': list(stages)})
 
 

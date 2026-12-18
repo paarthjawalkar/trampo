@@ -146,8 +146,10 @@ def lines_of(diff):
 
 
 def touched(release_diff, fix_diff):
-    """Whether the fix removes or rewrites a line the release added."""
-    return bool(lines_of(release_diff)[0] & lines_of(fix_diff)[1])
+    """Whether the fix removes or rewrites a line the release added. A line the same fix adds back in the same file, reindented or
+    moved, is not removed. An identical line elsewhere in the file still matches, and a rename between release and fix is missed."""
+    added, removed = lines_of(fix_diff)
+    return bool(lines_of(release_diff)[0] & (removed - added))
 
 
 def clones(ws):
@@ -213,6 +215,23 @@ def fix_within(ws, commit, first_watch):
     return None
 
 
+def passed_stages(ws, item, held, events):
+    """The stages that passed the change: the review when a review record of it exists, the QA when a QA PASS is on record."""
+    ref = held.get('review') if isinstance(held, dict) else None
+    out = []
+    if isinstance(ref, str) and any(e.get('kind') == 'review' and e.get('subject') == ref and e.get('verdict') != 'not-reviewed'
+                                    for e in events):
+        out.append('review')
+    report = Path(ws) / 'sessions' / str(item) / 'qa-report.md'
+    try:
+        if re.fullmatch(r'[\w#][\w.#:-]*', str(item)) and not report.is_symlink() and report.is_file() \
+                and event.qa_last_pass(report.read_text(encoding='utf-8', errors='replace'))[2] == 'PASS':
+            out.append('qa')
+    except OSError:
+        pass
+    return out
+
+
 def record_escapes(ws, name, kind, now):
     """Write an escape against the review and the QA of each released change whose watch failed, or that a commit made within
     14 days of the first watch line fixed on lines it changed. Once per change. A change whose history could not be scanned is
@@ -232,8 +251,11 @@ def record_escapes(ws, name, kind, now):
         day_sid = []
 
         def write(item, why):
+            stages = [] if why in event.SCAN_STATES else passed_stages(ws, item, held.get(item), events)
+            if not stages and why not in event.SCAN_STATES:
+                return
             day_sid[:] = day_sid or [agent.day_ledger(ws, name, kind, now)]
-            event.write_escape(ws, day_sid[0], kind, item, why)
+            event.write_escape(ws, day_sid[0], kind, item, why, stages)
             if why in event.SCAN_STATES:
                 state[item] = why
             else:
