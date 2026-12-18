@@ -260,7 +260,10 @@ class LabelCheck(unittest.TestCase):
         f.write_text(re.sub(r'(?m)^label_check:.*\n', '', f.read_text()) + f'label_check: {word}\n')
 
     def checked_days_ago(self, days):
-        ts = datetime.fromtimestamp(self.NOW - days * 86400, timezone.utc).strftime(common.TS)
+        self.checked_seconds_ago(round(days * 86400))
+
+    def checked_seconds_ago(self, seconds):
+        ts = datetime.fromtimestamp(self.NOW - seconds, timezone.utc).strftime(common.TS)
         common.append(self.ws, 'check', {'kind': 'review', 'ev': 'labelcheck', 'subject': 'chg', 'refs': ['chg:old'], 'verdict': 'fixed',
                                          'outcome': 'matched'}, ts=ts)
 
@@ -287,6 +290,11 @@ class LabelCheck(unittest.TestCase):
                     f.unlink()
                 self.checked_days_ago(days)
                 self.assertIs(self.learning.due(self.ws, self.NOW), due)
+
+    def test_a_check_one_second_short_of_its_interval_is_not_yet_due(self):
+        self.cadence('weekly')
+        self.checked_seconds_ago(7 * 86400 - 1)
+        self.assertFalse(self.learning.due(self.ws, self.NOW))
 
     def test_a_team_that_never_checked_is_due_on_a_timed_cadence_and_not_on_ad_hoc(self):
         self.cadence('weekly')

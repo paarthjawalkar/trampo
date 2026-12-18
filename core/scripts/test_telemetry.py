@@ -452,6 +452,11 @@ class Share(Case):
         self.assertNotIn(str(self.ws), text)
         self.assertNotIn(self.standin.url, text)
 
+    def test_a_share_is_a_band_of_ten_points_whatever_its_edge(self):
+        for good, total, want in ((0, 20, '0-9'), (9, 20, '40-49'), (14, 20, '70-79'), (15, 20, '70-79'), (79, 100, '70-79'),
+                                  (16, 20, '80-89'), (18, 20, '90-100'), (19, 20, '90-100'), (20, 20, '90-100'), (5, 19, 'too-few')):
+            self.assertEqual(telemetry.band(good, total, 20), want, (good, total))
+
     def test_a_precision_that_rests_on_too_few_findings_is_too_few_to_read_not_a_band(self):
         self.label('fixed', 5)
         self.label('rejected', 5)
