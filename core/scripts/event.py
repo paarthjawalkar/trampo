@@ -307,18 +307,20 @@ def qa_verdict(ws, subject):
 PASS_HEAD = re.compile(r'(?m)^## Pass\b.*\bhead +`?([0-9a-fA-F]{7,40})\b')
 
 
-def qa_head(ws, subject):
-    """(head commit of the pass the last Verdict line closes, or None; that line's text). Only that pass counts, so an
-    earlier pass for another commit proves nothing about a later one."""
-    report = Path(ws) / f'sessions/{subject}/qa-report.md'
-    if not report.is_file():
-        return None, None
-    text = report.read_text(encoding='utf-8', errors='replace')
+def qa_head_of(text):
+    """(head commit of the pass the last Verdict line of `text` closes, or None; that line's text). Only that pass counts, so
+    an earlier pass for another commit proves nothing about a later one."""
     last = list(VERDICT_LINE.finditer(text))
     if not last:
         return None, None
     heads = PASS_HEAD.findall(text[:last[-1].start()])
     return (heads[-1].lower() if heads else None), last[-1].group(1).strip()
+
+
+def qa_head(ws, subject):
+    """qa_head_of the subject's QA report, or (None, None) when it has none."""
+    report = Path(ws) / f'sessions/{subject}/qa-report.md'
+    return qa_head_of(report.read_text(encoding='utf-8', errors='replace')) if report.is_file() else (None, None)
 
 
 def approvals_of(ws, gate, key):

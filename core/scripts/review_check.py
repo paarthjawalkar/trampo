@@ -299,8 +299,10 @@ def refuted_spots(comments, tree):
     return spots
 
 
-def check(findings, tree, diff, comments=(), cap=12, rules=(), table=TABLE, unranked=None):
-    """Each label a finding carries that maps to no rank goes into unranked, for the caller to tell a person once."""
+def check(findings, tree, diff, comments=(), cap=12, rules=(), table=TABLE, unranked=None, trusted=()):
+    """Each label a finding carries that maps to no rank goes into unranked, for the caller to tell a person once. A finding
+    that is one of `trusted` (the caller's own objects, built in code, never read from a worker's file) is not held to the
+    anchoring rules; it is ranked, suppressed and capped like the rest."""
     tree, hunks = os.path.realpath(tree), changed(diff)
     refuted = refuted_spots(comments, tree)
     unranked = set() if unranked is None else unranked
@@ -308,7 +310,7 @@ def check(findings, tree, diff, comments=(), cap=12, rules=(), table=TABLE, unra
     rows, kept = [], []
     for i, f in enumerate(findings.get('findings', []), 1):
         rank(f.get('severity'))
-        why = judge(f, tree, hunks, refuted, comments)
+        why = None if any(f is t for t in trusted) else judge(f, tree, hunks, refuted, comments)
         if not why:
             stop, f = ruled(f, rules, rank)
             why = f"suppressed by {stop['id']}: {stop['reason']}" if stop else None
