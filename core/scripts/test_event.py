@@ -554,6 +554,18 @@ class SelfReviewRecord(Case):
         lines = [l.replace('head ' + HEAD, 'no head named') for l in SELF]
         self.assertIsNone(self.read(*lines))
 
+    def test_the_last_status_line_of_a_section_decides(self):
+        self.assertIsNone(self.read(*SELF, 'Self review: not run, changed my mind'))
+        self.assertEqual(self.read(*SELF[:-2], 'Self review: not run, retrying', 'Self review: ran'), HEAD)
+
+    def test_a_status_must_start_its_line(self):
+        self.assertIsNone(self.read(*SELF[:-2], 'text Self review: ran'))
+        self.assertIsNone(self.read(*SELF[:-2], '- Self review: ran'))
+
+    def test_a_head_of_six_characters_is_not_a_head(self):
+        self.assertIsNone(self.read(*[l.replace(HEAD, 'abcdef') for l in SELF]))
+        self.assertEqual(self.read(*[l.replace(HEAD, 'abcdef1') for l in SELF]), 'abcdef1')
+
     def test_the_unedited_template_line_names_no_file(self):
         lines = ['## Self review 1, 2026-12-18 01:01 UTC, base 1234567 head ' + HEAD, '',
                  'Read: <the files read, comma separated>', '', 'Self review: ran']
@@ -644,6 +656,10 @@ class MutationProof(Case):
         for wrapped in (f'```\n{self.LINE}\n```', f'~~~\n{self.LINE}\n~~~', f'<!--\n{self.LINE}\n-->', f'<!-- {self.LINE} -->',
                         f'<!--\n{self.LINE}\n'):
             self.assertIn('Touches: personal-data', self.close(mutation=wrapped) or '', wrapped)
+
+    def test_a_mutation_line_must_start_its_line(self):
+        for bad in ('see ' + self.LINE, '- ' + self.LINE, '> ' + self.LINE, ' ' + self.LINE):
+            self.assertIn('Touches: personal-data', self.close(mutation=bad) or '', bad)
 
     def test_a_valid_line_after_a_closed_fence_or_comment_still_passes(self):
         self.assertIsNone(self.close(mutation=f'```\nx\n```\n<!-- x -->\n{self.LINE}'))
