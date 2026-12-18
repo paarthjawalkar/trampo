@@ -142,8 +142,8 @@ class Line(unittest.TestCase):
 
     def test_a_phase_log_or_ledger_that_is_a_link_is_not_read(self):
         self.moves('alpha', TO_RELEASE, run='sprint')
-        outside = Path(self.tmp.name) / 'outside.md'
         for name in ('phase-log.md', 'run-ledger.md'):
+            outside = Path(self.tmp.name) / f'outside-{name}'
             real = self.ws / 'sessions' / 'sprint' / name
             outside.write_text(real.read_text())
             real.unlink()

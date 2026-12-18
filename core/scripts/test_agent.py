@@ -2394,6 +2394,7 @@ class ReviewEvidence(ReviewAgentWorld):
         for head in (self.head.upper(), self.head.lower()):
             self.assertTrue(review_agent.proven_at(self.pass_at(head), self.head)[0])
         self.assertFalse(review_agent.proven_at(self.pass_at(self.head[:7]), self.head)[0])
+        self.assertTrue(review_agent.proven_at(self.pass_at(self.head.lower()), self.head.upper())[0])
 
     def test_a_posted_gap_carries_the_verdict_word_and_never_the_reports_free_text(self):
         self.link()
