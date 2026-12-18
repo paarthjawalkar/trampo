@@ -380,17 +380,19 @@ class Round2(Case):
             f.write_text(bad)
 
     def test_a_fifo_for_the_record_returns_at_once(self):
-        import os, signal
+        import os
+        import subprocess
         d = self.ws / 'sessions' / 'X-1'
         d.mkdir(parents=True)
         os.mkfifo(d / 'session.md')
-        signal.signal(signal.SIGALRM, lambda *a: (_ for _ in ()).throw(TimeoutError('hung on a FIFO')))
-        signal.alarm(5)
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); import card_check; '
+                'print(card_check.mutation_reason(sys.argv[2], "X-1"), card_check.facts(sys.argv[2], "X-1"))')
         try:
-            self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
-            self.assertIsNone(card_check.facts(self.ws, 'X-1'))
-        finally:
-            signal.alarm(0)
+            done = subprocess.run([sys.executable, '-B', '-c', code, str(Path(__file__).resolve().parent), str(self.ws)],
+                                  capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            self.fail('reading a FIFO as the record hung')
+        self.assertEqual('None None', done.stdout.strip(), done.stderr)
 
     def test_a_row_label_reads_the_same_however_it_is_decorated(self):
         for label in ('**Touches**', '`Touches`', 'Touches:', '*Touches*', 'Tou\u200bches', 'TOUCHES', '"Touches"'):
