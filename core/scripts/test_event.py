@@ -1273,8 +1273,8 @@ class Report(Case):
 
     def test_the_review_agents_findings_and_what_people_said_of_them_are_counted(self):
         self.emit('--ev', 'start', '--subject', 'R1', sid='r', kind='review')
-        for verdict in ('posted', 'posted', 'posted', 'accepted', 'rejected', 'ignored', 'not-reviewed'):
-            self.finding(verdict)
+        for n, verdict in enumerate(('posted', 'posted', 'posted', 'accepted', 'rejected', 'ignored', 'not-reviewed')):
+            self.finding(verdict, ref=f'R1:F{n}')
         out = self.run_cmd('stats')
         self.assertIn('review findings: posted 3, accepted 1, rejected 1, ignored 1, not reviewed 1; people accepted 1 of the 2 they decided', out)
 

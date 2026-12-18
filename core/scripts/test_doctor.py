@@ -47,6 +47,21 @@ class Basics(Case):
     def test_a_seeded_workspace_is_clean(self):
         self.assertEqual(self.check(), ([], []))
 
+    def test_the_label_check_is_daily_weekly_monthly_or_ad_hoc_and_nothing_else(self):
+        head = f'storage: git\ncore_version: {testenv.VERSION}\n'
+        for word, bad in (('daily', False), ('weekly', False), ('monthly', False), ('ad hoc', False), ('ad-hoc', False),
+                          ('fortnightly', True), ('0', True), ('', True)):
+            with self.subTest(word=word):
+                self.put('workspace.yaml', head + f'label_check: {word}\n')
+                fails = self.check()[0]
+                self.assertEqual(any('label_check' in f for f in fails), bad, fails)
+
+    def test_the_seed_asks_for_a_weekly_label_check_and_passes_the_health_check(self):
+        seed = (HERE.parent / 'seeds' / 'workspace.yaml').read_text()
+        self.assertRegex(seed, r'(?m)^label_check: weekly\b')
+        self.put('workspace.yaml', seed.replace('core_version: 0.10.0', f'core_version: {testenv.VERSION}'))
+        self.assertEqual([f for f in self.check()[0] if 'label_check' in f], [])
+
     def test_owner_validation_off_with_no_recorded_decision_is_reported(self):
         head = f'storage: git\ncore_version: {testenv.VERSION}\n'
         self.put('workspace.yaml', head + 'owner_validation: off\n')

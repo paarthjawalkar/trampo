@@ -34,6 +34,7 @@ from pathlib import Path, PurePosixPath
 
 import colours
 import event
+import learning
 import run
 import review_check
 import severity
@@ -61,7 +62,7 @@ DECIDED = re.compile(r'^\s*(accept|reject|overrule|correct)\w*\s+([\w.-]+)[\s:.,
 SPOT = re.compile(r'\(([^()\s]+):(\d+)\)\s*$')
 # accepting a finding's risk needs a reason: without one the reply decides nothing
 RISK = re.compile(r'^\s*accept[\s-]+risk\s+([\w.-]+)[\s:.,-]*(.*)', re.I | re.S)
-LABELLED = ('fixed', 'accepted', 'accepted-risk', 'rejected', 'ignored')
+LABELLED = event.LABELLED
 CLASS_MIN = 10
 NEVER_SUPPRESSED = 'security'
 CANDIDATE = re.compile(r'^Status: (.*)\nClass: (.*)\nKind: (.*)\nCounts: (.*)\n', re.M)
@@ -444,7 +445,7 @@ def promote(ws, name, now):
     import review_judge
     events, out = load_events(ws)[0], review_judge.subjects(ws)
     by = {}
-    for e in events:
+    for e in event.settled(events):
         if e.get('ev') == 'finding' and e.get('verdict') in LABELLED and e.get('category') not in (None, '', GAP) and e.get('subject') not in out:
             by.setdefault(e['category'], Counter())[e['verdict']] += 1
     text = memory_text(ws, LESSONS, SEEDS / LESSONS)
@@ -503,7 +504,11 @@ def outcomes(ws, name, cfg, rec, now):
             spot = SPOT.search(text)
             cats[i] = event.category_of(posted.get(spot[0].strip('() ') if spot else '', {}).get('category')
                                         or (KIND_OF_TEXT.match(text) or [None, None])[1])
-            touched.append(label(i, 'posted', rank=severity.RANKS[rank(mine[i])], review=rec['ref'], head=rec.get('head') or None))
+            where = f'{spot[1]}:{spot[2]} ' if spot else ''
+            title = text.split('\n', 1)[-1].split('. ', 1)[0]
+            touched.append(label(i, 'posted', rank=severity.RANKS[rank(mine[i])], review=rec['ref'], head=rec.get('head') or None,
+                                 note=shown(f'{where}{title}', event.NOTE_CAP),
+                                 gap=None if cats[i] == GAP else learning.card_gap(ws, rec.get('items'))))
             earlier = posted.get(spot[0].strip('() ') if spot else '', {}).get('missed')
             if earlier:
                 touched.append(label(i, 'missed', note=earlier))

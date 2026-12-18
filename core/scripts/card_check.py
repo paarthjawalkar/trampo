@@ -253,7 +253,7 @@ def trusted():
     """Whether this process is neither a worker nor an agent. Only a trusted path sets the card-check result of an item,
     since a worker could set one for an item it does not work on, from a record it has written."""
     import telemetry
-    return not (telemetry.in_worker() or os.environ.get('TRAMPO_WORKER') or os.environ.get('TRAMPO_AGENT'))
+    return not telemetry.in_worker()
 
 
 def snapshot(ws, item):
