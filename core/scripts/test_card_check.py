@@ -342,6 +342,18 @@ class Round2(Case):
         self.assertEqual(0, card_check.snapshot_of(self.ws, 'X-1')['code'])
         self.assertEqual('Touches: money', json.loads((self.ws / '.trampo/state/card-check/X-1.json').read_text())['firm'])
 
+    def test_a_state_holding_only_a_snapshot_still_gives_its_firm_reason(self):
+        f = self.ws / '.trampo/state/card-check/X-1.json'
+        f.parent.mkdir(parents=True)
+        f.write_text(json.dumps({'code': 0, 'reasons': [], 'touches': ['money'], 'kind': None, 'at': 'x'}))
+        self.put(record('none'))
+        self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertEqual('Touches: money', json.loads(f.read_text())['firm'])
+
+    def test_the_writer_raises_firm_from_the_snapshot_it_writes(self):
+        card_check.put_state(self.ws, 'X-1', {'code': 0, 'touches': ['none'], 'kind': ['bugfix']})
+        self.assertEqual('bug item', card_check.state_of(self.ws, 'X-1')['firm'])
+
     def test_nothing_is_kept_inside_a_worker_or_an_agent(self):
         from unittest import mock
         self.put(record('money'))

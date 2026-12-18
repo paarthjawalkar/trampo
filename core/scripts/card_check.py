@@ -204,6 +204,11 @@ def snapshot_of(ws, item):
 
 
 def put_state(ws, item, state):
+    """The only writer of an item's state. Whatever it writes, `firm` is raised from the Touches and Kind it holds when it
+    holds none, so a state written with a snapshot cannot lack the reason the snapshot shows."""
+    firm = reason_of(state.get('touches'), state.get('kind'))
+    if not FIRM.fullmatch(str(state.get('firm') or '')) and firm and FIRM.fullmatch(firm):
+        state = {**state, 'firm': firm}
     try:
         f = snapshot_path(ws, item)
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -215,13 +220,16 @@ def put_state(ws, item, state):
 def ratchet(ws, item):
     """The firm mutation reason of the item, which only rises. Every read of the card check, in any context, records the
     firm reason it sees in the item's state when none is kept, and nothing lowers it: the record is a file the worker
-    writes, and lowering Touches or Kind later must not lift a proof. What protects the file is the gate, which refuses
-    the session's own writes to that folder."""
+    writes, and lowering Touches or Kind later must not lift a proof. The reason comes from the kept `firm`, else from the
+    Touches and Kind of a kept snapshot, else from the record. What protects the file is the gate, which refuses the
+    session's own writes to that folder."""
     state = state_of(ws, item)
     if FIRM.fullmatch(str(state.get('firm') or '')):
         return state['firm']
-    got = facts(ws, item)
-    reason = reason_of(*got) if got else None
+    reason = reason_of(state.get('touches'), state.get('kind'))
+    if not (reason and FIRM.fullmatch(reason)):
+        got = facts(ws, item)
+        reason = reason_of(*got) if got else None
     if reason and FIRM.fullmatch(reason):
         put_state(ws, item, {**state, 'firm': reason})
         return reason
@@ -245,12 +253,12 @@ def snapshot(ws, item):
         return kept
     r = _check(ws, item)
     got = facts(ws, item)
-    firm = ratchet(ws, item)
+    ratchet(ws, item)
     snap = {'code': r.code, 'reasons': [g['kind'] for g in r.gaps] or ([r.reason] if r.reason else []),
             'touches': got[0] if got else None, 'kind': got[1] if got else None,
             'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
     if r.code != 2 and trusted():
-        put_state(ws, item, {**state_of(ws, item), **snap, **({'firm': firm} if firm else {})})
+        put_state(ws, item, {**state_of(ws, item), **snap})
     return snap
 
 
