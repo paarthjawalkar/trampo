@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """The review measure: of the items that reached Ready for release in a window, the rounds after the first push, read
 from the runs' phase logs, and the important findings that got past the self review, read from memory/review/findings.md."""
+import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
 import common  # noqa: E402
+import agent  # noqa: E402
 import event  # noqa: E402
 
 SEED = HERE.parent / 'seeds' / 'memory' / 'review' / 'findings.md'
@@ -169,6 +174,149 @@ class Line(unittest.TestCase):
         modules = HERE.parent.parent / 'modules'
         for rel in ('mode-card/seeds/modes/card.md', 'mode-run/templates/brief.md'):
             self.assertIn('its class, its severity', ' '.join((modules / rel).read_text().split()), rel)
+
+
+class Escapes(unittest.TestCase):
+    AT = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    BASE = ''.join(f'line {n} of the file\n' for n in range(1, 21))
+
+    def setUp(self):
+        import learning
+        self.learning = learning
+        self.tmp = tempfile.TemporaryDirectory()
+        self.code = Path(self.tmp.name) / 'code'
+        self.code.mkdir()
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.name', 'Test')
+        self.git('config', 'user.email', 'test@example.invalid')
+        self.put('app.py', self.BASE)
+        self.commit('base', self.AT - timedelta(days=5))
+        self.put('app.py', self.BASE.replace('line 5 of the file', 'total = price * qty + tax_amount'))
+        self.release_commit = self.commit('release', self.AT - timedelta(hours=1))
+        self.ws = testenv.workspace(Path(self.tmp.name) / 'ws', extra=f'repositories:\n  - {self.code}\n')
+        self.items = {}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args, when=None):
+        env = {**os.environ, **({'GIT_AUTHOR_DATE': when.isoformat(), 'GIT_COMMITTER_DATE': when.isoformat()} if when else {})}
+        return subprocess.run(['git', *args], cwd=self.code, capture_output=True, text=True, check=True, env=env).stdout.strip()
+
+    def put(self, rel, text):
+        (self.code / rel).write_text(text)
+
+    def commit(self, why, when):
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', why, when=when)
+        return self.git('rev-parse', 'HEAD')
+
+    def released(self, item='alpha', commit=None, verdict='WATCHING', at=None):
+        """An item the release monitor opened a window for, at AT, whose hand-over record names its commit."""
+        held = agent.kept(self.ws) / 'outward.json'
+        held.parent.mkdir(parents=True, exist_ok=True)
+        self.items[item] = {'commit': commit or self.release_commit, 'review': f'R-{item}'}
+        held.write_text(json.dumps(self.items))
+        common.append(self.ws, 'release-day', {'kind': 'release', 'ev': 'usage', 'refs': [item],
+                                               'usage': {'check': 'release', 'verdict': verdict}}, ts=(at or self.AT).strftime(common.TS))
+
+    def fix(self, days, line='total = price * qty + tax_amount', to='total = price * qty'):
+        text = (self.code / 'app.py').read_text().replace(line, to)
+        self.put('app.py', text)
+        return self.commit('fix', self.AT + timedelta(days=days))
+
+    def record(self, days=20):
+        now = (self.AT + timedelta(days=days)).timestamp()
+        self.learning.record_escapes(self.ws, 'watcher', 'release', now)
+
+    def escapes(self):
+        return [(e['subject'], e['note'], e['refs']) for e in common.load_events(self.ws)[0] if e.get('ev') == 'escape']
+
+    def test_a_failed_watch_is_an_escape_against_the_review_and_the_qa_of_the_change(self):
+        self.released(verdict='WATCHING')
+        self.released(verdict='FAIL')
+        self.record(days=1)
+        self.assertEqual(self.escapes(), [('alpha', 'watch-failed', ['review', 'qa'])])
+
+    def test_a_passing_watch_with_no_fix_is_no_escape(self):
+        self.released(verdict='PASS')
+        self.record()
+        self.assertEqual(self.escapes(), [])
+
+    def test_a_fix_on_day_13_that_touches_a_line_the_release_changed_is_an_escape(self):
+        self.released()
+        self.fix(13)
+        self.record()
+        self.assertEqual(self.escapes(), [('alpha', 'fix-within-14-days', ['review', 'qa'])])
+
+    def test_a_fix_on_day_14_is_still_within_the_window(self):
+        self.released()
+        self.fix(14)
+        self.record()
+        self.assertEqual(len(self.escapes()), 1)
+
+    def test_a_fix_on_day_15_is_no_escape(self):
+        self.released()
+        self.fix(15)
+        self.record()
+        self.assertEqual(self.escapes(), [])
+
+    def test_a_fix_made_before_the_release_went_live_is_no_escape(self):
+        self.released(at=self.AT + timedelta(days=3))
+        self.fix(1)
+        self.record()
+        self.assertEqual(self.escapes(), [])
+
+    def test_a_fix_on_day_13_that_touches_only_other_lines_is_no_escape(self):
+        self.released()
+        self.fix(13, line='line 9 of the file', to='line 9 of the file, reworded')
+        self.record()
+        self.assertEqual(self.escapes(), [])
+
+    def test_a_commit_that_only_adds_lines_beside_the_release_is_no_escape(self):
+        self.released()
+        self.put('app.py', (self.code / 'app.py').read_text() + 'a new last line of the file\n')
+        self.commit('more', self.AT + timedelta(days=2))
+        self.record()
+        self.assertEqual(self.escapes(), [])
+
+    def test_a_line_too_short_to_mean_anything_is_not_a_match(self):
+        self.put('app.py', (self.code / 'app.py').read_text() + '}\n')
+        brace = self.commit('braces', self.AT - timedelta(minutes=30))
+        self.released(commit=brace)
+        self.put('app.py', (self.code / 'app.py').read_text().replace('}\n', ''))
+        self.commit('drop a brace', self.AT + timedelta(days=1))
+        self.record()
+        self.assertEqual(self.escapes(), [])
+
+    def test_an_item_with_no_commit_or_one_no_repository_holds_is_skipped(self):
+        self.released(commit='f' * 40)
+        self.fix(2)
+        self.record()
+        self.assertEqual(self.escapes(), [])
+
+    def test_an_escape_is_recorded_once_however_often_the_tick_runs(self):
+        self.released()
+        self.fix(2)
+        for _ in range(3):
+            self.record()
+        self.assertEqual(len(self.escapes()), 1)
+
+    def test_the_report_gives_the_escape_rate_per_stage_with_its_n(self):
+        for item in ('alpha', 'beta', 'gamma', 'delta'):
+            self.released(item=item)
+        self.released(item='beta', verdict='FAIL')
+        self.record(days=1)
+        line = next(l for l in event.report(self.ws, '2026-11-25', '2026-12-10') if l.startswith('escapes'))
+        self.assertEqual(line, 'escapes of released changes: review 1 of 4 (25%), QA 1 of 4 (25%), n=4')
+
+    def test_the_report_counts_the_releases_of_the_window_only(self):
+        self.released(item='alpha')
+        self.released(item='old', at=self.AT - timedelta(days=60))
+        self.released(item='old', verdict='FAIL', at=self.AT - timedelta(days=60))
+        self.record(days=1)
+        line = next(l for l in event.report(self.ws, '2026-11-25', '2026-12-10') if l.startswith('escapes'))
+        self.assertIn('review 0 of 1 (0%)', line)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Measures a team can trust: the label check, escapes and the card-or-build split of a finding.
+
+  learning.py WORKSPACE due             say whether the label check is due; changes nothing
+  learning.py WORKSPACE labels          show 10 inferred labels at random, one at a time, for a person to confirm or correct
+  learning.py WORKSPACE labels --anyway the same before it is due
+
+The label check is for a person at a keyboard: an agent's tick and a session start only say it is due.
+"""
+import argparse
+import os
+import random
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+
+import common
+import event
+
+CADENCES = {'daily': 1, 'weekly': 7, 'monthly': 30, 'ad hoc': None}
+DRAW, WINDOW_DAYS = 10, 28
+CORRECTED = 'corrected in the label check'
+WHAT_HAPPENED = {'fixed': 'a later head changed the cited line', 'accepted': 'a person accepted it or marked it resolved',
+                 'accepted-risk': 'a person accepted the risk', 'rejected': 'a person rejected it',
+                 'ignored': 'the change closed and nobody answered it'}
+FIX_DAYS, SCAN_DAYS, MEANINGFUL = 14, 30, 4
+COMMIT = re.compile(r'[0-9a-f]{7,64}')
+
+
+def named(cfg):
+    return str(cfg.get('label_check')).strip().lower().replace('-', ' ') if 'label_check' in cfg else 'weekly'
+
+
+def problem(cfg):
+    """Why workspace.yaml's label_check cannot be read, or None."""
+    if named(cfg) not in CADENCES:
+        return 'label_check: in workspace.yaml is daily, weekly, monthly or ad hoc: a person sets it'
+
+
+def epoch(ts):
+    try:
+        return datetime.strptime(str(ts), common.TS).replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def last_checked(events):
+    times = [epoch(e.get('ts')) for e in events if e.get('ev') == 'labelcheck']
+    return max(times) if times else None
+
+
+def due(ws, now):
+    days = CADENCES.get(named(common.config(ws)))
+    if days is None:
+        return False
+    last = last_checked(common.load_events(ws)[0])
+    return last is None or now - last >= days * 86400
+
+
+def day(now, back=0):
+    return (datetime.fromtimestamp(now, timezone.utc) - timedelta(days=back)).strftime('%Y-%m-%d')
+
+
+def draw(ws, since, until, rng, count=DRAW):
+    """Up to `count` inferred labels of the window, drawn at random, that no person has checked yet. Each is the finding's
+    settled label, with `where`: what the finding said and the line it cites, as the review agent kept it."""
+    events = common.load_events(ws)[0]
+    checked = {tuple(e['refs']) for e in events if e.get('ev') == 'labelcheck' and e.get('refs')}
+    where = {tuple(e['refs']): e['note'] for e in events if event.measured(e) and e.get('verdict') == 'posted' and e.get('refs')
+             and e.get('note')}
+    pool = [{**e, 'where': where.get(tuple(e['refs']), e.get('note') if e.get('note') != CORRECTED else '')}
+            for e in event.settled(events)
+            if event.label_key(e) and event.in_window(e, since, until) and tuple(e['refs']) not in checked]
+    return rng.sample(pool, min(count, len(pool)))
+
+
+def due_notice(ws, now):
+    """The sentence a session start or a tick says when the check is due and there is a label to check, else None."""
+    if not due(ws, now) or not draw(ws, day(now, WINDOW_DAYS), None, random.Random(0), 1):
+        return None
+    return (f"the label check is due ({named(common.config(ws))}): a person runs `python3 -B core/scripts/learning.py . labels` "
+            'and confirms or corrects the inferred labels it shows. Nothing runs it for them.')
+
+
+def shown_label(e):
+    return (f"{e['refs'][0]} ({e.get('rank') or 'no rank'}, {e.get('category') or 'no class'})\n"
+            f"  finding: {e.get('where') or 'not kept for this one'}\n"
+            f"  inferred outcome: {e['verdict']} ({WHAT_HAPPENED[e['verdict']]})\n"
+            f"  enter if it is right, or the right outcome ({', '.join(event.LABELLED)}): ")
+
+
+def run_check(ws, now, ask, rng=None, since=None, until=None, count=DRAW):
+    """Show each drawn label to `ask`, write a correction as the finding's new outcome and every answer as a check line.
+    Refused to a worker: only a person's answer is a check."""
+    import telemetry
+    if telemetry.in_worker():
+        sys.exit('the label check is a person\'s: an agent or a worker never answers it')
+    rng, since = rng or random.Random(), since or day(now, WINDOW_DAYS)
+    drawn = draw(ws, since, until, rng, count)
+    if not drawn:
+        return 'no inferred label to check in this window'
+    import agent
+    stamp = datetime.fromtimestamp(now, timezone.utc).strftime('%Y%m%dT%H%M%S')
+    sid = f'label-check-{stamp}'
+    event.emit(ws, event.emit_args(sid=sid, kind='review', ev='start', subject='label-check'))
+    matched = done = 0
+    try:
+        for e in drawn:
+            while True:
+                answer = ask(shown_label(e)).strip().lower()
+                if answer in ('', *event.LABELLED):
+                    break
+            right = answer in ('', e['verdict'])
+            if not right:
+                event.write_finding(ws, sid, verdict=answer, subject=e.get('subject'), refs=e['refs'], rank=e.get('rank'),
+                                    note=CORRECTED, category=e.get('category'))
+            event.write_label_check(ws, sid, e.get('subject'), e['refs'][0], e['verdict'], right)
+            matched, done = matched + right, done + 1
+    except EOFError:
+        pass
+    event.emit(ws, event.emit_args(sid=sid, kind='review', ev='end', outcome='done',
+                                   goal_met=f'{done} of {len(drawn)} drawn labels checked by a person'))
+    return f'labels checked: {done}, matched {matched}, corrected {done - matched}'
+
+
+def lines_of(diff):
+    """({(path, line key)} of the lines a diff adds, {(path, line key)} of the lines it removes). A line too short to mean
+    anything, a brace or a blank, is left out."""
+    import review_agent
+    added, removed, old, new, hunk = set(), set(), None, None, False
+    for line in diff.splitlines():
+        if line.startswith('diff --git '):
+            hunk = False
+        elif hunk and line[:1] in '+-':
+            text = line[1:]
+            if len(re.sub(r'\W', '', text)) >= MEANINGFUL:
+                (added if line[0] == '+' else removed).add((new if line[0] == '+' else old, review_agent.line_key(text)))
+        elif line.startswith('@@'):
+            hunk = True
+        elif line.startswith('--- '):
+            old = line[4:].split('\t')[0].removeprefix('a/')
+        elif line.startswith('+++ '):
+            new = line[4:].split('\t')[0].removeprefix('b/')
+    return added, removed
+
+
+def touched(release_diff, fix_diff):
+    """Whether the fix removes or rewrites a line the release added."""
+    return bool(lines_of(release_diff)[0] & lines_of(fix_diff)[1])
+
+
+def fix_within(ws, commit, at):
+    """Whether a commit made within FIX_DAYS of `at` touches lines the release commit changed, read from the git history
+    of the repository the team lists that holds the commit."""
+    for repo in (r for r in common.listed(common.config(ws), 'repositories') if os.path.isabs(r) and os.path.isdir(r)):
+        if not common.git(repo, 'cat-file', '-e', f'{commit}^{{commit}}')[0]:
+            continue
+        ok, release = common.git(repo, 'diff', '-U0', '--no-color', f'{commit}^', commit)
+        found, log = common.git(repo, 'log', '--no-merges', '--format=%H %ct', f'{commit}..HEAD')
+        for sha, when in (l.split() for l in log.splitlines() if ok and found):
+            if at <= int(when) <= at + FIX_DAYS * 86400 and touched(release, common.git(repo, 'show', '-U0', '--no-color',
+                                                                                         '--format=', sha)[1]):
+                return True
+        return False
+    return False
+
+
+def record_escapes(ws, name, kind, now):
+    """Write an escape against the review and the QA of each released change whose watch failed, or that a commit made within
+    14 days of its release fixed on lines it changed. Once per change. Never raises: the release tick does not wait on it."""
+    try:
+        import agent
+        import outward
+        events = common.load_events(ws)[0]
+        have = {e.get('subject') for e in events if e.get('ev') == 'escape'}
+        failed = {e['refs'][0] for e in events if e.get('ev') == 'usage' and e.get('refs') and isinstance(e.get('usage'), dict)
+                  and e['usage'].get('check') == 'release' and e['usage'].get('verdict') == 'FAIL'}
+        try:
+            held = outward.progress(ws)[1]
+        except outward.Unread:
+            held = {}
+        day_sid = []
+
+        def write(item, why):
+            day_sid[:] = day_sid or [agent.day_ledger(ws, name, kind, now)]
+            event.write_escape(ws, day_sid[0], kind, item, why)
+            have.add(item)
+
+        for item in sorted(failed - have):
+            write(item, 'watch-failed')
+        for item, ts in event.release_times(events).items():
+            commit = (held.get(item) or {}).get('commit') if isinstance(held.get(item), dict) else None
+            if item in have or now - epoch(ts) > SCAN_DAYS * 86400 or not COMMIT.fullmatch(str(commit)):
+                continue
+            if fix_within(ws, commit, epoch(ts)):
+                write(item, 'fix-within-14-days')
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def card_gap(ws, items):
+    """criterion-gap when a card of the items had gaps in its card check, build-miss when every card passed it, None when no item
+    has a card record to read: the criteria the check reads were missing, or they were there and the build missed it."""
+    import card_check
+    codes = {card_check.check(ws, i).code for i in items or ()}
+    return 'criterion-gap' if 1 in codes else 'build-miss' if codes == {0} else None
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog='learning.py', description=__doc__.split('\n\n')[0])
+    p.add_argument('ws')
+    p.add_argument('verb', choices=('due', 'labels'))
+    p.add_argument('--anyway', action='store_true')
+    p.add_argument('--since')
+    a = p.parse_args(argv)
+    now = datetime.now(timezone.utc).timestamp()
+    if a.verb == 'due':
+        print(due_notice(a.ws, now) or 'the label check is not due')
+        return 0
+    if not (due(a.ws, now) or a.anyway or named(common.config(a.ws)) == 'ad hoc'):
+        print('the label check is not due; --anyway runs it now')
+        return 0
+    if not sys.stdin.isatty():
+        print('the label check needs a person at the keyboard to answer')
+        return 2
+    print(run_check(a.ws, now, input, since=a.since))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

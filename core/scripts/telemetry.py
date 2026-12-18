@@ -4,6 +4,8 @@
   telemetry.py WORKSPACE status    telemetry: off, or on with the endpoint and the last week sent
   telemetry.py WORKSPACE preview   print exactly the next export; sends nothing
   telemetry.py WORKSPACE export    send it now, if telemetry is on and this week's export has not gone
+  telemetry.py WORKSPACE share     write the anonymous measures export to reports/telemetry-sent/ and print it with a prefilled
+                                   issue link for the public repository; a person reads it and submits it by hand
   telemetry.py WORKSPACE off       stop sending on this machine at once, delete what waits and reset the team id
 
 Off unless workspace.yaml names `telemetry: endpoint:`, and off whenever TRAMPO_TELEMETRY=0 or DO_NOT_TRACK is set.
@@ -14,15 +16,18 @@ import json
 import os
 import re
 import secrets
+import statistics
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import common
 import event
+import learning
 import reader
 
 OFF_VARS = ('TRAMPO_TELEMETRY', 'DO_NOT_TRACK')
@@ -58,6 +63,14 @@ FAULT_CLASSES = (
     ('agent', r'^agent kind'),
     ('part', r'\bpart\b'),
 )
+SHARE_DAYS, SHARE_MIN, CHECK_MIN = 28, event.KNOWN_MIN, 10
+SHARE_FIELDS = ('trampo_version', 'window_days', 'precision_band', 'ignored_share_band', 'label_agreement_band', 'qa_verdicts',
+                'gate_refusals', 'escapes', 'review_rounds', 'review_minutes_median', 'review_cost_median')
+SHARE_HOOKS = ('gate', 'sync-gate', 'needs-you', 'session-sync', 'prepush', 'worker-guard', 'secret-read', 'agent-launch',
+               'push-check')
+QA_WORDS = (*event.VERDICTS, 'SKIPPED')
+ISSUES = 'https://github.com/trampo-framework/trampo/issues/new'
+QA_DATE = re.compile(r', (\d{4}-\d{2}-\d{2}) ')
 FAULT_CLASS_NAMES = (*(c for c, _ in FAULT_CLASSES), 'other')
 WEEK_FILE = re.compile(r'\d{4}-W\d{2}\.json')
 OFF_SAID = 'Telemetry is off. Nothing more will be sent.'
@@ -295,6 +308,91 @@ def preview(ws, now=None):
     return text
 
 
+def band(good, total, least):
+    """A share as a band of 10 points, never the count behind it, or `too-few` below `least` findings."""
+    if total < least:
+        return 'too-few'
+    low = min(100 * good // total // 10 * 10, 90)
+    return f'{low}-{low + 9}' if low < 90 else '90-100'
+
+
+def qa_verdicts(ws, since, until):
+    got = dict.fromkeys(QA_WORDS, 0)
+    for f in sorted((Path(ws) / 'sessions').glob('*/qa-report.md'))[:500]:
+        if f.is_symlink() or not f.is_file():
+            continue
+        span, _, line = event.qa_last_pass(f.read_text(encoding='utf-8', errors='replace'))
+        when = QA_DATE.search(span or '')
+        word = line if line in event.VERDICTS else 'SKIPPED' if (line or '').startswith('SKIPPED') else None
+        if word and when and since <= when[1] < until:
+            got[word] += 1
+    return got
+
+
+def refusals(ws, since, until):
+    got = {}
+    try:
+        rows = (common.state_dir(ws) / 'hook-log.jsonl').read_text(encoding='utf-8').splitlines()
+    except OSError:
+        rows = []
+    for line in rows:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get('would_block') is True and since <= str(row.get('ts', ''))[:10] < until:
+            name = allowed(row.get('hook'), SHARE_HOOKS)
+            got[name] = got.get(name, 0) + 1
+    return got
+
+
+def median_of(values, step):
+    return round(statistics.median(values) / step) * step if values else None
+
+
+def share_doc(ws, now):
+    """The anonymous export: bands and counts keyed by fixed lists, never a subject, name, path or word of a person's."""
+    since, until = learning.day(now, SHARE_DAYS), learning.day(now, -1)
+    events = common.load_events(ws)[0]
+    good, known = event.precision(events, since, until)
+    got = event.labelled_counts(events, since, until)
+    checks = [e for e in events if e.get('ev') == 'labelcheck' and event.in_window(e, since, until)]
+    released = {i for i, ts in event.release_times(events).items() if event.in_window({'ts': ts}, since, until)}
+    escaped = [e for e in events if e.get('ev') == 'escape' and e.get('subject') in released]
+    rounds = event.review_rounds(ws, since, until)[0]
+    usage = [e['usage'] for e in events if e.get('ev') == 'usage' and e.get('kind') == 'review' and isinstance(e.get('usage'), dict)
+             and event.in_window(e, since, until)]
+    numbers = lambda key: [u[key] for u in usage if isinstance(u.get(key), (int, float)) and not isinstance(u.get(key), bool)]
+    return {'trampo_version': common.core_version(), 'window_days': SHARE_DAYS,
+            'precision_band': band(good, known, SHARE_MIN),
+            'ignored_share_band': band(got['ignored'], sum(got.values()), SHARE_MIN),
+            'label_agreement_band': band(sum(e.get('outcome') == 'matched' for e in checks), len(checks), CHECK_MIN) if checks else 'none',
+            'qa_verdicts': qa_verdicts(ws, since, until), 'gate_refusals': refusals(ws, since, until),
+            'escapes': {'released': len(released), **{s: len({e['subject'] for e in escaped if s in (e.get('refs') or [])})
+                                                       for s in event.ESCAPE_STAGES}},
+            'review_rounds': {'median': statistics.median(rounds.values()), 'most': max(rounds.values())} if rounds else None,
+            'review_minutes_median': median_of(numbers('minutes'), 5), 'review_cost_median': median_of(numbers('cost'), 0.1)}
+
+
+def share(ws, now=None):
+    """(text, exit code). Writes the export under reports/telemetry-sent/ and says how to submit it; makes no network call.
+    Nothing is written when telemetry is off, and a worker never runs it."""
+    now = now or time.time()
+    if in_worker():
+        return 'The share command is a person\'s: it is not run from a worker or an agent.', 1
+    if not endpoint(ws):
+        return 'Telemetry is off, so there is nothing to share and nothing was written.', 1
+    text = json.dumps(share_doc(ws, now), indent=2)
+    path = sent_dir(ws) / f"share-{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%d}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text + '\n', encoding='utf-8')
+    body = f'Anonymous Trampo measures, written by `telemetry.py . share`.\n\n```json\n{text}\n```\n'
+    link = f"{ISSUES}?{urllib.parse.urlencode({'title': 'Measures export', 'body': body}, quote_via=urllib.parse.quote)}"
+    return (f'{text}\n\nWritten to {path.relative_to(ws)}. Read all of it above. Nothing has been sent, and nothing is sent '
+            f'unless you submit it yourself.\n\nTo share it, open this link and submit the issue:\n{link}\n\n'
+            f'Or paste this text into a new issue at {ISSUES}:\n{body}'), 0
+
+
 def off(ws):
     marker(ws).parent.mkdir(parents=True, exist_ok=True)
     marker(ws).write_text('', encoding='utf-8')
@@ -305,12 +403,13 @@ def off(ws):
 
 def main(argv, now=None):
     verbs = {'status': status, 'off': off, 'preview': lambda ws: preview(ws, now),
-             'export': lambda ws: after(ws, now) or status(ws)}
+             'export': lambda ws: after(ws, now) or status(ws), 'share': lambda ws: share(ws, now)}
     if len(argv) != 2 or argv[1] not in verbs or not Path(argv[0]).is_dir():
         print(__doc__)
         return 2
-    print(verbs[argv[1]](Path(argv[0]).resolve()))
-    return 0
+    said = verbs[argv[1]](Path(argv[0]).resolve())
+    print(said[0] if isinstance(said, tuple) else said)
+    return said[1] if isinstance(said, tuple) else 0
 
 
 if __name__ == '__main__':

@@ -46,7 +46,9 @@ OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", '
               'finding': 'the review agent, from what it posted and what people said of it (review_agent.py)',
               'promoted': 'the review agent, on the day its daily pass first reads a candidate as accepted (review_agent.py)',
               'replay': 'the review agent, when a person has it replay the held-out set (review_judge.py)',
-              'judged': 'the review agent, when a person has it judge a reviewer change (review_judge.py)'}
+              'judged': 'the review agent, when a person has it judge a reviewer change (review_judge.py)',
+              'escape': 'the release monitor, from a failed release watch or a fix within 14 days of a release (learning.py)',
+              'labelcheck': 'the label check, when a person confirms or corrects an inferred label (learning.py)'}
 # `untagged` is what the prompt hook writes before the close gives a touch its cause
 CAUSES = ('criteria', 'direction', 'verification', 'tooling', 'collision', 'approval-gate', 'prompt', 'intake', 'other', 'untagged')
 ASKS = ('grant', 'secret', 'access', 'direction', 'scope', 'environment', 'reviewer', 'ci')
@@ -63,6 +65,11 @@ SEVERITIES = ('safety', 'quality', 'velocity')
 # closed, or a change the agent could not review. fixed: a later head changed the lines it cites. missed: first posted on
 # lines unchanged since a head the review had already been reported at
 FINDING_VERDICTS = ('posted', 'accepted', 'accepted-risk', 'fixed', 'rejected', 'ignored', 'missed', 'not-reviewed')
+LABELLED = ('fixed', 'accepted', 'accepted-risk', 'rejected', 'ignored')
+# who missed a finding that proved real: the card's criteria did not cover it, or they did and the build missed it
+GAPS = ('criterion-gap', 'build-miss')
+ESCAPE_STAGES = ('review', 'qa')
+ESCAPE_WHYS = ('watch-failed', 'fix-within-14-days')
 NOTE_CAP, SUBTAG_CAP = 140, 40
 CATEGORY = re.compile(r'[a-z0-9][a-z0-9_.-]{0,39}')
 FORMS = ('check', 'standard', 'suppression')
@@ -180,7 +187,7 @@ def category_of(value):
     return word if CATEGORY.fullmatch(word) else None
 
 
-def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=None, category=None, review=None, head=None):
+def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=None, category=None, review=None, head=None, gap=None):
     """The one place a finding line is written, as OWN_WRITER says. A verdict, rank or note the scales do not hold is refused
     with ValueError, the way the command line would have refused it."""
     if verdict not in FINDING_VERDICTS:
@@ -191,8 +198,24 @@ def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=Non
         raise ValueError(f'a note is at most {NOTE_CAP} characters, got {len(note)}')
     if category is not None and category_of(category) != category:
         raise ValueError(f'a finding category is a lower-case word of at most 40 characters, got {category!r}')
+    if gap is not None and gap not in GAPS:
+        raise ValueError(f'a finding gap is one of {", ".join(GAPS)}, got {gap!r}')
     return append(ws, sid, {'kind': 'review', 'ev': 'finding', 'subject': subject, 'verdict': verdict, 'refs': refs, 'rank': rank,
-                            'note': note, 'category': category, 'review': review, 'head': head, 'who': identity(ws) or None})
+                            'note': note, 'category': category, 'review': review, 'head': head, 'gap': gap, 'who': identity(ws) or None})
+
+
+def write_escape(ws, sid, kind, item, why):
+    """The one place an escape line is written: a change that shipped and failed its watch or was fixed soon after, against the
+    stages that let it through."""
+    if why not in ESCAPE_WHYS:
+        raise ValueError(f'an escape is one of {", ".join(ESCAPE_WHYS)}, got {why!r}')
+    return append(ws, sid, {'kind': kind, 'ev': 'escape', 'subject': item, 'note': why, 'refs': list(ESCAPE_STAGES)})
+
+
+def write_label_check(ws, sid, subject, ref, shown_verdict, matched):
+    """The one place a label-check line is written: one inferred label a person saw, and whether they agreed."""
+    return append(ws, sid, {'kind': 'review', 'ev': 'labelcheck', 'subject': subject, 'refs': [ref], 'verdict': shown_verdict,
+                            'outcome': 'matched' if matched else 'corrected', 'who': identity(ws) or None})
 
 
 def write_promoted(ws, sid, category, form):
@@ -775,16 +798,22 @@ def escapes(ws, items):
     return got, unknown
 
 
-def review_line(ws, since=None, until=None):
-    """The review measure, per item that reached Ready for release in the window, counted once at its last such move there:
-    the rounds after its first push up to that move, across every run that holds it, and its important escapes."""
+def review_rounds(ws, since=None, until=None):
+    """({item: rounds after its first push up to its last move to Ready for release in the window}, phase logs left out)."""
     rounds, (all_moves, out) = {}, item_moves(ws)
-    left = (f'; {out} phase logs left out: each folder holds a run ledger and is also named as an item, so a worker may have '
-            'written it') if out else ''
     for item, moves in all_moves.items():
         reached = [at for at, to in moves if to == 'Ready for release' and in_window({'ts': at}, since, until)]
         if reached:
             rounds[item] = max(pushes([m for m in moves if m[0] <= reached[-1]]) - 1, 0)
+    return rounds, out
+
+
+def review_line(ws, since=None, until=None):
+    """The review measure, per item that reached Ready for release in the window, counted once at its last such move there:
+    the rounds after its first push up to that move, across every run that holds it, and its important escapes."""
+    rounds, out = review_rounds(ws, since, until)
+    left = (f'; {out} phase logs left out: each folder holds a run ledger and is also named as an item, so a worker may have '
+            'written it') if out else ''
     if not rounds:
         return 'review: none in this window' + left
     got, unknown = escapes(ws, rounds)
@@ -799,11 +828,49 @@ PRECISE = ('fixed', 'accepted', 'accepted-risk')
 KNOWN_MIN, BAND_WINDOWS = 20, 4
 
 
+def label_key(e):
+    return (e.get('subject'), tuple(e['refs'])) if measured(e) and e.get('verdict') in LABELLED and e.get('refs') else None
+
+
+def settled(events):
+    """The events with each finding's labels folded into one: the latest label's verdict, at the time of the first, and the
+    gap tag any of the finding's lines carries on a finding that proved real. A correction replaces the label before it."""
+    first, last, tags = {}, {}, {}
+    for e in events:
+        k = label_key(e)
+        if k:
+            first.setdefault(k, e)
+            last[k] = e
+        elif measured(e) and e.get('refs') and e.get('gap') in GAPS:
+            tags[(e.get('subject'), tuple(e['refs']))] = e['gap']
+    out = []
+    for e in events:
+        k = label_key(e)
+        if not k:
+            out.append(e)
+        elif e is first[k]:
+            tag = tags.get(k) or last[k].get('gap')
+            out.append({**last[k], 'ts': first[k].get('ts'), 'gap': tag if last[k]['verdict'] in PRECISE and tag in GAPS else None})
+    return out
+
+
+def labelled_counts(events, since, until):
+    return Counter(e.get('verdict') for e in settled(events)
+                   if measured(e) and e.get('verdict') in LABELLED and in_window(e, since, until))
+
+
 def precision(events, since, until):
     """(findings fixed or accepted, findings with a known outcome) in the window; an ignored finding is in neither."""
-    got = Counter(e.get('verdict') for e in events if measured(e) and in_window(e, since, until))
+    got = labelled_counts(events, since, until)
     good = sum(got[v] for v in PRECISE)
     return good, good + got['rejected']
+
+
+def ignored_text(events, since, until):
+    """The share of the window's labelled findings that were ignored, beside precision, which leaves them out."""
+    got = labelled_counts(events, since, until)
+    total = sum(got.values())
+    return f"ignored {round(100 * got['ignored'] / total)}% ({got['ignored']} of {total} labelled)" if total else 'ignored: none labelled'
 
 
 def precision_text(events, since, until):
@@ -823,6 +890,44 @@ def precision_text(events, since, until):
     if not rates:
         return text + f', no window before it has {KNOWN_MIN} findings of known outcome'
     return text + f', the {BAND_WINDOWS} windows before it: lowest {round(min(rates))}% and highest {round(max(rates))}%'
+
+
+def label_check_line(everything, since, until):
+    """How many inferred labels a person checked in the window, and how many they confirmed; None when none were."""
+    checked = [e for e in everything if e.get('ev') == 'labelcheck' and in_window(e, since, until)]
+    if not checked:
+        return None
+    return f"labels checked: {len(checked)}, matched {sum(e.get('outcome') == 'matched' for e in checked)}"
+
+
+def release_times(everything):
+    """{item: when its release watch first wrote a verdict}: the change was live from then."""
+    got = {}
+    for e in everything:
+        u = e.get('usage')
+        if e.get('ev') == 'usage' and isinstance(u, dict) and u.get('check') == 'release' and e.get('refs'):
+            got.setdefault(e['refs'][0], e.get('ts', ''))
+    return got
+
+
+def escape_line(everything, since, until):
+    """Per stage, the released changes of the window that escaped it, out of those released; None when none were released."""
+    released = {i for i, ts in release_times(everything).items() if in_window({'ts': ts}, since, until)}
+    if not released:
+        return None
+    escapes = [e for e in everything if e.get('ev') == 'escape' and e.get('subject') in released]
+    names = {'review': 'review', 'qa': 'QA'}
+    parts = []
+    for stage in ESCAPE_STAGES:
+        n = len({e['subject'] for e in escapes if stage in (e.get('refs') or [])})
+        parts.append(f'{names[stage]} {n} of {len(released)} ({round(100 * n / len(released))}%)')
+    return f"escapes of released changes: {', '.join(parts)}, n={len(released)}"
+
+
+def gap_line(everything, since, until):
+    """Of the window's findings that proved real, how many the card's criteria did not cover and how many the build missed."""
+    got = Counter(e.get('gap') for e in settled(everything) if measured(e) and e.get('verdict') in LABELLED and in_window(e, since, until) and e.get('gap') in GAPS)
+    return ('review findings missed by: ' + ', '.join(f'{g} {got[g]}' for g in GAPS)) if got else None
 
 
 def report(ws, since=None, until=None):
@@ -853,12 +958,12 @@ def report(ws, since=None, until=None):
                 f"  outcomes: {fmt(Counter(e['outcome'] for e in mine if e.get('ev') == 'end' and e.get('outcome')))}"]
     repeats = [f"  {fp}: {len(sids)} sessions ({', '.join(sorted(map(str, sids)))})"
                for fp, sids in sorted(failure_classes(events).items()) if len(sids) > 1]
-    verdicts = Counter(e.get('verdict') for e in events if measured(e))
+    verdicts = Counter(e.get('verdict') for e in settled(everything) if measured(e) and in_window(e, since, until))
     if verdicts:
         decided = verdicts['accepted'] + verdicts['rejected']
         out.append(f"review findings: posted {verdicts['posted']}, accepted {verdicts['accepted']}, rejected {verdicts['rejected']}, "
                    f"ignored {verdicts['ignored']}, not reviewed {verdicts['not-reviewed']}; people accepted {verdicts['accepted']} of the {decided} they decided; "
-                   f"{precision_text(everything, since, until)}; missed {verdicts['missed']}")
+                   f"{precision_text(everything, since, until)}; {ignored_text(everything, since, until)}; missed {verdicts['missed']}")
     moved = {f: {e.get('subject') for e in events if e.get('ev') == 'promoted' and e.get('note') == f} for f in FORMS}
     if verdicts or any(moved.values()):
         out.append(f"review classes moved: accepted as checks {len(moved['check'])}, as standards {len(moved['standard'])}, "
@@ -867,6 +972,8 @@ def report(ws, since=None, until=None):
                      if measured(e) and e.get('verdict') == 'posted' and 'rank' in e)
     if ranked:
         out.append('review findings posted by rank: ' + ', '.join(f'{r} {ranked[r]}' for r in severity.RANKS))
+    out += [l for l in (gap_line(everything, since, until), label_check_line(everything, since, until),
+                        escape_line(everything, since, until)) if l]
     if repeats:
         out += [f'repeats, one failure class in more than one session ({DATA}):', *repeats]
     lines = [green_line(everything, since, until), review_line(ws, since, until)]
@@ -1012,6 +1119,10 @@ def main(argv=None):
         if not a.subject:
             sys.exit('open needs --subject')
         print(open_session(a.ws, a))
+        import learning
+        due = learning.due_notice(a.ws, time.time())
+        if due:
+            print(due)
     elif a.cmd == 'close':
         if a.park == bool(a.outcome):
             sys.exit('close takes --outcome <outcome>, or --park --cause <what it waits on>, never both')

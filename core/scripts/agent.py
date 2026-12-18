@@ -77,6 +77,7 @@ import common
 import event
 import hours
 import ids
+import learning
 import mask
 import outward
 import prepush
@@ -1910,6 +1911,7 @@ def release(ws, name, now=None, dry=False):
         return 'dry-run', notes
     mark(ws, name, 'watching', json.dumps(watching))
     mark(ws, name, 'seen', json.dumps(seen))
+    learning.record_escapes(ws, name, cfg['kind'], now)
     records = sorted((Path(ws) / 'sessions' / 'release-monitor').glob('*.md'))
     said = share(ws, name, now, records)
     return finish(ws, name, 'told' if notes else 'quiet', notes + said)

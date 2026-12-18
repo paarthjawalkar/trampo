@@ -371,6 +371,8 @@ def check(ws, rebuild=False):
         warns.append(f"timezone: {shown(cfg['timezone'], 60)} in workspace.yaml is not an IANA zone, such as Europe/Paris: a "
                      'person sets it, and the times people read are wrong until then')
     fails += [p for p in dict.fromkeys(hours.problem(cfg, k) for k in ('people_hours', 'agent_hours', 'release_days')) if p]
+    import learning
+    fails += [p for p in [learning.problem(cfg)] if p]
     for key in ('gates', 'approvers'):
         if cfg.get(key) is not None and not isinstance(cfg[key], list):
             fails.append(f'{key}: in workspace.yaml must be a list, one "- item" per line; a person fixes it')

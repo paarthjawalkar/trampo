@@ -26,6 +26,11 @@ agent_hours: same
 # given outside them is warned of on the item and in the notice, and the release waits for a signature inside them.
 release_days: always
 
+# How often a person is shown 10 inferred review labels, chosen at random, to confirm or correct: daily, weekly, monthly or
+# ad hoc. A new team with few findings starts on ad hoc. A tick or a session start only says it is due; a person runs it
+# (`learning.py . labels`), and the report prints how many labels matched.
+label_check: weekly
+
 # Who may approve a gated action. One owner lists one name. On git the name is the person's git user name.
 approvers: []
 

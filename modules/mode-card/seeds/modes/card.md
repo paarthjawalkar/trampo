@@ -25,6 +25,8 @@ once `sessions/<item>/outward.md` says it is yours, and hand it over again after
 2. Read the most recent `sessions/*/session.md` for the same repository: its interaction log holds the last card's
    conventions nobody has promoted yet. Read the last few sessions' touches by cause (`event.py report`): the dominant
    cause is what this run must improve.
+   When opening the session prints "the label check is due", tell the person: they run `learning.py . labels` and
+   confirm or correct 10 inferred review labels. It is theirs to answer, so a worker or an agent never runs it.
 3. Read the card: `slot.py . tracker read <card>`.
 4. **Claim the card when this run will build it**: `slot.py . tracker claim <card>`, unless someone else already holds
    it; then say whose it is and change nothing. Read back the row the claim prints: you as the assignee, the current
