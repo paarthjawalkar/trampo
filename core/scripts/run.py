@@ -53,7 +53,7 @@ import card_check
 import claims
 import common
 import outward
-from untrusted import shown, walked
+from untrusted import held_text, shown, walked
 
 LADDER = ('Intake', 'Coding', 'Local checks', 'Review request', 'Waiting build', 'Reading build', 'Waiting review',
           'Triaging findings', 'Deploy to test', 'Waiting test deploy', 'Test checks', 'Evidence on item', 'Ready',
@@ -100,6 +100,56 @@ def cell(value):
     return ' '.join(str(value).replace('|', '/').split())
 
 
+def ledger_of(text):
+    """{item: its cells} of the rows of a run ledger's text."""
+    rows = {}
+    for line in text.splitlines():
+        c = [x.strip() for x in line.strip().strip('|').split('|')]
+        if line.startswith('| ') and len(c) == 7 and c[0] not in ('item', '---'):
+            rows[c[0]] = dict(zip(LEDGER_CELLS, c[1:]))
+    return rows
+
+
+def trusted_runs(ws, hand=None, read=None):
+    """(the runs whose ledgers may be read, the folders in conflict, the agents whose holds could not be read). A worker
+    may write anything in sessions/<item>/, run-ledger.md included, so a ledger decides nothing about any folder but its own
+    rows. Only records no worker can write say that a folder is an item and not a run: the hand-over record `hand`
+    (outward.json) and every agent's holds (agent.holds); a folder they name is never read as a run. A folder that holds a
+    ledger and is named as an item by any ledger or by those records is in conflict: it is told, and a caller that links
+    from ledgers still reads it (so a conflict can only add items), while one that counts moves leaves it out. An agent whose
+    state cannot be read bars nothing and is listed. `read(name)` gives a ledger's text, without following a link."""
+    import agent
+    if hand is None:
+        import outward
+        try:
+            hand = outward.progress(ws)[1]
+        except outward.Unread:
+            hand = {}
+    recorded, damaged = {str(i).casefold() for i in hand}, []
+    for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
+        try:
+            recorded |= {str(u).casefold() for u in agent.holds(ws, f.stem)}
+        except agent.Damaged:
+            damaged.append(f.stem)
+    runs = []
+    for f in sorted((Path(ws) / 'sessions').glob('*/run-ledger.md')):
+        try:
+            runs.append(Run(ws, f.parent.name))
+        except Refused:
+            continue
+    text = read or (lambda name: held_text(ws, ('sessions', name, 'run-ledger.md'))[0] or '')
+    named = {r.name: {i.casefold() for i in ledger_of(text(r.name))} for r in runs}
+    by_ledger = lambda r: any(r.name.casefold() in named[o.name] for o in runs if o is not r)
+    conflicts = sorted(r.name for r in runs if r.name.casefold() in recorded or by_ledger(r))
+    return [r for r in runs if r.name.casefold() not in recorded], conflicts, damaged
+
+
+def held_moves(ws, name):
+    """[(at, item, from, to, note)] of the phase log of run `name`, read without following a link."""
+    text = held_text(ws, ('sessions', name, 'phase-log.md'))[0] or ''
+    return [m.groups() for m in map(MOVE.match, text.splitlines()) if m]
+
+
 class Run:
     def __init__(self, ws, run):
         if not re.fullmatch(r'[A-Za-z0-9][\w.-]{0,59}', run):
@@ -126,12 +176,7 @@ class Run:
         return {item: to for _, item, _, to, _ in self.moves()}
 
     def ledger(self):
-        rows = {}
-        for line in self.text('run-ledger').splitlines():
-            c = [x.strip() for x in line.strip().strip('|').split('|')]
-            if line.startswith('| ') and len(c) == 7 and c[0] not in ('item', '---'):
-                rows[c[0]] = dict(zip(LEDGER_CELLS, c[1:]))
-        return rows
+        return ledger_of(self.text('run-ledger'))
 
     def waiting_on(self, item):
         """Why the item cannot be dispatched now, as a list; empty when it can."""

@@ -153,10 +153,10 @@ def walked(base, parts, make=False):
     return fd
 
 
-def state_note(ws, name, text):
-    """The path of `<ws>/.trampo/state/<name>`, written with `text`, for a slot call that takes a file. The folders and the
+def state_note(ws, name, text, folder=('.trampo', 'state')):
+    """The path of `<ws>/<folder>/<name>`, written with `text`, for a slot call that takes a file. The folders and the
     file are opened without following a link, which a worker or a crafted checkout can plant: OSError when any is one."""
-    fd = walked(ws, ('.trampo', 'state'), make=True)
+    fd = walked(ws, folder, make=True)
     try:
         f = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=fd)
     finally:
@@ -167,7 +167,7 @@ def state_note(ws, name, text):
             raise OSError(f'{name} is not a plain file with one name')
         out.truncate(0)
         out.write(text)
-    return str(Path(ws) / '.trampo' / 'state' / name)
+    return str(Path(ws).joinpath(*folder) / name)
 
 
 def read_held(fd, entry, cap):
@@ -185,3 +185,19 @@ def read_held(fd, entry, cap):
             return b'', 'has more than one name (a hard link)'
         raw = held.read(cap + 1)
     return (b'', f'is larger than {cap} bytes') if len(raw) > cap else (raw, None)
+
+
+def held_text(ws, parts, cap=8 * 1024 * 1024):
+    """(the text of the file under the workspace at `parts`, None), or (None, why it was not read). A worker can write
+    sessions/, so no link on the way is followed."""
+    if not os.path.lexists(Path(ws).joinpath(*parts)):
+        return None, 'not there'
+    try:
+        fd = walked(os.path.realpath(ws), parts[:-1])
+    except OSError:
+        return None, 'behind a link'
+    try:
+        raw, why = read_held(fd, parts[-1], cap)
+    finally:
+        os.close(fd)
+    return (None, why) if why else (raw.decode('utf-8', errors='replace'), None)
