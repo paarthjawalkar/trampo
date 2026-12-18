@@ -2,9 +2,11 @@
 """The unattended loop, ticked against the mock slots: pickup, the cap, a wait on a chat answer, a stop at ready for release,
 and the monitor that keeps the loop alive."""
 import hashlib
+import inspect
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -914,6 +916,23 @@ class ReleaseMonitor(ReleaseMonitorWorld):
         self.assertIn('Verdict: FAIL', self.record())
         self.assertNotIn('# Verdict: PASS', self.record().splitlines())
 
+    def test_an_unknown_check_inside_the_window_is_watching_never_a_fail(self):
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'unknown', 'not run: time budget')
+        self.assertEqual(self.go(), 'quiet')
+        self.assertIn('Verdict: WATCHING', self.record())
+        self.assertNotIn('## Revert', self.record())
+        self.assertEqual(self.notes(), [])
+
+    def test_an_unknown_check_through_the_whole_window_ends_incomplete_and_is_told_once(self):
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'unknown', 'not run: time budget')
+        now = time.time()
+        self.go(now)
+        self.go(now + 25 * 3600)
+        self.go(now + 26 * 3600)
+        self.assertIn('Verdict: INCOMPLETE', self.record())
+        self.assertEqual(len([n for n in self.notes() if 'INCOMPLETE' in n]), 1)
+        self.assertNotIn('Verdict: PASS', self.record())
+
     def test_a_release_check_writes_a_line_with_its_verdict_to_the_agents_day_ledger_when_the_verdict_changes(self):
         now = 1798761600.0
         run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
@@ -949,7 +968,9 @@ class ReleaseMonitor(ReleaseMonitorWorld):
 
     def test_a_system_that_reports_no_checks_is_not_called_passing(self):
         self.assertEqual(self.go(), 'told')
-        self.assertIn('reports no checks', self.notes()[0])
+        self.assertIn('gave no checks', self.notes()[0])
+        self.assertNotIn('FAIL', self.notes()[0])
+        self.assertIn('Verdict: WATCHING', self.record())
 
     def test_an_item_that_stays_green_for_its_window_ends_as_a_pass_with_no_post(self):
         run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
@@ -1000,7 +1021,8 @@ class ReleaseMonitor2(ReleaseMonitorWorld):
         self.assertEqual(self.notes(), [])
         self.deploys(('b7', self.items[0]), ('b8', self.items[0]))
         self.assertEqual(self.go(), 'told')
-        self.assertIn(f'{self.items[0]}: release watch FAIL, last good build b6: billing/errors', self.notes()[0])
+        self.assertIn(f'{self.items[0]}: release watch FAIL, last good build b6, ', self.notes()[0])
+        self.assertIn(': billing/errors: error rate 4 times its baseline', self.notes()[0])
         self.assertIn('Last good build: b6', self.record())
 
     def test_an_item_never_deployed_is_asked_about_for_two_weeks_then_left_and_a_person_told_once(self):
@@ -4846,6 +4868,716 @@ class MaskedNotices(World):
         self.assertEqual(len(held), 20)
         self.assertIn('sessions/W-24/a.md', ' '.join(h['text'] for h in held.values()))
         self.assertNotIn('sessions/W-0/a.md', ' '.join(h['text'] for h in held.values()))
+
+DAY_ = 24 * 3600
+
+
+class ReleaseCheckpoints(ReleaseMonitorWorld):
+    def define(self, extra):
+        (self.watch / 'agents/release-monitor.yaml').write_text(f'kind: release\nsystems:\n  - billing\n{extra}')
+
+    def start(self, state='passing', detail=''):
+        self.t0 = time.time()
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', state, detail)
+        self.go(self.t0)
+
+    def hours(self, n):
+        return self.t0 + n * 3600 + 30
+
+    def slot_wrapper(self, body):
+        mon = self.watch / 'slots'
+        (mon / 'real').mkdir(exist_ok=True)
+        if not (mon / 'real/monitoring').exists():
+            (mon / 'monitoring').rename(mon / 'real/monitoring')
+        (mon / 'monitoring').write_text(f'#!/bin/sh\n{body}\nexec {mon}/real/monitoring "$@"\n')
+        (mon / 'monitoring').chmod(0o755)
+
+    def test_an_unknown_check_is_no_verdict_no_fail_and_no_revert_and_is_read_again(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 24\n')
+        self.start()
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'unknown', 'not run: time budget')
+        self.assertEqual(self.go(self.hours(1)), 'quiet')
+        self.assertEqual(self.go(self.hours(1.25)), 'quiet')
+        self.assertEqual(self.notes(), [])
+        self.assertNotIn('Verdict: FAIL', self.record())
+        self.assertNotIn('## Revert', self.record())
+        self.assertNotRegex(self.record(), r'- 1 h: (PASS|FAIL|MISSED)')
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
+        self.go(self.hours(1.5))
+        self.assertRegex(self.record(), r'- 1 h: PASS, read ')
+
+    def test_a_checkpoint_that_stays_unknown_past_its_window_is_missed_and_the_watch_incomplete_and_told(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 24\n')
+        self.start()
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'unknown', 'not run')
+        self.go(self.hours(1))
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
+        self.go(self.hours(24))
+        self.assertRegex(self.record(), r'- 1 h: MISSED')
+        self.assertIn('Verdict: INCOMPLETE', self.record())
+        self.assertEqual(len([n for n in self.notes() if 'INCOMPLETE' in n]), 1)
+
+    def test_the_last_checkpoint_left_unknown_for_hours_is_missed_too(self):
+        self.define('checkpoints_hours:\n  - 1\n')
+        self.start()
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'unknown', 'not run')
+        self.go(self.hours(1))
+        self.assertIn('Verdict: WATCHING', self.record())
+        self.go(self.hours(5))
+        self.assertIn('Verdict: INCOMPLETE', self.record())
+        self.assertEqual(len([n for n in self.notes() if 'INCOMPLETE' in n]), 1)
+
+    def test_a_failing_check_beside_an_unknown_one_is_still_a_fail(self):
+        self.define('checkpoints_hours:\n  - 1\n')
+        self.start()
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'late', 'unknown', 'not run')
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'failing', 'error rate up')
+        self.go(self.hours(1))
+        self.assertIn('Verdict: FAIL', self.record())
+
+    def test_a_slot_that_gives_no_answer_is_no_fail_is_told_once_and_the_checkpoint_is_read_again(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 24\n')
+        self.start()
+        self.slot_wrapper('[ "$1" = checks ] && exit 3')
+        self.go(self.hours(1))
+        self.go(self.hours(1.25))
+        said = [n for n in self.notes() if 'did not answer' in n]
+        self.assertEqual(len(said), 1, self.notes())
+        self.assertNotIn('Verdict: FAIL', self.record())
+        self.assertNotIn('## Revert', self.record())
+        (self.watch / 'slots/monitoring').write_text(f'#!/bin/sh\nexec {self.watch}/slots/real/monitoring "$@"\n')
+        self.go(self.hours(1.5))
+        self.assertRegex(self.record(), r'- 1 h: PASS, read ')
+
+    def test_a_system_is_asked_once_for_a_tick_however_many_items_are_watched(self):
+        self.define('window_hours: 24\n')
+        run.slot_rows(self.lead, 'tracker', 'move', self.items[1], 'done')
+        log = self.watch / 'calls.log'
+        self.slot_wrapper(f'[ "$1" = checks ] && echo "$@" >> {log}')
+        self.start()
+        self.go(self.t0 + 900)
+        calls = len(log.read_text().splitlines())
+        self.go(self.t0 + 1800)
+        self.assertEqual(len(log.read_text().splitlines()) - calls, 1)
+
+    def test_each_checkpoint_is_read_when_reached_and_the_record_lists_it(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 3\n  - 24\n')
+        self.start()
+        self.go(self.hours(0.5))
+        self.assertNotRegex(self.record(), r'- 1 h: (PASS|FAIL|MISSED)')
+        self.assertIn('Verdict: WATCHING', self.record())
+        self.go(self.hours(1))
+        self.assertRegex(self.record(), r'- 1 h: PASS, read ')
+        self.assertIn('Verdict: WATCHING', self.record())
+        self.go(self.hours(3))
+        self.go(self.hours(24))
+        for h in ('1', '3', '24'):
+            self.assertRegex(self.record(), rf'- {h} h: PASS, read ')
+        self.assertIn('Verdict: PASS', self.record())
+        self.assertNotIn(self.items[0], agent.load(self.watch, 'release-monitor', 'watching'))
+        self.assertEqual(self.notes(), [])
+
+    def test_a_check_between_checkpoints_is_not_read(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 24\n')
+        self.start()
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'failing', 'error rate up')
+        self.assertEqual(self.go(self.hours(0.5)), 'quiet')
+        self.assertEqual(self.notes(), [])
+        self.assertEqual(self.go(self.hours(1)), 'told')
+        self.assertIn('Verdict: FAIL', self.record())
+        self.assertRegex(self.record(), r'- 1 h: FAIL, read ')
+
+    def test_a_late_tick_records_the_checkpoint_late_and_says_by_how_much(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 24\n')
+        self.start()
+        self.go(self.t0 + 3600 + 40 * 60)
+        self.assertRegex(self.record(), r'- 1 h: PASS, read \S+, late by 40 min')
+        self.go(self.hours(24))
+        self.assertNotRegex(self.record().split('- 24 h')[1], 'late')
+
+    def test_a_checkpoint_read_a_minute_late_says_so(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 24\n')
+        self.start()
+        self.go(self.t0 + 3600 + 60)
+        self.assertRegex(self.record(), r'- 1 h: PASS, read \S+, late by 1 min')
+
+    def test_a_fail_is_kept_with_its_draft_until_it_is_told(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 24\n')
+        self.start()
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'failing', 'boom')
+        ask = self.watch / 'slots/ask'
+        ask.rename(str(ask) + '.off')
+        self.go(self.hours(1))
+        self.assertEqual(agent.load(self.watch, 'release-monitor', 'watching')[self.items[0]]['verdict'], 'FAIL')
+        (self.watch / 'slots/ask.off').rename(ask)
+        self.assertEqual(self.go(self.hours(1.5)), 'told')
+        self.assertIn('boom', self.notes()[0])
+        self.assertNotIn(self.items[0], agent.load(self.watch, 'release-monitor', 'watching'))
+        self.assertEqual(self.go(self.hours(2)), 'quiet')
+        self.assertEqual(len(self.notes()), 1)
+
+    def test_an_incomplete_watch_is_told_once(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 3\n')
+        self.start()
+        self.go(self.hours(3))
+        [said] = self.notes()
+        self.assertIn('INCOMPLETE', said)
+        self.assertIn('not a pass', said)
+        self.go(self.hours(4))
+        self.assertEqual(len(self.notes()), 1)
+
+    def test_doctor_warns_of_checkpoints_closer_than_the_interval(self):
+        self.define('checkpoints_hours: [1, 1.1]\ninterval: 15\n')
+        self.assertTrue([w for w in doctor.check(self.watch)[1] if 'checkpoints_hours' in w])
+        self.define('checkpoints_hours: [1, 2]\ninterval: 15\n')
+        self.assertFalse([w for w in doctor.check(self.watch)[1] if 'checkpoints_hours' in w])
+
+    def test_a_checkpoint_the_agent_was_down_past_is_missed_and_the_watch_ends_incomplete_never_pass(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 3\n  - 24\n')
+        self.start()
+        self.go(self.hours(3))
+        self.assertRegex(self.record(), r'- 1 h: MISSED')
+        self.assertRegex(self.record(), r'- 3 h: PASS')
+        self.go(self.hours(24))
+        self.assertIn('Verdict: INCOMPLETE', self.record())
+        self.assertNotIn('Verdict: PASS', self.record())
+        self.assertNotIn(self.items[0], agent.load(self.watch, 'release-monitor', 'watching'))
+
+    def test_a_failure_at_a_checkpoint_wins_over_a_missed_one_and_is_told_once(self):
+        self.define('checkpoints_hours:\n  - 1\n  - 3\n')
+        self.start()
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'failing', 'error rate up')
+        self.assertEqual(self.go(self.hours(3)), 'told')
+        self.assertIn('Verdict: FAIL', self.record())
+        self.assertEqual(self.go(self.hours(4)), 'quiet')
+        self.assertEqual(len(self.notes()), 1)
+
+    def test_the_solo_suggestion_watches_24_hours(self):
+        self.define('checkpoints_hours: [24]\n')
+        self.start()
+        self.go(self.hours(23))
+        self.assertIn('Verdict: WATCHING', self.record())
+        self.go(self.hours(24))
+        self.assertIn('Verdict: PASS', self.record())
+        self.assertRegex(self.record(), r'- 24 h: PASS')
+
+    def test_a_definition_with_window_hours_and_no_checkpoints_reads_every_tick_as_before(self):
+        self.define('window_hours: 2\n')
+        self.start()
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'failing', 'error rate up')
+        self.assertEqual(self.go(self.hours(0.5)), 'told')
+        self.assertNotIn('Checkpoints', self.record())
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
+        self.go(self.hours(1))
+        self.go(self.hours(2.1))
+        self.assertIn('Verdict: PASS', self.record())
+
+    def test_the_seeded_release_definition_has_24_live_and_the_team_suggestion_commented(self):
+        agent.new(self.watch, 'fresh-release', 'release')
+        text = (self.watch / 'agents/fresh-release.yaml').read_text()
+        self.assertIn('# [1, 3, 24, 48, 72, 96, 120, 144, 168]', text)
+        cfg = common.parse_yaml(text)
+        self.assertEqual(common.checkpoints(cfg), ([24.0], None))
+        self.assertEqual([f for f in doctor.check(self.watch)[0] if 'fresh-release' in f], [])
+
+    def test_doctor_refuses_a_checkpoint_list_that_is_not_a_sorted_list_of_positive_hours(self):
+        for bad in ('checkpoints_hours: [3, 1]\n', 'checkpoints_hours: [0, 1]\n', 'checkpoints_hours: [1, 1]\n',
+                    'checkpoints_hours: soon\n', 'checkpoints_hours: []\n', 'checkpoints_hours: [1, -2]\n'):
+            self.define(bad)
+            self.assertTrue([f for f in doctor.check(self.watch)[0] if 'checkpoints_hours' in f], bad)
+        for good in ('checkpoints_hours: [24]\n', 'checkpoints_hours:\n  - 1\n  - 3\n  - 24\n', 'window_hours: 24\n'):
+            self.define(good)
+            self.assertFalse([f for f in doctor.check(self.watch)[0] if 'checkpoints_hours' in f], good)
+
+
+class ReleaseRevert(ReleaseMonitorWorld):
+    COMMITS = ('aaa1111bbb', 'cccc2222dd')
+
+    def setUp(self):
+        super().setUp()
+        top = Path(self.tmp.name)
+        self.ran = top / 'reverted'
+        prog = self.watch / 'agents/revert.sh'
+        prog.write_text(f'#!/bin/sh\n[ "$1" = -- ] && shift\necho "$@" >> {self.ran}\necho "${{REVERT_BRANCH:-revert/$1}}"\n')
+        prog.chmod(0o755)
+        self.deploys(('b6', self.items[1]), ('b7', self.items[0]))
+        run.slot_rows(self.lead, 'code-host', 'sim-commits', 'b7', *self.COMMITS)
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'failing', 'error rate 4 times its baseline')
+        self.at = agent.when(run.slot_rows(self.lead, 'code-host', 'deploys', self.items[0])[0]['at']) + 60
+
+    def define(self, extra=''):
+        (self.watch / 'agents/release-monitor.yaml').write_text(f'kind: release\nsystems:\n  - billing\nwindow_hours: 24\n{extra}')
+
+    def reviews(self):
+        return run.slot_rows(self.lead, 'code-host', 'list')
+
+    def test_without_a_revert_program_the_record_and_the_notice_carry_the_command_and_a_person_decides(self):
+        self.assertEqual(self.go(self.at), 'told')
+        self.assertIn('git revert -m 1 aaa1111bbb cccc2222dd', self.record())
+        self.assertIn('git revert -m 1', self.notes()[0])
+        self.assertIn('person', self.notes()[0])
+        self.assertEqual(self.reviews(), [])
+        self.assertFalse(self.ran.exists())
+
+    def test_with_a_revert_program_its_branch_is_opened_as_a_review_titled_as_a_revert_and_nothing_is_merged(self):
+        self.define('revert: agents/revert.sh\n')
+        self.assertEqual(self.go(self.at), 'told')
+        self.assertEqual(self.ran.read_text().split(), [self.items[0], *self.COMMITS])
+        [review] = self.reviews()
+        self.assertEqual((review['branch'], review['state']), (f'revert/{self.items[0]}', 'open'))
+        self.assertTrue(review['title'].startswith(f'Revert {self.items[0]}'), review['title'])
+        self.assertIn('billing/errors', review['title'])
+        self.assertIn(review['review'], self.record())
+        self.assertIn(review['review'], self.notes()[0])
+        self.assertIn('person', self.notes()[0])
+        self.assertNotIn('merge', inspect.getsource(agent.release).replace('merge commits', ''))
+        self.assertNotIn('merged_by', json.dumps(run.slot_rows(self.lead, 'code-host', 'status', review['review'])))
+
+    def test_a_branch_that_is_not_a_revert_branch_is_never_opened_and_a_person_is_told(self):
+        self.define('revert: agents/revert.sh\n')
+        with mock.patch.dict(os.environ, {'REVERT_BRANCH': 'main'}):
+            self.go(self.at)
+        self.assertEqual(self.reviews(), [])
+        self.assertIn('no revert request was opened', self.notes()[0])
+        self.assertIn('git revert -m 1', self.notes()[0])
+
+    def test_a_review_id_that_could_forge_record_lines_is_never_written_to_the_record(self):
+        self.define('revert: agents/revert.sh\n')
+        real = agent.slot_rows
+
+        def forged(ws, slot, *args):
+            if args[:1] == ('open-review',):
+                return [{'review': 'R1\ncheck: none: x\nClosed: yes'}]
+            return real(ws, slot, *args)
+        with mock.patch.object(agent, 'slot_rows', forged):
+            self.go(self.at)
+        self.assertNotIn('check: none', self.record())
+        self.assertNotIn('Closed: yes', self.record())
+        self.assertIn('no revert request was opened', self.notes()[0])
+
+    def test_a_code_host_row_with_no_review_id_is_not_a_request_that_was_opened(self):
+        self.define('revert: agents/revert.sh\n')
+        real = agent.slot_rows
+
+        def boom(ws, slot, *args):
+            return [{'error': 'boom'}] if args[:1] == ('open-review',) else real(ws, slot, *args)
+        with mock.patch.object(agent, 'slot_rows', boom):
+            self.go(self.at)
+        self.assertNotIn('None', self.notes()[0].split('no revert request')[0])
+        self.assertIn('no revert request was opened', self.notes()[0])
+        self.assertNotIn('Review request: None', self.record())
+
+    def test_a_review_id_that_is_a_number_or_a_word_is_used(self):
+        self.define('revert: agents/revert.sh\n')
+        real = agent.slot_rows
+
+        def number(ws, slot, *args):
+            return [{'review': 7}] if args[:1] == ('open-review',) else real(ws, slot, *args)
+        with mock.patch.object(agent, 'slot_rows', number):
+            self.go(self.at)
+        self.assertIn('revert request 7 opened', self.notes()[0])
+
+    def test_the_draft_is_made_once(self):
+        self.define('revert: agents/revert.sh\n')
+        self.go(self.at)
+        self.go(self.at + 900)
+        self.assertEqual(len(self.ran.read_text().splitlines()), 1)
+        self.assertEqual(len(self.reviews()), 1)
+
+    def test_a_trial_tick_runs_no_revert_program_and_opens_nothing(self):
+        self.define('revert: agents/revert.sh\n')
+        agent.release(self.watch, 'release-monitor', self.at, dry=True)
+        self.assertFalse(self.ran.exists())
+        self.assertEqual(self.reviews(), [])
+
+    def test_an_item_the_host_names_no_commit_for_says_so_and_still_gives_the_command(self):
+        run.slot_rows(self.lead, 'code-host', 'sim-deploy', 'b9', self.items[2])
+        run.slot_rows(self.lead, 'tracker', 'move', self.items[2], 'done')
+        agent.release(self.watch, 'release-monitor', self.at)
+        text = (self.watch / 'sessions/release-monitor' / f'{self.items[2]}.md').read_text()
+        self.assertIn('names no commit', text)
+        self.assertIn('git revert -m 1', text)
+
+    def test_a_row_that_is_not_exactly_failing_is_never_a_fail_and_opens_no_revert(self):
+        self.define('revert: agents/revert.sh\n')
+        for state in ('broken', 'FAILING', 'error', '', 'degraded'):
+            run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', state or 'x', 'detail')
+            self.go(self.at)
+            self.assertEqual(self.reviews(), [], state)
+            self.assertNotIn('Verdict: FAIL', self.record(), state)
+        self.assertFalse(self.ran.exists())
+
+    def test_a_crash_after_the_review_is_opened_never_opens_a_second(self):
+        self.define('revert: agents/revert.sh\n')
+        with mock.patch.object(agent, 'alarm_pass', side_effect=RuntimeError('crash')):
+            with self.assertRaises(RuntimeError):
+                self.go(self.at)
+        self.assertEqual(len(self.reviews()), 1)
+        self.go(self.at + 60)
+        self.go(self.at + 120)
+        self.assertEqual(len(self.reviews()), 1)
+        self.assertEqual(self.ran.read_text().count(self.items[0]), 1)
+
+    def test_an_open_review_row_that_reports_an_error_opens_no_request_whatever_its_id(self):
+        self.define('revert: agents/revert.sh\n')
+        real = agent.slot_rows
+        for row in ({'review': 'R1', 'state': 'error'}, {'review': 'R1', 'error': 'refused'}):
+            def fake(ws, slot, verb, *a, **k):
+                return [row] if verb == 'open-review' else real(ws, slot, verb, *a, **k)
+            with mock.patch.object(agent, 'slot_rows', fake):
+                self.go(self.at)
+            self.assertIn('no revert request was opened', self.notes()[-1], row)
+            self.assertNotIn('Review request: R1', self.record(), row)
+            self.assertEqual(self.reviews(), [])
+            self.tearDown()
+            self.setUp()
+            self.define('revert: agents/revert.sh\n')
+
+    def test_a_request_counts_only_with_a_real_review_id_and_never_on_an_error_row(self):
+        for bad in ('.', '..', '-', '#', '#5', '.x', '-x', 'a b', 'a/b', ''):
+            self.assertIsNone(agent.REVIEW_ID.fullmatch(bad), bad)
+        for good in ('R1', '12', 'repo#12', 'my-repo.x#5'):
+            self.assertIsNotNone(agent.REVIEW_ID.fullmatch(good), good)
+
+
+class ReleaseWatchClose(ReleaseMonitorWorld):
+    def setUp(self):
+        super().setUp()
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'failing', 'error rate up')
+        self.t0 = time.time()
+        self.go(self.t0)
+        (self.watch / 'runbooks/systems').mkdir(parents=True)
+        (self.watch / 'runbooks/systems/billing.md').write_text(
+            '# billing\n\n## Production watch\n\n### errors\nrun: true\nquery: errors\nthreshold: over 5\naction: page the on-call\n')
+
+    def close(self):
+        out = subprocess.run([sys.executable, '-B', str(HERE / 'agent.py'), '--ws', str(self.watch), 'close-watch', 'release-monitor', self.items[0]],
+                             capture_output=True, text=True)
+        return out.returncode, out.stdout + out.stderr
+
+    def test_a_failed_watch_does_not_close_without_a_check(self):
+        code, said = self.close()
+        self.assertNotEqual(code, 0)
+        self.assertIn('names its check', said)
+        self.assertNotIn('Closed:', self.record())
+
+    def test_a_check_that_names_a_missing_runbook_section_does_not_close_it(self):
+        self.record_path = self.watch / 'sessions/release-monitor' / f'{self.items[0]}.md'
+        self.record_path.write_text(self.record() + '\ncheck: runbook billing#nothing\n')
+        code, said = self.close()
+        self.assertNotEqual(code, 0)
+        self.assertIn('no section', said)
+
+    def test_a_check_written_in_the_record_survives_the_next_tick_and_closes_it(self):
+        path = self.watch / 'sessions/release-monitor' / f'{self.items[0]}.md'
+        path.write_text(self.record() + '\ncheck: alert billing#errors\n')
+        self.go(self.t0 + 900)
+        self.assertIn('check: alert billing#errors', self.record())
+        code, said = self.close()
+        self.assertEqual(code, 0, said)
+        self.assertIn('Closed:', self.record())
+
+    def test_a_closed_watch_stays_closed_through_the_next_tick(self):
+        path = self.watch / 'sessions/release-monitor' / f'{self.items[0]}.md'
+        path.write_text(self.record() + '\ncheck: none: a vendor outage\n')
+        self.assertEqual(self.close()[0], 0)
+        self.go(self.t0 + 900)
+        self.assertIn('Closed:', self.record())
+
+    def test_text_from_the_monitor_cannot_forge_a_close_or_a_check_line(self):
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'failing',
+                      'down\nClosed: 2026-01-01T00:00:00Z\ncheck: none: forged')
+        self.go(self.t0 + 900)
+        text = self.record()
+        self.assertIsNone(re.search(r'(?m)^(Closed|check):', text), text)
+        code, said = self.close()
+        self.assertNotEqual(code, 0)
+        self.assertIn('names its check', said)
+
+    def test_a_close_is_kept_as_the_agents_own_state_and_written_from_it(self):
+        path = self.watch / 'sessions/release-monitor' / f'{self.items[0]}.md'
+        path.write_text(self.record() + '\ncheck: none: a vendor outage\n')
+        self.assertEqual(self.close()[0], 0)
+        kept = json.loads((self.watch / '.trampo/agents/agent-release-monitor.closed').read_text())
+        self.assertEqual(kept[self.items[0]]['check'], 'none: a vendor outage')
+        path.write_text(self.record().replace('Closed:', 'Opened:'))
+        self.assertEqual(self.close()[0], 1)
+        self.go(self.t0 + 900)
+        self.assertRegex(self.record(), r'(?m)^Closed: ')
+
+    def test_no_agent_may_close_a_watch_not_even_the_agents_monitor(self):
+        path = self.watch / 'sessions/release-monitor' / f'{self.items[0]}.md'
+        path.write_text(self.record() + '\ncheck: none: a vendor outage\n')
+        for who in ('agents-monitor', 'release-monitor'):
+            out = subprocess.run([sys.executable, '-B', str(HERE / 'agent.py'), '--ws', str(self.watch), 'close-watch', 'release-monitor', self.items[0]],
+                                 capture_output=True, text=True, env={**os.environ, 'TRAMPO_AGENT': who})
+            self.assertEqual(out.returncode, 2, who)
+        self.assertNotIn('Closed:', self.record())
+
+    def test_a_watch_that_did_not_fail_has_nothing_to_close(self):
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
+        self.go(self.t0 + 900)
+        code, said = self.close()
+        self.assertNotEqual(code, 0)
+        self.assertIn('not a FAIL', said)
+
+
+class ReleaseNoSystems(ReleaseMonitorWorld):
+    def test_a_watch_that_names_no_system_never_passes_and_is_told_once(self):
+        (self.watch / 'agents/release-monitor.yaml').write_text('kind: release\nwindow_hours: 24\ncheckpoint_hours:\n  - 1\n')
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
+        for n in range(3):
+            self.go(time.time() + n * 3 * 3600)
+        self.assertNotIn('Verdict: PASS', self.record())
+        self.assertEqual(len([n for n in self.notes() if 'no systems' in n]), 1)
+
+
+class ReleaseAlerts(ReleaseMonitorWorld):
+    ENTRY = '### errors\nrun: true\nquery: errors\nthreshold: over 5\n'
+
+    def setUp(self):
+        super().setUp()
+        (self.watch / 'runbooks/systems').mkdir(parents=True)
+        run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')
+        self.t0 = time.time()
+
+    def runbook(self, entry=ENTRY):
+        (self.watch / 'runbooks/systems/billing.md').write_text(f'# billing\n\n## Production watch\n\n{entry}')
+
+    def fire(self, now):
+        run.slot_rows(self.lead, 'monitoring', 'sim-alarm', 'billing/errors', 'billing', 'error', 'rate', 'high')
+        self.go(now)
+
+    def records(self):
+        return sorted((self.watch / 'sessions/release-monitor/alarms').glob('*.md'))
+
+    def current(self):
+        return next(r for r in self.records() if re.search(r'(?m)^Cleared:$', r.read_text()))
+
+    def alarm_notes(self):
+        return [n for n in self.notes() if 'billing/errors' in n]
+
+    def test_an_alarm_stays_open_while_its_row_is_unknown_and_clears_only_on_evidence_it_passed(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        self.fire(self.t0)
+        run.slot_rows(self.lead, 'monitoring', 'sim-unknown', 'billing/errors')
+        self.go(self.t0 + 3600)
+        self.go(self.t0 + 25 * 3600)
+        text = self.records()[0].read_text()
+        self.assertRegex(text, r'(?m)^Cleared:$')
+        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(len(self.alarm_notes()), 0)
+        run.slot_rows(self.lead, 'monitoring', 'sim-clear', 'billing/errors')
+        self.go(self.t0 + 26 * 3600)
+        self.assertNotRegex(self.records()[0].read_text(), r'(?m)^Cleared:$')
+
+    def test_an_alarm_whose_runbook_entry_names_no_action_is_told_once_when_it_starts(self):
+        self.runbook()
+        self.fire(self.t0)
+        self.assertEqual(len(self.alarm_notes()), 1)
+        self.assertIn('names no action', self.alarm_notes()[0])
+        self.go(self.t0 + 900)
+        self.assertEqual(len(self.alarm_notes()), 1)
+
+    def test_an_alarm_with_no_runbook_entry_at_all_is_told_as_having_no_action(self):
+        self.fire(self.t0)
+        self.assertIn('names no action', self.alarm_notes()[0])
+
+    def test_an_alarm_with_an_action_in_its_entry_is_quiet_at_the_start(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        self.fire(self.t0)
+        self.assertEqual(self.alarm_notes(), [])
+        self.assertEqual(len(self.records()), 1)
+        self.assertIn('Action recorded:', self.records()[0].read_text())
+
+    def test_no_action_recorded_in_a_day_escalates_to_the_approver_once_and_not_before(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        self.fire(self.t0)
+        self.go(self.t0 + 23 * 3600)
+        self.assertEqual(self.alarm_notes(), [])
+        self.go(self.t0 + 25 * 3600)
+        self.assertEqual(len(self.alarm_notes()), 1)
+        self.assertIn('Robin Vale', self.alarm_notes()[0])
+        self.assertIn('no action is recorded', self.alarm_notes()[0])
+        self.go(self.t0 + 30 * 3600)
+        self.assertEqual(len(self.alarm_notes()), 1)
+
+    def test_alert_action_hours_sets_the_limit(self):
+        (self.watch / 'agents/release-monitor.yaml').write_text('kind: release\nsystems:\n  - billing\nwindow_hours: 24\nalert_action_hours: 2\n')
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        self.fire(self.t0)
+        self.go(self.t0 + 3 * 3600)
+        self.assertIn('no action is recorded', self.alarm_notes()[0])
+
+    def test_an_action_recorded_in_the_alarms_record_stops_the_escalation(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        self.fire(self.t0)
+        rec = self.records()[0]
+        rec.write_text(rec.read_text().replace('Action recorded:', 'Action recorded: restarted the worker'))
+        self.go(self.t0 + 25 * 3600)
+        self.assertEqual(self.alarm_notes(), [])
+
+    def three_firings(self, mark=None):
+        for n in range(3):
+            self.fire(self.t0 + n * 2 * DAY_)
+            if mark:
+                rec = self.current()
+                rec.write_text(rec.read_text().replace(*mark))
+            run.slot_rows(self.lead, 'monitoring', 'sim-clear', 'billing/errors')
+            self.go(self.t0 + n * 2 * DAY_ + 3600)
+
+    def test_three_false_alarms_in_30_days_propose_a_fix_or_removal_once(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        self.three_firings(('False alarm:', 'False alarm: yes'))
+        said = [n for n in self.alarm_notes() if 'false alarms' in n]
+        self.assertEqual(len(said), 1)
+        self.assertIn('propose a fix or its removal', said[0])
+        self.go(self.t0 + 9 * DAY_)
+        self.assertEqual(len([n for n in self.alarm_notes() if 'false alarms' in n]), 1)
+
+    def test_two_false_alarms_propose_nothing(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        for n in range(2):
+            self.fire(self.t0 + n * 2 * DAY_)
+            rec = self.current()
+            rec.write_text(rec.read_text().replace('False alarm:', 'False alarm: yes'))
+            run.slot_rows(self.lead, 'monitoring', 'sim-clear', 'billing/errors')
+            self.go(self.t0 + n * 2 * DAY_ + 3600)
+        self.assertEqual([n for n in self.alarm_notes() if 'removal' in n], [])
+
+    def test_false_alarms_older_than_30_days_do_not_count(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        folder = self.watch / 'sessions/release-monitor/alarms'
+        folder.mkdir(parents=True)
+        old = agent.stamp(self.t0 - 40 * DAY_)
+        for n in range(3):
+            (folder / f'old-{n}.md').write_text(f'Alarm: billing/errors\nSystem: billing\nFired: {old}\nRunbook entry: errors\nAction recorded:\nFalse alarm: yes\nCleared: {old}\n')
+        self.go(self.t0)
+        self.assertEqual([n for n in self.alarm_notes() if 'removal' in n], [])
+        (folder / 'old-0.md').write_text((folder / 'old-0.md').read_text().replace(old, agent.stamp(self.t0 - 5 * DAY_)))
+        (folder / 'old-1.md').write_text((folder / 'old-1.md').read_text().replace(old, agent.stamp(self.t0 - 4 * DAY_)))
+        (folder / 'old-2.md').write_text((folder / 'old-2.md').read_text().replace(old, agent.stamp(self.t0 - 3 * DAY_)))
+        self.go(self.t0 + 60)
+        self.assertEqual(len([n for n in self.alarm_notes() if 'removal' in n]), 1)
+
+    def test_three_windows_with_no_action_propose_a_fix_or_removal(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        self.three_firings()
+        said = [n for n in self.alarm_notes() if 'no action recorded' in n and 'removal' in n]
+        self.assertEqual(len(said), 1)
+
+    def test_a_security_check_is_never_proposed_for_removal_only_told(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\nsecurity: yes\n')
+        self.three_firings(('False alarm:', 'False alarm: yes'))
+        said = [n for n in self.alarm_notes() if 'security check' in n]
+        self.assertEqual(len(said), 1)
+        self.assertIn('never quietened', said[0])
+        self.assertFalse([n for n in self.alarm_notes() if 'removal' in n])
+
+    def broken_alarms(self):
+        mon = self.watch / 'slots'
+        (mon / 'real').mkdir(exist_ok=True)
+        if not (mon / 'real/monitoring').exists():
+            (mon / 'monitoring').rename(mon / 'real/monitoring')
+        (mon / 'monitoring').write_text(f'#!/bin/sh\n[ "$1" = alarms ] && exit 1\nexec {mon}/real/monitoring "$@"\n')
+        (mon / 'monitoring').chmod(0o755)
+
+    def mended_alarms(self):
+        (self.watch / 'slots/monitoring').unlink()
+        (self.watch / 'slots/real/monitoring').rename(self.watch / 'slots/monitoring')
+
+    def test_a_monitoring_slot_that_cannot_read_alarms_is_told_once_per_outage_and_clears_nothing(self):
+        self.runbook(self.ENTRY + 'action: page the on-call\n')
+        self.fire(self.t0)
+        self.broken_alarms()
+        self.go(self.t0 + 900)
+        self.go(self.t0 + 1800)
+        self.assertEqual(len([n for n in self.notes() if 'could not be read' in n]), 1)
+        self.assertNotRegex(self.records()[0].read_text(), r'Cleared: \d')
+        self.mended_alarms()
+        self.go(self.t0 + 2700)
+        self.broken_alarms()
+        self.go(self.t0 + 3600)
+        self.assertEqual(len([n for n in self.notes() if 'could not be read' in n]), 2)
+
+    def test_a_security_check_whose_entry_is_headed_by_the_alarms_title_is_never_proposed_for_removal(self):
+        self.runbook('### error rate high\nrun: true\naction: page the on-call\nsecurity: yes\n')
+        self.three_firings(('False alarm:', 'False alarm: yes'))
+        said = [n for n in self.alarm_notes() if 'security check' in n]
+        self.assertEqual(len(said), 1)
+        self.assertFalse([n for n in self.alarm_notes() if 'removal' in n])
+
+    def test_the_full_id_then_its_last_part_then_the_title_pick_the_entry_and_any_security_candidate_holds(self):
+        self.runbook('### error rate high\nrun: true\naction: page the on-call\n\n### errors\nrun: true\naction: look\nsecurity: yes\n')
+        self.three_firings(('False alarm:', 'False alarm: yes'))
+        self.assertTrue([n for n in self.alarm_notes() if 'security check' in n])
+        self.assertFalse([n for n in self.alarm_notes() if 'removal' in n])
+
+    def test_a_security_entry_found_by_the_title_alone_still_holds_when_an_earlier_one_matches_the_id(self):
+        self.runbook('### errors\nrun: true\naction: page the on-call\n\n### error rate high\nrun: true\naction: look\nsecurity: yes\n')
+        self.three_firings(('False alarm:', 'False alarm: yes'))
+        self.assertTrue([n for n in self.alarm_notes() if 'security check' in n])
+        self.assertFalse([n for n in self.alarm_notes() if 'removal' in n])
+
+    def local_monitor(self):
+        mon = self.watch / 'slots'
+        (mon / 'monitoring').unlink()
+        shutil.copy(HERE.parent / 'adapters' / 'monitoring-local', mon / 'monitoring')
+        (mon / 'monitoring').chmod(0o755)
+
+    def test_a_title_with_a_space_gets_an_alarm_record_and_keeps_its_title(self):
+        self.local_monitor()
+        self.runbook('### Orders health\nrun: false\naction: page the on-call\n')
+        self.go(self.t0)
+        self.assertEqual(len(self.records()), 1)
+        text = self.records()[0].read_text()
+        self.assertIn('Alarm: billing/orders-health', text)
+        self.assertIn('Runbook entry: Orders health', text)
+        self.assertIn('Orders health', text.split('What fired:')[1])
+
+    def test_a_title_that_slugs_to_nothing_is_told_once_not_dropped(self):
+        self.local_monitor()
+        self.runbook('### !!!\nrun: false\naction: page the on-call\n')
+        self.go(self.t0)
+        self.go(self.t0 + 900)
+        self.assertEqual(len([n for n in self.notes() if 'cannot be used' in n]), 1)
+        self.assertEqual(self.records(), [])
+
+    def test_a_check_that_never_ran_is_never_an_alarm(self):
+        self.local_monitor()
+        self.runbook('### a\nrun: true\naction: x\n')
+        real = HERE.parent / 'adapters' / 'monitoring-local'
+        text = real.read_text().replace('DEADLINE = time.time() + BUDGET', 'DEADLINE = time.time() - 1')
+        (self.watch / 'slots/monitoring').write_text(text)
+        self.go(self.t0)
+        self.assertEqual(self.records(), [])
+        self.assertEqual(self.notes(), [])
+
+    def test_a_check_whose_entry_cannot_be_found_is_told_and_never_proposed_for_removal(self):
+        self.three_firings(('False alarm:', 'False alarm: yes'))
+        self.assertTrue([n for n in self.alarm_notes() if 'no runbook entry' in n])
+        self.assertFalse([n for n in self.alarm_notes() if 'removal' in n])
+
+    def test_an_alarm_id_that_cannot_be_used_is_told_once_not_dropped(self):
+        run.slot_rows(self.lead, 'monitoring', 'sim-alarm', 'bad!id', 'billing', 'x')
+        self.go(self.t0)
+        self.go(self.t0 + 900)
+        self.assertEqual(len([n for n in self.notes() if 'cannot be used' in n]), 1)
+        self.assertEqual(self.records(), [])
+
+    def test_an_alarm_of_a_system_the_definition_does_not_list_is_ignored(self):
+        run.slot_rows(self.lead, 'monitoring', 'sim-alarm', 'other/errors', 'other', 'x')
+        self.go(self.t0)
+        self.assertEqual(self.records(), [])
+        self.assertEqual([n for n in self.notes() if 'other/errors' in n], [])
+
+    def test_a_trial_tick_records_and_tells_nothing_about_alarms(self):
+        self.runbook()
+        run.slot_rows(self.lead, 'monitoring', 'sim-alarm', 'billing/errors', 'billing', 'error', 'rate', 'high')
+        word, notes = agent.release(self.watch, 'release-monitor', self.t0, dry=True)
+        self.assertIn('would tell', ' '.join(notes))
+        self.assertEqual(self.records(), [])
+        self.assertEqual(self.alarm_notes(), [])
 
 
 if __name__ == '__main__':

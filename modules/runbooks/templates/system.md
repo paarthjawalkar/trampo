@@ -46,6 +46,21 @@ Each outside party and sibling system, the direction, and whether the call can r
 
 Where each entry point logs, and the line that shows a request succeeded or failed.
 
+## Production watch
+
+The checks that say this system is healthy after a release, one `###` entry each. A check is a command the local monitor runs
+(`run:`, a failing exit code means failing, `timeout:` seconds at most 60), or an external alert drafted here for a person to
+create in the team's tool (`query:`, `threshold:`, `action:`). Every check names its `action:`, and a check that guards
+security says `security: yes`: it is never quietened or removed without a person's yes. The example below sits in a fenced block, which
+neither the release agent nor the local monitor reads: copy it out of the fence, edit it, and a check starts to run. A check
+that is not real yet is left out, never left as a placeholder.
+
+```
+### example-health
+run: curl --fail --silent --max-time 10 https://orders.example/health
+action: who looks first, and what they do
+```
+
 ## Local
 
 Runs locally: not known _(verify)_. When it does: the command, what it needs first, and which flows can run against

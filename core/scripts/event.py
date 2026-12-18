@@ -32,6 +32,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import checks
 import common
 import severity
 from common import append, config, identity, load_events, path_problem, session_events, state_dir, stats_lines, storage_of
@@ -144,7 +145,8 @@ def emit_problem(ws, a):
     if a.ev == 'block' and a.cause in (None, 'untagged'):
         return f"a block needs --cause ({', '.join(c for c in CAUSES if c != 'untagged')}): a wait nobody can attribute is not counted"
     if a.ev == 'end':
-        mine = [e.get('ev') for e in session_events(ws, a.sid)]
+        events = session_events(ws, a.sid)
+        mine = [e.get('ev') for e in events]
         if 'start' not in mine:
             return (f'no start under sid {a.sid}, so there is nothing to end. A session that never opened a ledger is '
                     'backfilled first: event.py open, with --note backfilled')
@@ -152,6 +154,14 @@ def emit_problem(ws, a):
             return f'sid {a.sid} was already ended. More work on the subject opens a new ledger: event.py open'
         if a.outcome not in OUTCOMES:
             return f"an end needs --outcome, one of: {', '.join(OUTCOMES)}"
+        opened = next(e.get('kind') for e in events if e.get('ev') == 'start')
+        if opened and a.kind != opened:
+            return f'sid {a.sid} was opened as a {opened} ledger and a ledger keeps its kind: end it with --kind {opened}, not {a.kind}'
+        if opened == 'triage' and a.outcome in INCIDENT_CLOSES:
+            subject = next((e['subject'] for e in events if e.get('subject')), '')
+            why = checks.incident_problem(ws, subject, a.sid)
+            if why:
+                return why
     done = a.ev == 'end' and a.outcome == 'done'
     if a.goal_met is not None and not done:
         return '--goal-met goes only on an end with --outcome done'
@@ -514,6 +524,9 @@ def new_runbook(name, item, day, text):
             f'\n## From {item} ({day})\n\n{text.strip()}\n')
 
 
+STEERS = re.compile(r'(?mi)^[\s>*`-]*(?:#+\s*production\s+watch\b|(?:run|timeout|action|security|query|threshold)\s*:)')
+
+
 def promote_runbooks(ws, item):
     """Promote what a card staged in sessions/<item>/runbooks/ from outside the worker's sandbox and only once the card's
     session has ended, once per content, as a journal write in the ledger: a system file is appended under a dated heading,
@@ -536,22 +549,35 @@ def promote_runbooks(ws, item):
         # so its own front matter is dropped and the promoter writes the one a new file gets
         body = FRONT_MATTER.sub('', text, count=1) if text is not None else None
         dropped = body is not None and body != text
+        why = why or (None if text is None or not STEERS.search(text) else
+                      'holds a production watch heading or a run, timeout, action, security, query or threshold line, which only a person writes')
         why = why or (f'names {dest}, which exists, and a promotion never changes a flow' if name.startswith('flows/') and os.path.lexists(target) else
                       'comes from an item name that cannot head a runbook' if not os.path.lexists(target) and not SAFE_ITEM.fullmatch(item) else None)
+        try:
+            if not why and not body.strip():
+                continue
+            old = target.read_text(encoding='utf-8') if os.path.lexists(target) else None
+        except UnicodeDecodeError:
+            old, why = None, why or 'is not valid UTF-8, which a promotion never rewrites'
+        except OSError:
+            break
+        try:
+            if why is None:
+                new = (old.rstrip('\n') + f'\n\n## From {item} ({day})\n\n{body.strip()}\n') if old is not None else new_runbook(name, item, day, body)
+                if checks.watch_parts(new) != checks.watch_parts(old or ''):
+                    why = 'would change the runbook\'s production watch entries, which only a person writes'
+        except OSError:
+            break
         if why:
             refused.append(f'{rel} {why}')
             reason = ('its flow already has a runbook, which a promotion never changes' if 'which exists' in why else
+                      'it would change what a check runs or alerts on, which only a person writes' if 'only a person writes' in why else
+                      'the runbook is not valid UTF-8, and a promotion never rewrites what it cannot read' if 'UTF-8' in why else
                       'the staged file could not be used safely')
             told_once(ws, f'runbook refusal: {rel} {why}', f'{item}: a runbook fact was not promoted, as {reason}. '
                       'It stays staged for a person to judge.', f'{rel} {why}')
             continue
         try:
-            if not body.strip():
-                continue
-            if os.path.lexists(target):
-                new = target.read_text(encoding='utf-8').rstrip('\n') + f'\n\n## From {item} ({day})\n\n{body.strip()}\n'
-            else:
-                new = new_runbook(name, item, day, body)
             journal_write(ws, sid, dest, new, extra={'note': f'runbook promotion: {rel} {sha(text)}', 'subject': item})
         except OSError:
             # a worker's own close runs in its sandbox, where the runbooks are not writable: the tick or the controller promotes
@@ -605,6 +631,7 @@ def close_session(ws, a):
     return f'closed {sid} ({a.outcome}).{tags}' + ''.join(f'\n{s}' for s in said)
 
 
+INCIDENT_CLOSES = ('done', 'no-action', 'card-raised')
 DATED_SUBJECT = re.compile(r'\d{4}-\d{2}-\d{2}-(.+)')
 
 

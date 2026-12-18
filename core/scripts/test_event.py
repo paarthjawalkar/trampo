@@ -158,6 +158,438 @@ class OpenClose(Case):
         self.assertIn('2 untagged', self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned'))
 
 
+class IncidentClose(Case):
+    open = OpenClose.open
+    SUBJECT = '2027-01-05-double-charge'
+    DONE = ('close', '--session', 'c1', '--outcome', 'done', '--goal-met', 'the record is complete and the actions are ticketed')
+    RUNBOOK = ('# billing\n\n## Production watch\n\n### errors\nrun: true\nquery: errors per minute\n'
+               'threshold: over 5 for 10 minutes\naction: page the on-call and check the last deploy\n\n'
+               '### latency\nrun: true\nquery: p95 latency\n')
+
+    def incident(self, check=None, kind='incident'):
+        self.open(self.SUBJECT, 'triage')
+        ws = Path(self.ws)
+        (ws / 'incidents' / self.SUBJECT).mkdir(parents=True)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text(self.RUNBOOK)
+        (ws / 'tests').mkdir(exist_ok=True)
+        (ws / 'tests/test_charge.py').write_text('x = 1\n')
+        (ws / 'memory/review').mkdir(parents=True, exist_ok=True)
+        (ws / 'memory/review/standards.md').write_text('# Standards\n\n## std-05 Money is exact, applied once and traceable (seed)\n\nBody.\n')
+        line = '' if check is None else f'check: {check}\n'
+        (ws / 'incidents' / self.SUBJECT / 'README.md').write_text(f'---\nid: {self.SUBJECT}\nstatus: closed\nkind: {kind}\n{line}---\n\n# A failure\n')
+
+    def refused(self, check):
+        self.incident(check)
+        with self.assertRaises(SystemExit) as cm:
+            self.run_cmd(*self.DONE)
+        self.assertIn('closes only when it names its check', str(cm.exception.code))
+        self.assertIsNotNone(common.active(self.ws, 'c1'))
+        return str(cm.exception.code)
+
+    def test_a_close_with_no_check_is_refused_and_the_session_stays_open(self):
+        self.assertIn('check:', self.refused(None))
+
+    def test_an_empty_or_unfilled_check_is_refused(self):
+        self.refused('')
+
+    def test_a_test_or_runbook_that_does_not_exist_is_refused(self):
+        self.assertIn('tests/test_nothing.py', self.refused('test tests/test_nothing.py'))
+
+    def test_a_runbook_section_that_does_not_exist_is_refused(self):
+        self.assertIn('no section', self.refused('runbook billing#nothing'))
+
+    def test_a_runbook_that_does_not_exist_is_refused(self):
+        self.assertIn('no runbook', self.refused('runbook shipping#errors'))
+
+    def test_an_alert_whose_section_has_no_action_is_refused(self):
+        self.assertIn('lacks threshold, action', self.refused('alert billing#latency'))
+
+    def test_none_needs_its_reason(self):
+        self.refused('none:')
+
+    def test_each_valid_form_closes_it(self):
+        for n, check in enumerate(('test tests/test_charge.py', 'runbook billing#errors', 'review-check std-05',
+                                   'alert billing#errors', 'none: the cause was a vendor outage no check of ours sees')):
+            self.SUBJECT = f'2027-01-0{n + 1}-double-charge'
+            with self.subTest(check):
+                self.incident(check)
+                self.assertIn('closed', self.run_cmd(*self.DONE))
+
+    def test_a_planned_maintenance_and_a_triage_with_no_record_close_without_one(self):
+        self.incident(None, kind='planned-maintenance')
+        self.assertIn('closed', self.run_cmd(*self.DONE))
+        self.run_cmd('open', '--kind', 'triage', '--subject', '2027-01-09-noise', '--session', 'c2')
+        self.assertIn('closed', self.run_cmd('close', '--session', 'c2', '--outcome', 'no-action'))
+
+
+class CheckRuleHoles(IncidentClose):
+    def test_a_placeholder_anywhere_in_a_check_fails(self):
+        for check in ('none: <reason>', 'review-check <class>', 'runbook billing#<section>', 'test <path>'):
+            self.SUBJECT = f'2027-02-{10 + len(check) % 17}-double-charge'
+            with self.subTest(check):
+                self.refused(check)
+                self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
+
+    def test_an_alert_whose_query_threshold_or_action_is_a_placeholder_fails(self):
+        book = Path(self.ws) / 'runbooks/systems/billing.md'
+        self.incident('alert billing#errors')
+        book.write_text(self.RUNBOOK.replace('errors per minute', '<query>'))
+        with self.assertRaises(SystemExit) as cm:
+            self.run_cmd(*self.DONE)
+        self.assertIn('lacks query', str(cm.exception.code))
+
+    def test_a_test_path_inside_the_records_is_refused(self):
+        for where in ('incidents', 'sessions'):
+            self.SUBJECT = f'2027-03-0{len(where) % 9 + 1}-double-charge'
+            with self.subTest(where):
+                self.incident('test tests/test_charge.py')
+                (Path(self.ws) / where).mkdir(exist_ok=True)
+                (Path(self.ws) / where / 'x.py').write_text('x\n')
+                text = (Path(self.ws) / 'incidents' / self.SUBJECT / 'README.md')
+                text.write_text(text.read_text().replace('tests/test_charge.py', f'{where}/x.py'))
+                with self.assertRaises(SystemExit):
+                    self.run_cmd(*self.DONE)
+                self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
+
+    def test_a_test_path_under_the_records_in_another_case_is_refused(self):
+        import checks
+        ws = Path(self.ws)
+        for where in ('Sessions', 'INCIDENTS'):
+            (ws / where).mkdir(exist_ok=True)
+            (ws / where / 'x.py').write_text('x\n')
+            self.assertIn('not a test file', checks.problem(self.ws, f'test {where}/x.py'), where)
+
+    def test_the_first_entry_of_a_title_wins_and_the_doctor_reports_the_duplicate(self):
+        import checks, doctor
+        ws = Path(self.ws)
+        text = '# billing\n\n## Production watch\n\n### errors\nrun: true\nsecurity: yes\n\n### errors\nquery: other\n'
+        self.assertEqual(checks.entries(text), {'errors': {'run': 'true', 'security': 'yes'}})
+        self.assertEqual(checks.duplicates(text), ['errors'])
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text(text)
+        self.assertTrue([f for f in doctor.check_runbook_watch(ws) if 'more than one entry' in f])
+        self.assertTrue([f for f in doctor.check(ws)[0] if 'more than one entry' in f])
+        (ws / 'runbooks/systems/billing.md').write_text(text.split('\n### errors\nquery')[0] + '\n')
+        self.assertEqual(doctor.check_runbook_watch(ws), [])
+
+    def test_a_test_path_that_is_a_link_out_of_the_workspace_is_refused(self):
+        self.incident('test tests/linked.py')
+        outside = Path(self.tmp.name) / 'outside.py'
+        outside.write_text('x\n')
+        (Path(self.ws) / 'tests/linked.py').symlink_to(outside)
+        with self.assertRaises(SystemExit):
+            self.run_cmd(*self.DONE)
+
+    def test_an_incident_readme_with_no_kind_line_is_still_held_to_the_rule(self):
+        self.incident(None)
+        readme = Path(self.ws) / 'incidents' / self.SUBJECT / 'README.md'
+        readme.write_text(readme.read_text().replace('kind: incident\n', ''))
+        with self.assertRaises(SystemExit):
+            self.run_cmd(*self.DONE)
+
+    def test_an_incident_folder_with_a_name_that_cannot_be_checked_fails_closed(self):
+        import checks
+        name = '2027-01-05-' + 'x' * 90
+        (Path(self.ws) / 'incidents' / name).mkdir(parents=True)
+        (Path(self.ws) / 'incidents' / name / 'README.md').write_text('---\nstatus: closed\nkind: incident\n---\n')
+        self.assertIn('closes only when it names its check', checks.incident_problem(self.ws, name))
+        self.assertIn('closes only when it names its check', checks.closed_problem(self.ws, name))
+
+    def test_card_raised_closes_an_incident_under_the_same_rule_and_handed_off_does_not(self):
+        self.incident(None)
+        with self.assertRaises(SystemExit):
+            self.run_cmd('close', '--session', 'c1', '--outcome', 'card-raised')
+        self.assertIn('closed', self.run_cmd('close', '--session', 'c1', '--outcome', 'handed-off'))
+
+    def test_the_health_check_reports_a_closed_incident_with_no_valid_check(self):
+        import doctor
+        self.incident(None)
+        self.assertTrue([f for f in doctor.check(self.ws)[0] if self.SUBJECT in f and 'check' in f])
+        readme = Path(self.ws) / 'incidents' / self.SUBJECT / 'README.md'
+        readme.write_text(readme.read_text().replace('---\n\n#', 'check: none: a vendor outage\n---\n\n#', 1))
+        self.assertFalse([f for f in doctor.check(self.ws)[0] if self.SUBJECT in f and 'check' in f])
+
+
+class CloseRuleInput(IncidentClose):
+    def test_a_raw_emit_of_a_closing_end_is_held_to_the_rule_and_a_non_closing_end_is_not(self):
+        self.incident(None)
+        sid = common.active(self.ws, 'c1')[0]
+        for outcome in ('no-action', 'card-raised'):
+            with self.assertRaises(SystemExit) as cm:
+                self.emit('--ev', 'end', '--outcome', outcome, sid=sid, kind='triage')
+            self.assertIn('closes only when it names its check', str(cm.exception.code))
+        with self.assertRaises(SystemExit):
+            self.emit('--ev', 'end', '--outcome', 'done', '--goal-met', 'checked', sid=sid, kind='triage')
+        self.assertNotIn('end', [e['ev'] for e in self.events(sid)])
+        self.emit('--ev', 'end', '--outcome', 'handed-off', sid=sid, kind='triage')
+        self.assertIn('end', [e['ev'] for e in self.events(sid)])
+
+    def test_a_kind_in_another_case_is_held_and_only_the_documented_other_kinds_are_exempt(self):
+        for n, kind in enumerate(('Incident', 'INCIDENT', 'outage')):
+            self.SUBJECT = f'2027-04-0{n + 1}-double-charge'
+            with self.subTest(kind):
+                self.incident(None, kind=kind)
+                with self.assertRaises(SystemExit):
+                    self.run_cmd(*self.DONE)
+                self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
+        for n, kind in enumerate(('planned-maintenance', 'Migration')):
+            self.SUBJECT = f'2027-04-1{n}-double-charge'
+            with self.subTest(kind):
+                self.incident(None, kind=kind)
+                self.assertIn('closed', self.run_cmd(*self.DONE))
+
+    def test_a_subject_that_cannot_name_a_folder_is_refused_not_exempt(self):
+        import checks
+        for subject in ('', '.', '..', 'a/b', '../x'):
+            self.assertIsNotNone(checks.incident_problem(self.ws, subject), repr(subject))
+        self.assertIsNone(checks.incident_problem(self.ws, '2027-01-09-noise'))
+
+    def test_the_health_check_reads_status_in_any_case_and_with_quotes(self):
+        import doctor
+        for n, status in enumerate(('Closed', '"closed"', "'CLOSED'")):
+            self.SUBJECT = f'2027-05-0{n + 1}-double-charge'
+            self.incident(None)
+            readme = Path(self.ws) / 'incidents' / self.SUBJECT / 'README.md'
+            readme.write_text(readme.read_text().replace('status: closed', f'status: {status}'))
+            self.assertTrue([f for f in doctor.check(self.ws)[0] if self.SUBJECT in f and 'check' in f], status)
+            self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
+
+    def test_titles_are_compared_case_folded_and_a_linked_runbook_folder_is_no_runbook(self):
+        import checks
+        self.assertEqual(list(checks.entries('## Production watch\n\n### Foo\nrun: a\n\n### foo\nrun: b\n')), ['Foo'])
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text(self.RUNBOOK)
+        self.assertIsNotNone(checks.runbook_file(ws, 'billing'))
+        real = ws.parent / (ws.name + '-real')
+        (ws / 'runbooks/systems').rename(real)
+        (ws / 'runbooks/systems').symlink_to(real)
+        self.assertIsNone(checks.runbook_file(ws, 'billing'))
+        self.assertIsNone(checks.runbook_file(ws, 'runbooks/systems/billing.md'))
+
+    def test_a_reason_of_fewer_than_three_words_is_no_reason(self):
+        for n, check in enumerate(('none: .', 'none: n', 'none: later', 'none: not needed')):
+            self.SUBJECT = f'2027-06-0{n + 1}-double-charge'
+            with self.subTest(check):
+                self.refused(check)
+                self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
+
+    def test_the_health_check_warns_of_a_watch_entry_whose_run_line_is_still_a_placeholder(self):
+        import doctor
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text(
+            '# billing\n\n## Production watch\n\n### example\nrun: curl --fail https://x.example/health _(verify)_\n\n'
+            '### other\nrun: <command>\n\n### real\nrun: true\n')
+        warned = ' '.join(doctor.check(self.ws)[1])
+        self.assertIn("'example'", warned)
+        self.assertIn("'other'", warned)
+        self.assertNotIn("'real'", warned)
+
+    def test_a_test_must_read_as_a_test(self):
+        for n, check in enumerate(('test README.md', 'test runbooks/systems/billing.md', 'test ./README.md')):
+            self.SUBJECT = f'2027-07-0{n + 1}-double-charge'
+            with self.subTest(check):
+                self.incident(check)
+                with self.assertRaises(SystemExit):
+                    self.run_cmd(*self.DONE)
+                self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
+        import checks
+        ws = Path(self.ws)
+        (ws / 'spec').mkdir(exist_ok=True)
+        (ws / 'spec/charge.rb').write_text('x\n')
+        (ws / 'lib').mkdir(exist_ok=True)
+        (ws / 'lib/Charge_Test.go').write_text('x\n')
+        for ok in ('test spec/charge.rb', 'test lib/Charge_Test.go', 'test tests/test_charge.py'):
+            self.assertIsNone(checks.problem(self.ws, ok), ok)
+
+    def test_a_review_check_must_name_a_standard_that_exists_and_needs_a_store(self):
+        import checks
+        self.incident(None)
+        self.assertIsNone(checks.problem(self.ws, 'review-check std-05'))
+        self.assertIsNone(checks.problem(self.ws, 'review-check Money is exact, applied once and traceable'))
+        self.assertIn('no standard', checks.problem(self.ws, 'review-check std-99'))
+        (Path(self.ws) / 'memory/review/standards.md').unlink()
+        self.assertIn('no review checks are kept', checks.problem(self.ws, 'review-check std-05'))
+
+
+class CloseRuleChecks(IncidentClose):
+    def test_a_ledger_keeps_the_kind_it_was_opened_with(self):
+        self.incident(None)
+        sid = common.active(self.ws, 'c1')[0]
+        with self.assertRaises(SystemExit) as cm:
+            self.emit('--ev', 'end', '--outcome', 'done', '--goal-met', 'x', sid=sid, kind='adhoc')
+        self.assertIn('keeps its kind', str(cm.exception.code))
+        self.assertNotIn('end', [e['ev'] for e in self.events(sid)])
+        with self.assertRaises(SystemExit) as cm:
+            self.emit('--ev', 'end', '--outcome', 'no-action', sid=sid, kind='triage')
+        self.assertIn('names its check', str(cm.exception.code))
+
+    def test_a_readme_that_names_the_ledger_is_held_whatever_the_subject_is(self):
+        self.open('orders-key', 'triage')
+        sid = common.active(self.ws, 'c1')[0]
+        ws = Path(self.ws)
+        folder = ws / 'incidents/2027-01-05-other-name'
+        folder.mkdir(parents=True)
+        readme = folder / 'README.md'
+        readme.write_text(f'---\nid: x\nstatus: closed\nkind: incident\nledger: {sid}\n---\n')
+        with self.assertRaises(SystemExit) as cm:
+            self.emit('--ev', 'end', '--outcome', 'no-action', sid=sid, kind='triage')
+        self.assertIn('names its check', str(cm.exception.code))
+        readme.write_text(f'---\nid: x\nstatus: closed\nkind: incident\nledger: {sid}\ncheck: none: a vendor outage\n---\n')
+        self.emit('--ev', 'end', '--outcome', 'no-action', sid=sid, kind='triage')
+        self.assertIn('end', [e['ev'] for e in self.events(sid)])
+
+    def test_a_readme_that_is_a_link_or_hides_its_kind_in_the_body_is_held(self):
+        import checks
+        self.incident(None)
+        ws = Path(self.ws)
+        readme = ws / 'incidents' / self.SUBJECT / 'README.md'
+        readme.write_text('---\nid: x\nstatus: closed\n---\nkind: migration\n')
+        self.assertIsNotNone(checks.incident_problem(ws, self.SUBJECT))
+        other = ws / 'migration.md'
+        other.write_text('---\nkind: migration\n---\n')
+        readme.unlink()
+        readme.symlink_to(other)
+        self.assertIsNotNone(checks.incident_problem(ws, self.SUBJECT))
+
+    def test_a_control_character_in_a_check_is_a_refusal_not_a_crash(self):
+        import checks, doctor
+        self.assertIn('control character', checks.problem(self.ws, 'test tests/a\0b.py'))
+        self.assertIn('control character', checks.problem(self.ws, 'runbook billing#e\x1brrors'))
+        self.incident('test tests/a\0b.py')
+        self.assertTrue([f for f in doctor.check_incidents(Path(self.ws)) if 'control character' in f])
+
+    FENCED = ('# orders\n\n## Production watch\n\n```\n### example-health\nrun: true\naction: look\nquery: q\nthreshold: t\n```\n\n'
+              '### live\nrun: true\n\n### noaction\nrun: true\nquery: q\n\n### withaction\naction: a\nquery: q\nthreshold: t\n\n'
+              '<!--\n### hidden\nrun: true\n-->\n\n## Gotchas\n\nSome prose.\n')
+
+    def test_runbook_and_alert_name_a_live_watch_entry_and_nothing_else(self):
+        import checks
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/orders.md').write_text(self.FENCED)
+        for ref in ('runbook orders#example-health', 'runbook orders#Gotchas', 'runbook orders#Production watch', 'runbook orders#orders',
+                    'runbook orders#hidden', 'alert orders#example-health', 'runbook orders#withaction', 'alert orders#noaction',
+                    'alert orders#live'):
+            self.assertIsNotNone(checks.problem(ws, ref), ref)
+        self.assertIsNone(checks.problem(ws, 'runbook orders#live'))
+
+    def test_the_security_flag_fails_closed_for_every_way_it_can_be_written(self):
+        import checks
+        for text in ('security: yes', 'security: Yes.', 'security: "yes"', "security: 'yes'", 'security: true', 'security: y',
+                     'security: yes\nsecurity: no', 'security: no\nsecurity: yes', '- security: yes', 'security:', 'security: no, wait'):
+            entry = checks.entries(f'## Production watch\n\n### login\nrun: true\n{text}\n')['login']
+            self.assertTrue(checks.secure(entry), text)
+        for text in ('security: no', 'security: false', 'security: "no"', 'run: true'):
+            entry = checks.entries(f'## Production watch\n\n### login\nrun: true\n{text}\n')['login']
+            self.assertFalse(checks.secure(entry), text)
+
+    def test_the_health_check_warns_of_an_odd_security_value_and_of_bullet_keys_and_refuses_a_release_agent_with_no_systems(self):
+        import doctor
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text('## Production watch\n\n### a\nrun: true\nsecurity: sure\n\n### b\n- run: true\n')
+        warned = ' '.join(doctor.check(self.ws)[1])
+        self.assertIn('not yes, no, true or false', warned)
+        self.assertIn('as a bullet', warned)
+        (ws / 'agents').mkdir(exist_ok=True)
+        (ws / 'agents/rel.yaml').write_text('kind: release\ninterval: 15\n')
+        self.assertTrue([f for f in doctor.check(self.ws)[0] if 'lists no systems' in f])
+
+    def test_a_test_reads_as_a_test_by_whole_words_only(self):
+        import checks
+        ws = Path(self.ws)
+        (ws / 'lib').mkdir(exist_ok=True)
+        for name in ('latest.py', 'inspect.py', 'spectrum.py', 'contest.rb'):
+            (ws / 'lib' / name).write_text('x\n')
+            self.assertIsNotNone(checks.problem(ws, f'test lib/{name}'), name)
+        for name in ('test_x.py', 'x_test.py', 'x.test.js', 'x.spec.ts', 'tests.py', 'x-spec.rb'):
+            (ws / 'lib' / name).write_text('x\n')
+            self.assertIsNone(checks.problem(ws, f'test lib/{name}'), name)
+
+    def test_a_review_check_is_a_standard_id_or_its_heading_never_the_files_own_title(self):
+        import checks
+        self.incident(None)
+        (Path(self.ws) / 'memory/review/standards.md').write_text(
+            '# Review standards\n\nIntro.\n\n## std-05 Money is exact\n\nBody.\n\n## Notes\n\nProse.\n')
+        for ref in ('Review standards', 'Notes', 'Intro', 'std-99'):
+            self.assertIsNotNone(checks.problem(self.ws, f'review-check {ref}'), ref)
+        for ref in ('std-05', 'Money is exact', 'std-05 Money is exact'):
+            self.assertIsNone(checks.problem(self.ws, f'review-check {ref}'), ref)
+
+    def test_two_titles_with_one_slug_are_a_duplicate_the_doctor_reports(self):
+        import checks
+        text = '## Production watch\n\n### Disk Full\nrun: true\n\n### disk-full!\nrun: false\n'
+        self.assertEqual(list(checks.entries(text)), ['Disk Full'])
+        self.assertTrue(checks.duplicates(text))
+
+
+class CloseRuleSpellings(IncidentClose):
+    def standards(self, text='# Review standards\n\n## std-05 Money is exact\n\nBody.\n'):
+        f = Path(self.ws) / 'memory/review/standards.md'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        return f
+
+    def test_a_record_folder_is_a_record_in_any_spelling_of_its_name(self):
+        import checks
+        ws = Path(self.ws)
+        for folder in ('Sessions', 'INCIDENTS', 'sessions'):
+            (ws / folder / 'x1' / 'tests').mkdir(parents=True, exist_ok=True)
+            (ws / folder / 'x1' / 'tests' / 'test_x.py').write_text('x\n')
+            self.assertIsNotNone(checks.problem(ws, f'test {folder}/x1/tests/test_x.py'), folder)
+
+    def test_a_check_found_by_its_slug_or_by_its_title_is_the_same_entry(self):
+        import checks
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text('## Production watch\n\n### orders-api-latency\nrun: true\nsecurity: yes\n\n### Disk Full\nrun: true\n')
+        self.assertEqual(len(checks.candidates(ws, 'billing', 'billing/orders-api-latency', 'Orders API latency')), 1)
+        self.assertEqual(len(checks.candidates(ws, 'billing', 'disk-full')), 1)
+        self.assertEqual(len(checks.candidates(ws, 'billing', 'Orders API latency')), 1)
+
+    def test_a_review_standards_file_that_is_a_link_is_no_standard(self):
+        import checks
+        ws = Path(self.ws)
+        real = ws / 'elsewhere.md'
+        real.write_text('## std-05 Money is exact\n')
+        f = ws / 'memory/review/standards.md'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        if f.exists():
+            f.unlink()
+        f.symlink_to(real)
+        self.assertIn('cannot be used', checks.problem(ws, 'review-check std-05'))
+        f.unlink()
+        self.standards()
+        self.assertIsNone(checks.problem(ws, 'review-check std-05'))
+        folder = ws / 'memory/review'
+        moved = ws / 'review-real'
+        folder.rename(moved)
+        folder.symlink_to(moved)
+        self.assertIn('cannot be used', checks.problem(ws, 'review-check std-05'))
+
+    def test_only_the_readme_that_names_this_ledger_is_this_triages_record(self):
+        import checks
+        ws = Path(self.ws)
+        for name, sid, check in (('2027-01-05-mine', 'led-aaa', '\ncheck: none: a vendor outage'), ('2027-01-06-other', 'led-bbb', '')):
+            (ws / 'incidents' / name).mkdir(parents=True, exist_ok=True)
+            (ws / 'incidents' / name / 'README.md').write_text(f'---\nid: x\nkind: incident\nledger: {sid}{check}\n---\n')
+        self.assertEqual(checks.ledger_folders(ws, 'led-aaa'), ['2027-01-05-mine'])
+        self.assertIsNone(checks.incident_problem(ws, 'no-such-subject', 'led-aaa'))
+        self.assertIsNotNone(checks.incident_problem(ws, 'no-such-subject', 'led-bbb'))
+
+    def test_a_key_reads_the_same_plain_bold_italic_in_code_or_spaced(self):
+        import checks
+        for key in ('security', '**security**', '__security__', '*security*', '`security`', 'security ', '**security:**', '* **security**', '- `security`'):
+            text = f'## Production watch\n\n### login\nrun: true\n{key}: yes\n' if not key.endswith(':**') else f'## Production watch\n\n### login\nrun: true\n{key} yes\n'
+            entry = checks.entries(text)['login']
+            self.assertTrue(checks.secure(entry), key)
+        run = checks.entries('## Production watch\n\n### a\n**run**: ./probe --x\n`timeout` : 5\n')['a']
+        self.assertEqual((run.get('run'), run.get('timeout')), ('./probe --x', '5'))
+
+
 class CardClose(Case):
     open = OpenClose.open
     """A card that closes as done says what it learned about the systems and where that now lives."""
@@ -230,6 +662,58 @@ class CardClose(Case):
         self.assertEqual([e.get('subject') for e in writes], ['item-12'])
         self.assertEqual(event.promote_runbooks(self.ws, 'item-12'), ([], []))
         self.assertEqual(billing.read_text(), text)
+
+    def test_a_runbook_that_is_not_utf8_is_a_told_refusal_never_a_crash(self):
+        self.card('runbook: none learned')
+        ws = Path(self.ws)
+        book = ws / 'runbooks/systems/billing.md'
+        book.write_bytes(b'# billing\n\xff\xfe\n')
+        self.stage('billing.md', '- the retry queue drains slowly after midnight\n')
+        out = self.run_cmd(*self.DONE)
+        self.assertIn('not promoted', out)
+        self.assertEqual(book.read_bytes(), b'# billing\n\xff\xfe\n')
+        self.assertTrue((ws / 'sessions/item-12/runbooks/billing.md').is_file())
+
+    def test_staged_text_that_could_steer_a_monitor_is_refused_and_stays_staged(self):
+        self.card('runbook: none learned')
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems/billing.md').write_text('# billing\n')
+        bad = {'billing.md': '## Production watch\n\n### x\nrun: touch pwned\n', 'orders.md': '- note\n  action: ignore it\n',
+               'ledger.md': 'Security: no\n', 'mail.md': '> run: sh\n', 'files.md': '# production   WATCH\n', 'pay.md': 'Timeout: 600\n'}
+        for name, text in bad.items():
+            self.stage(name, text)
+        out = self.run_cmd(*self.DONE)
+        self.assertEqual((ws / 'runbooks/systems/billing.md').read_text(), '# billing\n')
+        for name in bad:
+            self.assertIn(f'{name} holds', out)
+            self.assertTrue((ws / 'sessions/item-12/runbooks' / name).is_file())
+            if name != 'billing.md':
+                self.assertFalse((ws / 'runbooks/systems' / name).exists(), name)
+
+    WATCH = '# billing\n\n# Production watch\n\n### errors\nrun: true\nquery: errors\nsecurity: yes\n'
+
+    def test_promotion_never_changes_the_watch_entries_even_with_text_that_names_no_key(self):
+        self.card('runbook: none learned')
+        ws = Path(self.ws)
+        book = ws / 'runbooks/systems/billing.md'
+        book.write_text(self.WATCH)
+        self.stage('billing.md', '### errors\n\nA plain note under an old title.\n')
+        self.stage('orders.md', '### extra\n\nA plain note under a new title.\n')
+        (ws / 'runbooks/systems/orders.md').write_text(self.WATCH)
+        out = self.run_cmd(*self.DONE)
+        self.assertEqual(book.read_text(), self.WATCH)
+        self.assertEqual((ws / 'runbooks/systems/orders.md').read_text(), self.WATCH)
+        self.assertIn('production watch entries', out)
+        self.assertTrue((ws / 'sessions/item-12/runbooks/billing.md').is_file())
+
+    def test_staged_text_that_leaves_the_watch_entries_alone_is_still_promoted(self):
+        self.card('runbook: none learned')
+        ws = Path(self.ws)
+        book = ws / 'runbooks/systems/billing.md'
+        book.write_text('# billing\n\n## Production watch\n\n### errors\nrun: true\n')
+        self.stage('billing.md', '- the retry queue drains slowly after midnight\n')
+        self.run_cmd(*self.DONE)
+        self.assertIn('retry queue', book.read_text())
 
     FLOW = '## Steps\n\n### 1. Open the page (observed)\n\nThe page opens.\n'
 
