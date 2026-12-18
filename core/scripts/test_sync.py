@@ -251,6 +251,44 @@ class RefusedWorktree(Case):
                 self.assertEqual(code, 0, text)
                 self.assertTrue(self.level())
 
+    def killed_setup(self, checkout):
+        """The state a hard kill leaves between the record write and the replay: a registered worktree at the team's copy."""
+        self.commit(self.ws, f'mine {checkout}', **{'notes.md': f'one\n{checkout}\n'})
+        testenv.sh(self.ws, 'git', 'fetch', '-q', 'origin')
+        w = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(w), 'origin/main')
+        if checkout:
+            testenv.sh(w, 'git', 'checkout', '-q')
+        common = Path(testenv.sh(self.ws, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
+        (common / sync.NAME).write_text(f'worktree={w}\nhead={self.rev("HEAD")}\n')
+        return w
+
+    def test_a_setup_killed_before_or_after_checkout_leaves_no_waiting_replay(self):
+        for checkout in (False, True):
+            with self.subTest(checkout=checkout):
+                w = self.killed_setup(checkout)
+                code, text = self.sync()
+                self.assertEqual(code, 0, text)
+                self.assertIn('cleared the record', text)
+                self.assertFalse(w.exists())
+                self.assertTrue(self.level())
+
+    def test_a_recorded_worktree_with_a_cherry_pick_under_way_is_kept(self):
+        w = self.killed_setup(True)
+        gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
+        (gitdir / 'CHERRY_PICK_HEAD').write_text(self.rev('HEAD') + '\n')
+        code, text = self.sync()
+        self.assertNotEqual(code, 0)
+        self.assertIn('already waiting', text)
+        self.assertTrue(w.exists())
+
+    def test_a_recorded_worktree_with_a_replayed_commit_is_kept(self):
+        w = self.killed_setup(True)
+        testenv.sh(w, 'git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'replayed')
+        code, text = self.sync()
+        self.assertNotEqual(code, 0)
+        self.assertIn('already waiting', text)
+
     def test_a_recorded_replay_folder_that_cannot_be_listed_stops_the_sync(self):
         self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
         kept = Path(tempfile.mkdtemp(dir=self.tmp.name))

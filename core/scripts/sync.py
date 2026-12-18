@@ -366,12 +366,24 @@ class Sync:
             raise Stop(1, gained)
         self.restore_carried()
 
-    @staticmethod
-    def abandoned(folder):
+    def abandoned(self, folder):
+        """Whether a recorded replay never started: its folder is gone or empty, or it is a worktree with no pick under way
+        whose head the team's copy already holds, which is all a setup killed before the replay leaves."""
         try:
-            return not folder.is_dir() or not any(folder.iterdir())
+            if not folder.is_dir() or not any(folder.iterdir()):
+                return True
         except OSError:
             return False
+        code, top = run(folder, 'rev-parse', '--path-format=absolute', '--show-toplevel')
+        if code or os.path.realpath(top.strip()) != os.path.realpath(folder) or (folder / '.git').is_dir():
+            return False
+        code, gitdir = run(folder, 'rev-parse', '--path-format=absolute', '--git-dir')
+        if code:
+            return False
+        if any((Path(gitdir.strip()) / n).exists() for n in ('CHERRY_PICK_HEAD', 'sequencer', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD')):
+            return False
+        code, head = run(folder, 'rev-parse', '-q', '--verify', 'HEAD')
+        return not code and ok(self.ws, 'merge-base', '--is-ancestor', head.strip(), self.origin)
 
     def set_up_worktree(self):
         out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(self.w), self.origin)
