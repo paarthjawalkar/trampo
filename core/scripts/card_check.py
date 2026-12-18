@@ -7,6 +7,7 @@ import argparse
 import json
 import re
 import sys
+import time
 import unicodedata
 from pathlib import Path
 
@@ -153,11 +154,9 @@ def touches(secs):
     return any(w in SURFACES for w in words)
 
 
-def current_reason(ws, card):
-    """The reason the record says now: `Touches: <word>` for a Touches word that is money, personal-data or a security
-    surface, `Touches: <word> is not a known word`, `bug item` for a Kind word that starts with bug (or is defect),
-    `Kind is not set` for a Kind row that is empty or unedited. A record with neither row gives None, and so does one that
-    cannot be read."""
+def facts(ws, card):
+    """(Touches words or None, Kind words or None) of the record, each None when the record has no such row, or None when the
+    record cannot be read. A Kind row that is empty or unedited gives an empty list."""
     try:
         rel = f'sessions/{card}/session.md'
         if not CARD.fullmatch(str(card)) or common.path_problem(ws, rel):
@@ -165,38 +164,71 @@ def current_reason(ws, card):
         secs, _ = sections((Path(ws) / rel).read_text(encoding='utf-8'))
     except (OSError, UnicodeDecodeError):
         return None
-    words = touch_words(secs) or []
-    for word in words:
+    kinds = [words_of(cell(' '.join(row[1:]))) for row in secs[''][1:] if row and row[0].lower() == 'kind']
+    return touch_words(secs), ([w for k in kinds for w in k] if any(kinds) else [] if kinds else None)
+
+
+def reason_of(touches, kind):
+    """The reason Touches and Kind give: `Touches: <word>` for a word that is money, personal-data or a security surface,
+    `Touches: <word> is not a known word`, `bug item` for a Kind word that starts with bug (or is defect), `Kind is not set`
+    for a Kind row that is empty or unedited, else None."""
+    for word in touches or []:
         if word in SURFACES + PROVED:
             return f'Touches: {word}'
-    for word in words:
+    for word in touches or []:
         if word not in KNOWN:
             return f'Touches: {word} is not a known word'
-    kinds = [words_of(cell(' '.join(row[1:]))) for row in secs[''][1:] if row and row[0].lower() == 'kind']
-    if any(w.startswith('bug') or w == 'defect' for k in kinds for w in k):
+    if any(w.startswith('bug') or w == 'defect' for w in kind or []):
         return 'bug item'
-    return 'Kind is not set' if any(not k for k in kinds) else None
+    return 'Kind is not set' if kind == [] else None
+
+
+def snapshot_path(ws, item):
+    return common.state_dir(ws) / 'card-check' / (re.sub(r'[^\w.-]', '', str(item)) + '.json')
+
+
+def snapshot_of(ws, item):
+    """The snapshot of the item's card check, {code, reasons, touches, kind, at}, or None when none was taken."""
+    try:
+        got = json.loads(snapshot_path(ws, item).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def snapshot(ws, item):
+    """Take the snapshot of the item's card check where work on it starts, and keep the first one: the record is a file the
+    worker writes, and lowering Touches or Kind later must not lift a proof. It lives in hook-owned state, which the
+    session cannot write. A record that cannot be read is returned and not kept. Never raises."""
+    kept = snapshot_of(ws, item)
+    if kept:
+        return kept
+    r = _check(ws, item)
+    got = facts(ws, item)
+    snap = {'code': r.code, 'reasons': [g['kind'] for g in r.gaps] or ([r.reason] if r.reason else []),
+            'touches': got[0] if got else None, 'kind': got[1] if got else None,
+            'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+    if r.code != 2:
+        try:
+            f = snapshot_path(ws, item)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(snap), encoding='utf-8')
+        except OSError:
+            pass
+    return snap
 
 
 def mutation_reason(ws, card):
-    """Why a PASS on this card needs a mutation proof, or None. The first firm reason any check reads is kept in the
-    workspace's state, which the session cannot write, and from then on the kept one holds: the record is a file the
-    worker writes, and lowering Touches or Kind must not lift the proof."""
-    now = current_reason(ws, card)
-    kept = common.state_dir(ws) / ('mutation-reason.' + re.sub(r'[^\w.-]', '', str(card)))
-    try:
-        said = kept.read_text(encoding='utf-8').strip()
-        if FIRM.fullmatch(said):
-            return said
-    except OSError:
-        pass
-    if now and FIRM.fullmatch(now):
-        try:
-            kept.parent.mkdir(parents=True, exist_ok=True)
-            kept.write_text(now + '\n', encoding='utf-8')
-        except OSError:
-            pass
-    return now
+    """Why a PASS on this card needs a mutation proof, or None. The reason in the snapshot of the card check holds once
+    it is firm (a Touches word of money, personal-data or a security surface, or a bug Kind); a reason that is only an
+    unknown word or an unset Kind is read from the record as it is now, so fixing the record lifts it. With no readable
+    snapshot the record is read as it is."""
+    snap = snapshot(ws, card)
+    kept = reason_of(snap.get('touches'), snap.get('kind'))
+    if kept and FIRM.fullmatch(kept):
+        return kept
+    got = facts(ws, card)
+    return reason_of(*got) if got else None
 
 
 def gaps_of(text):
@@ -259,7 +291,13 @@ def gaps_of(text):
 
 
 def check(ws, card):
-    """The card check of `sessions/<card>/session.md`. Never raises."""
+    """The card check of `sessions/<card>/session.md`, which also takes the item's snapshot if none was taken. Never raises."""
+    r = _check(ws, card)
+    snapshot(ws, card)
+    return r
+
+
+def _check(ws, card):
     rel = f'sessions/{card}/session.md'
     try:
         if not CARD.fullmatch(str(card)):
@@ -278,7 +316,6 @@ def check(ws, card):
             gaps = gaps_of(text)
         except Unreadable as e:
             raise Unreadable(f'{rel}: {e}')
-        mutation_reason(ws, card)
         return Result(1 if gaps else 0, gaps)
     except Unreadable as e:
         return Result(2, reason=str(e))

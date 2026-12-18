@@ -716,6 +716,7 @@ def dispatch(run, item, brief, worktree):
     why = unready(run, item)
     if why:
         raise Refused(why)
+    card_check.snapshot(run.ws, item)
     if common.hook_mode(run.ws, 'card-check', 'log') == 'block':
         why = card_check.refusal(run.ws, item)
         if why:

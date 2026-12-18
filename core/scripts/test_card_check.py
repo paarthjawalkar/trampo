@@ -228,16 +228,16 @@ class Round2(Case):
 
     def test_the_proof_reason_names_the_touched_word_or_the_bug(self):
         for word in ('money', 'personal-data', 'gate'):
-            (self.ws / '.trampo/state/mutation-reason.X-1').unlink(missing_ok=True)
+            (self.ws / '.trampo/state/card-check/X-1.json').unlink(missing_ok=True)
             self.put(record(word, misuse=[REFUSAL]))
             self.assertEqual(f'Touches: {word}', card_check.mutation_reason(self.ws, 'X-1'), word)
-        (self.ws / '.trampo/state/mutation-reason.X-1').unlink(missing_ok=True)
+        (self.ws / '.trampo/state/card-check/X-1.json').unlink(missing_ok=True)
         self.put(record('none'))
         self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
-        (self.ws / '.trampo/state/mutation-reason.X-1').unlink(missing_ok=True)
+        (self.ws / '.trampo/state/card-check/X-1.json').unlink(missing_ok=True)
         self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | Bug |'))
         self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'))
-        (self.ws / '.trampo/state/mutation-reason.X-1').unlink(missing_ok=True)
+        (self.ws / '.trampo/state/card-check/X-1.json').unlink(missing_ok=True)
         self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | <bug, or task> |'))
         self.assertEqual('Kind is not set', card_check.mutation_reason(self.ws, 'X-1'))
         self.assertIsNone(card_check.mutation_reason(self.ws, 'X-9'))
@@ -293,6 +293,29 @@ class Round2(Case):
     def test_the_card_check_itself_records_it(self):
         self.put(record('personal-data'))
         card_check.check(self.ws, 'X-1')
+        self.put(record('none'))
+        self.assertEqual('Touches: personal-data', card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_a_snapshot_holds_the_check_and_the_first_one_stays(self):
+        self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'))
+        self.put(record('money', kind=None) if False else record('money').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | task |'))
+        snap = card_check.snapshot(self.ws, 'X-1')
+        self.assertEqual({'code', 'reasons', 'touches', 'kind', 'at'}, set(snap))
+        self.assertEqual((0, ['money'], ['task']), (snap['code'], snap['touches'], snap['kind']))
+        self.assertEqual(snap, json.loads((self.ws / '.trampo/state/card-check/X-1.json').read_text()))
+        self.put(record('none'))
+        self.assertEqual(snap, card_check.snapshot(self.ws, 'X-1'))
+        self.assertEqual(snap, card_check.snapshot_of(self.ws, 'X-1'))
+
+    def test_a_snapshot_lists_the_gaps_and_a_record_that_cannot_be_read_is_not_kept(self):
+        self.put(record('gate'))
+        self.assertEqual(['misuse'], card_check.snapshot(self.ws, 'X-1')['reasons'])
+        self.assertEqual(2, card_check.snapshot(self.ws, 'X-9')['code'])
+        self.assertIsNone(card_check.snapshot_of(self.ws, 'X-9'))
+
+    def test_the_reason_reads_the_snapshot_before_the_record(self):
+        self.put(record('personal data'))
+        card_check.snapshot(self.ws, 'X-1')
         self.put(record('none'))
         self.assertEqual('Touches: personal-data', card_check.mutation_reason(self.ws, 'X-1'))
 

@@ -621,7 +621,7 @@ class MutationProof(Case):
 
     def test_money_and_each_security_surface_ask_for_it(self):
         for word in ('money', *event.card_check.SURFACES):
-            (Path(self.ws) / '.trampo/state/mutation-reason.item-12').unlink(missing_ok=True)
+            (Path(self.ws) / '.trampo/state/card-check/item-12.json').unlink(missing_ok=True)
             self.assertIn(f'Touches: {word}', self.close(word) or '', word)
 
     def test_a_mutation_that_did_not_apply_is_no_proof(self):
@@ -684,6 +684,13 @@ class MutationProof(Case):
     def test_an_unknown_word_is_a_reason_that_goes_when_it_is_fixed(self):
         self.assertIn('Touches: pii is not a known word', self.close('pii'))
         self.assertIsNone(self.close('none'))
+
+    def test_a_card_session_start_takes_the_snapshot(self):
+        from test_card_check import record
+        (Path(self.ws) / 'sessions/item-12').mkdir(parents=True)
+        (Path(self.ws) / 'sessions/item-12/session.md').write_text(record('money'))
+        self.open('item-12', 'card')
+        self.assertEqual(['money'], event.card_check.snapshot_of(self.ws, 'item-12')['touches'])
 
     def test_the_close_shows_the_independence_flag_and_still_closes(self):
         self.close('none', mutation=None)

@@ -227,7 +227,7 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
 - **Mutation proof.** When the record's `Touches` field names `money`, `personal-data` or a security surface (gate,
   approval, sandbox, path-check, untrusted-input), or its `Kind` field is `bug` (a bug item), a PASS counts only when its pass
   carries a line `Mutation: <file> | <what was removed> | applied: yes | <test> | failed`: a test failing with the guarded
-  behaviour removed. A `Mutation:` line inside a code fence or an HTML comment, or with a `<...>` placeholder for its file, what was removed or test, is no proof. The first reason a check reads for a card is kept by the hooks, so lowering `Touches` or `Kind` later does not lift the proof; an unknown `Touches` word or an unset `Kind` also asks for it. `applied: no`, a result other than `failed` or no line is no proof: the close refuses done and the push
+  behaviour removed. A `Mutation:` line inside a code fence or an HTML comment, or with a `<...>` placeholder for its file, what was removed or test, is no proof. The card check takes a snapshot of the record where work on the item starts (`card_check.snapshot`, kept in `.trampo/state/card-check/<item>.json`, which the session cannot write), so lowering `Touches` or `Kind` later does not lift the proof; an unknown `Touches` word or an unset `Kind` also asks for it. `applied: no`, a result other than `failed` or no line is no proof: the close refuses done and the push
   proof treats the pass as no passing check.
 - Three verdicts: **PASS** with evidence; **FAIL**, which goes back to the implementer; **CANNOT-VERIFY**, which means
   the runbook was not enough: update the runbook, then run again. Never proceed past it.

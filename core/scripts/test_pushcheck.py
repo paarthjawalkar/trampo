@@ -462,14 +462,15 @@ class Independence(Case):
             self.assertFalse(event.qa_writes(self.ws, 'refund-letter').exists(), cmd)
 
     def test_the_write_records_cannot_be_written_or_removed_by_the_session(self):
-        for name in ('qa-writes.refund-letter', 'mutation-reason.refund-letter'):
+        for name in ('qa-writes.refund-letter', 'card-check/refund-letter.json'):
             rel = f'.trampo/state/{name}'
             (self.ws / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.ws / rel).write_text('{}\n')
             for kind, call in (('Write', {'file_path': str(self.ws / rel), 'content': 'x'}),
                                ('Edit', {'file_path': str(self.ws / rel), 'old_string': '{}', 'new_string': 'x'}),
                                ('Bash', {'command': f'rm {rel}'}), ('Bash', {'command': f'echo x > {rel}'}),
-                               ('Bash', {'command': f'echo x >> {rel}'}), ('Bash', {'command': f'rm -f .trampo/state/qa-*'})):
+                               ('Bash', {'command': f'echo x >> {rel}'}), ('Bash', {'command': 'rm -f .trampo/state/qa-*'}),
+                               ('Bash', {'command': 'rm -rf .trampo/state/card-check'}), ('Bash', {'command': 'rm -rf .trampo/state'})):
                 why = hooks.gate({'tool_name': kind, 'tool_input': call, 'cwd': str(self.ws), 'session_id': 'c1'})
                 self.assertTrue(why, (name, kind, call))
             self.assertIsNone(self.shell(f'cat {rel}'))

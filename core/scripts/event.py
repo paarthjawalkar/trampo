@@ -275,6 +275,8 @@ def open_session(ws, a):
     f = active_file(ws, a.session)
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(f'{sid} {a.kind}\n', encoding='utf-8')
+    if a.kind == 'card':
+        card_check.snapshot(ws, a.subject)
     return said
 
 
