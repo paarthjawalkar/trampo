@@ -16,6 +16,7 @@
   agent.py --ws W wait NAME ITEM KEY   a worker's own word that ITEM waits on the answer to the question it asked as KEY
   agent.py --ws W recover NAME --controller ID
                                   once per controller start: resume each worker the runtime no longer runs from its recorded session
+  agent.py --ws W close-watch NAME ITEM  close a failed release watch: its record needs a `check:` line (checks.py)
   agent.py --ws W pause NAME      stop NAME's ticks until `resume`; a person's switch
   agent.py --ws W resume NAME
   agent.py --ws W last NAME       the one word the last tick left
@@ -34,6 +35,9 @@ agents/NAME.yaml:
   stuck_hours / dirty_hours: (monitor) limits, default 8 and 1
   claim_hours: (monitor) a claim taken this many hours before its holder's last tick is told to a person once (default 8)
   systems / window_hours: (release) the systems whose checks are read, and how long an item is watched after it is done (default 24)
+  checkpoints_hours: (release) a sorted list of hours after the window opens: the checks are read at each, and it replaces window_hours
+  revert: (release) a program in the workspace that prepares a revert branch (args: ITEM COMMIT...); a failed watch opens a review request for it
+  alert_action_hours: (release) how long an alarm may fire with no action recorded before the approvers are told (default 24)
   undeployed_days: (release) how long a done item waits for the production deploy the code host reports before it is left
                    unwatched and a person told (default 14); only with the code host's deploys step
 
@@ -70,6 +74,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import approval
+import checks
 import claims
 import colours
 import release_gate
@@ -186,7 +191,7 @@ def moved_once(ws):
 # every state file an agent keeps as JSON: one that cannot be read stops the agent rather than read as empty
 STATE = ('pool', 'waits', 'told', 'watching', 'seen', 'reviews', 'intake', 'launched', 'proofs', 'dispositions', 'ready',
          'declined', 'reported', 'scanned', 'questions', 'research', 'coverage', 'noted', 'blockers', 'notices', 'sessions')
-STATE += ('held',)
+STATE += ('held', 'alarms')
 
 
 class Damaged(SystemExit):
@@ -328,7 +333,7 @@ def launch(ws, cfg, item, ports=(), brief=None, extra=None):
 
 
 AGENT_ENV = 'TRAMPO_AGENT'
-STARTS = ('run', 'tick', 'monitor', 'release', 'review', 'pause', 'resume', 'recover')
+STARTS = ('run', 'tick', 'monitor', 'release', 'review', 'pause', 'resume', 'recover', 'close-watch')
 JUDGING = ('freeze', 'replay', 'judge')
 QUIET_VERBS = ('new', 'reviewed', 'not-reviewed', 'wait', 'handover', 'last')
 
@@ -1836,7 +1841,108 @@ def opened(ws, item, now):
         return (None, None) if rows == [] else ({'since': now}, why)
     builds = {r['build'] for r in rows}
     # a redeploy's last good build is itself a build of this change, so it is nothing to go back to
-    return {'since': rows[-1]['at'], 'last_good': list(dict.fromkeys(r['last_good'] for r in rows if r['last_good'] not in builds))}, None
+    return {'since': rows[-1]['at'], 'last_good': list(dict.fromkeys(r['last_good'] for r in rows if r['last_good'] not in builds)),
+            'commits': list(dict.fromkeys(c for r in rows for c in r.get('commits', [])))}, None
+
+
+REVERT = 'git revert -m 1'
+REVERT_BRANCH = re.compile(r'revert/[\w.#-]{1,100}', re.ASCII)
+ALARM_ID = re.compile(r'\w[\w./#:-]{0,79}', re.ASCII)
+ALARM_DAYS = 30
+ALARM_REPEATS = 3
+ALARMS = Path('sessions') / 'release-monitor' / 'alarms'
+
+
+def checked(ws, cfg):
+    """The checks of every system the definition lists that are not passing, as one line each."""
+    bad = []
+    for system in common.listed(cfg, 'systems'):
+        rows = slot_rows(ws, 'monitoring', 'checks', system)
+        if not rows:
+            bad.append(f'{system}: the monitoring slot reports no checks, so nothing can be called passing')
+        bad += [f"{shown(system, 60)}/{shown(c.get('check'), 60)}: {shown(c.get('detail') or c.get('state'), 120)}"
+                for c in rows or [] if c.get('state') != 'passing']
+    return bad
+
+
+def checkpoint_read(ws, cfg, points, watch, now):
+    """(verdict, bad, the checkpoints now recorded) of one item at this tick. A checkpoint reached is read once; one a later
+    checkpoint was reached before this tick is missed, never read late as if nothing was skipped."""
+    since, recorded = float(watch['since']), {k: dict(v) for k, v in (watch.get('checkpoints') or {}).items()}
+    due = [h for h in points if f'{h:g}' not in recorded and now >= since + h * 3600]
+    bad = []
+    for h in due[:-1]:
+        recorded[f'{h:g}'] = {'verdict': 'MISSED'}
+    if due:
+        bad = checked(ws, cfg)
+        recorded[f'{due[-1]:g}'] = {'verdict': 'FAIL' if bad else 'PASS', 'at': now, 'late': max(0, now - since - due[-1] * 3600)}
+    verdicts = [r['verdict'] for r in recorded.values()]
+    done = all(f'{h:g}' in recorded for h in points)
+    verdict = 'FAIL' if 'FAIL' in verdicts else ('INCOMPLETE' if 'MISSED' in verdicts else 'PASS') if done else 'WATCHING'
+    return verdict, bad, recorded
+
+
+def checkpoint_lines(points, since, recorded, interval_minutes):
+    out = ['## Checkpoints', '']
+    for h in points:
+        got = recorded.get(f'{h:g}')
+        if not got:
+            out.append(f'- {h:g} h: due {stamp(since + h * 3600)}')
+        elif got['verdict'] == 'MISSED':
+            out.append(f'- {h:g} h: MISSED, the agent did not tick before the next checkpoint')
+        else:
+            late = got['late'] / 60
+            out.append(f"- {h:g} h: {got['verdict']}, read {stamp(got['at'])}" + (f', late by {late:.0f} min' if late > interval_minutes else ''))
+    return out
+
+
+def revert_draft(ws, name, cfg, item, commits, reason, now):
+    """(what the notice says, the record's lines, the review request or None) of the revert a failed watch drafts. It runs the
+    definition's revert program for a branch and opens a review request for it; it never merges and never pushes: a person
+    merges the request or not."""
+    command = f"{REVERT} {' '.join(commits)}" if commits else f"{REVERT} <the change's merge commit>"
+    lines = ['## Revert', '',
+             f"Merge commits of the change: {' '.join(commits)}" if commits else f'The code host names no commit for {item}: it names no commit for its deploys, so read it from the review request that carried the change.',
+             f'Command: {command}']
+    by_hand = "to revert, run git revert -m 1 on the change's merge commits (the record names them)"
+    ref, why = None, ''
+    prog = str(cfg.get('revert') or '')
+    if prog and not commits:
+        why = 'the code host names no commit to revert'
+    elif prog:
+        path = Path(ws) / prog
+        if not path.is_file() or Path(ws).resolve() not in path.resolve().parents:
+            why = 'the revert program is not a file in the workspace'
+        else:
+            try:
+                r = subprocess.run([str(path), '--', item, *commits], cwd=ws, capture_output=True, text=True, errors='replace', timeout=300,
+                                   stdin=subprocess.DEVNULL, env={**os.environ, AGENT_ENV: name})
+                branch = (r.stdout.strip().splitlines() or [''])[-1].strip()
+                why = f'the revert program failed with exit {r.returncode}' if r.returncode else '' if REVERT_BRANCH.fullmatch(branch) \
+                    else 'the revert program named no revert branch'
+            except (OSError, subprocess.TimeoutExpired) as e:
+                why = f'the revert program did not finish ({type(e).__name__})'
+        if not why:
+            draft = mark(ws, name, 'revert', f"Revert {item}: {' '.join(reason.split())[:100]}\n\nThe release watch of {item} failed. "
+                         f'Revert its change with {command}. A person merges this request or not.\n')
+            made = slot_rows(ws, 'code-host', 'open-review', branch, str(draft))
+            ref = str(made[0].get('review')) if made and made[0].get('review') else None
+            why = '' if ref else 'the code host opened no review request'
+    if ref:
+        return (f'revert request {ref} opened, a person merges it or not', lines + [f'Review request: {ref}, a person merges it or not'], ref)
+    if prog:
+        lines.append(f'No review request was opened: {why}.')
+        return (f'no revert request was opened ({why}); {by_hand}, a person decides', lines, None)
+    return (f'{by_hand}, a person decides', lines, None)
+
+
+def kept_check(rec):
+    """The `check:` line a person wrote in a watch record, so a rewrite of the record keeps it."""
+    try:
+        m = checks.CHECK_LINE.search(rec.read_text(encoding='utf-8'))
+    except OSError:
+        return ''
+    return f'\ncheck: {m.group(1)}\n' if m else ''
 
 
 def release(ws, name, now=None, dry=False):
@@ -1846,6 +1952,13 @@ def release(ws, name, now=None, dry=False):
         return finish(ws, name, held, [])
     watching, seen, notes = load(ws, name, 'watching'), load(ws, name, 'seen'), []
     told, started = load(ws, name, 'told'), mark(ws, name, 'seen').exists()
+    points, invalid = common.checkpoints(cfg)
+    if invalid:
+        said = f'agents/{name}.yaml: {invalid}, so the window_hours watch is used until a person fixes it'
+        if dry:
+            notes.append(f'would tell: {said}')
+        elif tell(ws, name, ['checkpoints:invalid'], said, now, every=float('inf')):
+            notes.append(said)
     # the tracker holds every item ever done: what was done before the first tick was released before the watch began
     for row in slot_rows(ws, 'tracker', 'list', '--state', 'done') or []:
         # an id names its record file, so one that could read as a path is never watched
@@ -1882,44 +1995,162 @@ def release(ws, name, now=None, dry=False):
                 continue
             watching[item] = watch
         since, good = float(watch['since']), watch.get('last_good') or []
-        bad = []
-        for system in common.listed(cfg, 'systems'):
-            checks = slot_rows(ws, 'monitoring', 'checks', system)
-            if not checks:
-                bad.append(f'{system}: the monitoring slot reports no checks, so nothing can be called passing')
-            bad += [f"{shown(system, 60)}/{shown(c.get('check'), 60)}: {shown(c.get('detail') or c.get('state'), 120)}"
-                    for c in checks or [] if c.get('state') != 'passing']
-        over = now - since > float(cfg.get('window_hours', 24)) * 3600
-        verdict = 'FAIL' if bad else 'PASS' if over else 'WATCHING'
+        recorded = None
+        if points and not invalid:
+            verdict, bad, recorded = checkpoint_read(ws, cfg, points, watch, now)
+        else:
+            bad = checked(ws, cfg)
+            over = now - since > float(cfg.get('window_hours', 24)) * 3600
+            verdict = 'FAIL' if bad else 'PASS' if over else 'WATCHING'
         if dry:
             notes += [f'would tell: {item}: {b}' for b in bad if f'{item}:{b}' not in told] or [f'{item}: {verdict}, nothing to tell']
+            if bad and not watch.get('revert'):
+                notes.append(f'would draft a revert for {item}' + (' and run its revert program' if cfg.get('revert') else ''))
             continue
         if watch.get('verdict') != verdict:
             diary(ws, name, cfg['kind'], now, 'usage', refs=[item], usage={'check': 'release', 'verdict': verdict})
-        watching[item] = {**watch, 'verdict': verdict}
+        revert = watch.get('revert')
+        if bad and not revert:
+            said, lines, ref = revert_draft(ws, name, cfg, item, watch.get('commits') or [], bad[0], now)
+            revert = {'said': said, 'lines': lines, 'review': ref}
+        watching[item] = {**watch, 'verdict': verdict, **({'checkpoints': recorded} if recorded is not None else {}),
+                          **({'revert': revert} if revert else {})}
         rec.parent.mkdir(parents=True, exist_ok=True)
         rec.write_text(f'# Release watch: {item}\n\nVerdict: {verdict}\n\nWindow opened: {stamp(since)}\n\n'
-                       + (f"Last good build: {', '.join(good)}\n\n" if good else '') + ''.join(f'- {b}\n' for b in bad), encoding='utf-8')
+                       + (f"Last good build: {', '.join(good)}\n\n" if good else '')
+                       + ('\n'.join(checkpoint_lines(points, since, recorded, interval(ws, cfg))) + '\n\n' if recorded is not None else '')
+                       + ''.join(f'- {b}\n' for b in bad) + ('\n' + '\n'.join(revert['lines']) + '\n' if revert else '')
+                       + kept_check(rec), encoding='utf-8')
         # the build to go back to comes first, so the notice's length cap never cuts it
-        fail = f"{item}: release watch FAIL{', last good build ' + ', '.join(good) if good else ''}: "
-        if bad and tell(ws, name, [f'{item}:{b}' for b in bad], fail + '; '.join(bad), now, every=float('inf')):
+        fail = f"{item}: release watch FAIL{', last good build ' + ', '.join(good) if good else ''}{', ' + revert['said'] if revert else ''}: "
+        if bad and tell(ws, name, [f'{item}:{b}' for b in bad], fail + '; '.join(bad), now, every=float('inf'),
+                        research=shown(' | '.join(revert['lines'][2:]), RECORD_CHARS) if revert else ''):
             notes.append(f'{item}: FAIL told')
-        if over and not bad:
+        if recorded is not None and verdict != 'WATCHING' or (recorded is None and verdict == 'PASS'):
             del watching[item]
     if dry:
+        notes += alarm_pass(ws, name, cfg, now, True)
         return 'dry-run', notes
+    notes += alarm_pass(ws, name, cfg, now, False)
     mark(ws, name, 'watching', json.dumps(watching))
     mark(ws, name, 'seen', json.dumps(seen))
-    records = sorted((Path(ws) / 'sessions' / 'release-monitor').glob('*.md'))
+    records = sorted((Path(ws) / 'sessions' / 'release-monitor').glob('*.md')) + sorted((Path(ws) / ALARMS).glob('*.md'))
     said = share(ws, name, now, records)
     return finish(ws, name, 'told' if notes else 'quiet', notes + said)
+
+
+def close_watch(ws, item):
+    """None once the failed watch of `item` is closed, else why it is not: a close needs the `check:` line a person wrote in
+    the record, naming the check that would catch the failure next time (checks.py)."""
+    rec = Path(ws) / 'sessions' / 'release-monitor' / f'{item}.md'
+    if not ITEM_ID.fullmatch(str(item)) or not rec.is_file():
+        return f'there is no watch record for {shown(item, 60)}'
+    text = rec.read_text(encoding='utf-8')
+    if 'Verdict: FAIL' not in text:
+        return f'the watch of {item} is not a FAIL, so there is nothing to close'
+    if re.search(r'(?m)^Closed:', text):
+        return f'the watch of {item} is closed already'
+    why = checks.record_problem(ws, text, f'the watch of {item}')
+    if why:
+        return why
+    rec.write_text(text.rstrip('\n') + f'\n\nClosed: {stamp(time.time())}\n', encoding='utf-8')
+    return None
+
+
+def alarm_field(text, field):
+    m = re.search(rf'(?m)^{re.escape(field)}:[ \t]*(.*)$', text)
+    return m.group(1).strip() if m else ''
+
+
+def alarm_pass(ws, name, cfg, now, dry):
+    """The alarms of the systems this definition lists. Each firing gets a record a person writes the action taken in; an alarm
+    whose runbook entry names no action is told once when it starts, and one that has fired over `alert_action_hours` with
+    no action recorded goes to the approvers once. A check with 3 false alarms, or 3 windows with no action, in 30 days is
+    proposed for a fix or removal once, unless its runbook entry says `security: yes`: that is only told, never removed."""
+    notes = []
+
+    def say(keys, text, research=''):
+        told = load(ws, name, 'told')
+        if dry:
+            if not all(k in told for k in keys):
+                notes.append(f'would tell: {text}')
+        elif tell(ws, name, keys, text, now, every=float('inf'), research=research):
+            notes.append(text)
+    systems = common.listed(cfg, 'systems')
+    try:
+        limit = float(cfg.get('alert_action_hours', 24))
+    except (TypeError, ValueError):
+        limit = 24.0
+    rows = slot_rows(ws, 'monitoring', 'alarms')
+    state = load(ws, name, 'alarms')
+    firing = {str(r['id']): r for r in rows or [] if str(r.get('state')) == 'firing' and str(r.get('system')) in systems
+              and ALARM_ID.fullmatch(str(r.get('id')))}
+    approvers = ', '.join(common.listed(approval.approved_config(ws), 'approvers')) or 'the approvers'
+    for rid, row in firing.items():
+        system = str(row['system'])
+        entry, _ = checks.watch_entry(ws, system, rid, rid.rsplit('/', 1)[-1], row.get('title'))
+        if rid not in state:
+            fired = min(when(row.get('fired')) or now, now)
+            base = f"{re.sub(r'[^A-Za-z0-9.-]+', '-', rid).strip('-')[:60]}-{datetime.fromtimestamp(fired, timezone.utc):%Y%m%dT%H%MZ}"
+            relative = ALARMS / f'{base}.md'
+            for n in range(2, 100):
+                if not (Path(ws) / relative).exists():
+                    break
+                relative = ALARMS / f'{base}-{n}.md'
+            state[rid] = {'fired': fired, 'record': relative.as_posix()}
+            if not dry:
+                (Path(ws) / relative).parent.mkdir(parents=True, exist_ok=True)
+                (Path(ws) / relative).write_text(
+                    f'# Alarm: {rid}\n\nAlarm: {rid}\nSystem: {system}\nFired: {stamp(fired)}\nAction recorded:\nFalse alarm:\nCleared:\n\n'
+                    f"What fired: {shown(row.get('title'), 120)}\n", encoding='utf-8')
+            if not (entry or {}).get('action'):
+                say([f'alarm:{rid}:{state[rid]["record"]}:action'], f'alarm {rid} on {system} fired and its runbook entry names no action: a person adds one', state[rid]['record'])
+        held = state[rid]
+        record = Path(ws) / held['record']
+        text = record.read_text(encoding='utf-8', errors='replace') if record.is_file() else ''
+        if now - held['fired'] > limit * 3600 and not alarm_field(text, 'Action recorded'):
+            say([f"alarm:{rid}:{held['record']}:escalated"],
+                f"{approvers}: alarm {rid} on {system} has fired for {(now - held['fired']) / 3600:.0f} hours and no action is recorded: a person records the action taken",
+                held['record'])
+    for rid in [r for r in state if r not in firing] if rows is not None else []:
+        record = Path(ws) / state[rid]['record']
+        if not dry and record.is_file():
+            text = record.read_text(encoding='utf-8', errors='replace')
+            if not alarm_field(text, 'Cleared'):
+                record.write_text(re.sub(r'(?m)^Cleared:.*$', f'Cleared: {stamp(now)}', text), encoding='utf-8')
+        del state[rid]
+    if not dry:
+        mark(ws, name, 'alarms', json.dumps(state))
+    seen = {}
+    for f in sorted((Path(ws) / ALARMS).glob('*.md')) if (Path(ws) / ALARMS).is_dir() else []:
+        text = f.read_text(encoding='utf-8', errors='replace')
+        rid, system, fired = alarm_field(text, 'Alarm'), alarm_field(text, 'System'), when(alarm_field(text, 'Fired'))
+        if not rid or now - fired > ALARM_DAYS * DAY or fired > now or system not in systems:
+            continue
+        acted = bool(alarm_field(text, 'Action recorded'))
+        ran_over = bool(alarm_field(text, 'Cleared')) or now - fired > limit * 3600
+        mine = seen.setdefault((rid, system), {'false': 0, 'idle': 0})
+        false = alarm_field(text, 'False alarm').casefold().startswith('yes')
+        mine['false'] += false
+        mine['idle'] += not acted and not false and ran_over
+    for (rid, system), n in seen.items():
+        entry, _ = checks.watch_entry(ws, system, rid, rid.rsplit('/', 1)[-1])
+        why = (f"{n['false']} false alarms" if n['false'] >= ALARM_REPEATS else
+               f"{n['idle']} windows with no action recorded" if n['idle'] >= ALARM_REPEATS else '')
+        if not why:
+            continue
+        if (entry or {}).get('security', '').casefold().startswith('yes'):
+            say([f'check:{rid}:propose'], f'security check {rid} on {system} had {why} in {ALARM_DAYS} days: it stays on and is never quietened without a person, who decides any change')
+        else:
+            say([f'check:{rid}:propose'], f'check {rid} on {system} had {why} in {ALARM_DAYS} days: propose a fix or its removal, a person decides')
+    return notes
 
 
 # the core's own kinds: a tick here, or the core module that holds tick and FIELDS. A part declares the rest (`declared`).
 KINDS = {'card': tick, 'monitor': monitor, 'release': release, 'review': 'review_agent'}
 FIELDS = {'card': 'assignee: {name}\ncap: 1\ninterval: 15\nlaunch: agents/launch-{name}.sh\nstop: agents/stop-{name}.sh\n',
           'monitor': 'interval: 15\nwatches:\n  - <agent name>\nstuck_hours: 8\ndirty_hours: 1\n',
-          'release': 'interval: 15\nsystems:\n  - <system name>\nwindow_hours: 24\nundeployed_days: 14\n'}
+          'release': 'interval: 15\nsystems:\n  - <system name>\n# the checks are read at each of these hours after the window opens; the team suggestion is\n# [1, 3, 24, 48, 72, 96, 120, 144, 168]\ncheckpoints_hours: [24]\nundeployed_days: 14\nalert_action_hours: 24\n# revert: agents/revert-{name}.sh\n'}
 
 
 def declared():
@@ -2009,7 +2240,7 @@ def new(ws, name, kind):
 def main(argv=None):
     p = argparse.ArgumentParser(prog='agent.py')
     p.add_argument('--ws', default='.')
-    p.add_argument('verb', choices=('run', 'new', 'tick', 'monitor', 'release', 'review', 'reviewed', 'not-reviewed', 'wait',
+    p.add_argument('verb', choices=('run', 'new', 'tick', 'monitor', 'release', 'review', 'reviewed', 'not-reviewed', 'wait', 'close-watch',
                                     'handover', 'pause', 'resume', 'last', 'questions', 'recover', *JUDGING))
     p.add_argument('name')
     p.add_argument('rest', nargs='*', help='new: KIND; wait: ITEM KEY; handover: ITEM; reviewed: REVIEW; not-reviewed: REVIEW WHY')
@@ -2027,6 +2258,12 @@ def main(argv=None):
     if who:
         print(f'agent.py: {launch_refusal(who, a.verb in JUDGING)}', file=sys.stderr)
         return 2
+    if a.verb == 'close-watch':
+        if len(a.rest) != 1:
+            p.error('close-watch takes NAME ITEM')
+        why = close_watch(ws, a.rest[0])
+        print(why or f'closed the watch of {a.rest[0]}')
+        return 1 if why else 0
     if a.verb == 'wait':
         if len(a.rest) != 2:
             p.error('wait takes NAME ITEM KEY')

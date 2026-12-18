@@ -40,6 +40,104 @@ def mocked(ws, home=None):
     return ws
 
 
+LOCAL = HERE.parent / 'adapters' / 'monitoring-local'
+WATCH_BOOK = """# billing
+
+## Production watch
+
+### up
+run: true
+action: restart the worker
+
+### down
+run: false
+action: page the on-call
+security: yes
+
+### noisy
+run: sh -c 'printf "%0300d" 0; exit 1'
+action: look at the log
+"""
+
+
+class MonitoringLocal(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ws = testenv.workspace(Path(self.tmp.name) / 'ws')
+        (self.ws / 'slots').mkdir()
+        shutil.copy(LOCAL, self.ws / 'slots/monitoring')
+        (self.ws / 'runbooks/systems').mkdir(parents=True)
+        (self.ws / 'runbooks/systems/billing.md').write_text(WATCH_BOOK)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, *args, status=0):
+        r = subprocess.run([str(self.ws / 'slots/monitoring'), *args], cwd=self.ws, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, status, r.stderr)
+        return [json.loads(l) for l in r.stdout.splitlines()] if status == 0 else r.stderr
+
+    def test_checks_runs_each_command_the_runbook_lists_and_a_failing_exit_is_failing(self):
+        rows = {r['check']: r for r in self.call('checks', 'billing')}
+        self.assertEqual({k: r['state'] for k, r in rows.items()}, {'up': 'passing', 'down': 'failing', 'noisy': 'failing'})
+        self.assertEqual({r['system'] for r in rows.values()}, {'billing'})
+
+    def test_what_a_command_printed_is_never_echoed_beyond_a_short_detail(self):
+        rows = {r['check']: r for r in self.call('checks', 'billing')}
+        self.assertLessEqual(len(rows['noisy']['detail']), 80)
+        self.assertEqual(rows['up'].get('detail', ''), '')
+
+    def test_a_command_past_its_time_limit_is_stopped_and_failing(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text(
+            '# billing\n\n## Production watch\n\n### slow\nrun: sleep 5\ntimeout: 1\naction: look at the queue\n')
+        row = self.call('checks', 'billing')[0]
+        self.assertEqual((row['state'], row['detail']), ('failing', 'time limit of 1 s reached'))
+
+    def test_a_check_the_runbook_does_not_list_is_refused_and_runs_nothing(self):
+        mark = self.ws / 'ran'
+        for name in (f'touch {mark}', 'nothing', '../up'):
+            self.assertIn('not on the runbook', self.call('check', 'billing', name, status=1))
+        self.assertFalse(mark.exists())
+        self.assertEqual(self.call('check', 'billing', 'up')[0]['state'], 'passing')
+
+    def test_a_command_is_run_as_listed_with_no_shell_so_a_chained_command_is_not_run(self):
+        mark = self.ws / 'chained'
+        (self.ws / 'runbooks/systems/billing.md').write_text(f'# billing\n\n## Production watch\n\n### chain\nrun: true; touch {mark}\n')
+        self.call('checks', 'billing')
+        self.assertFalse(mark.exists())
+
+    def test_alarms_are_the_checks_failing_now(self):
+        rows = {r['id']: r for r in self.call('alarms')}
+        self.assertEqual(set(rows), {'billing/down', 'billing/noisy'})
+        self.assertEqual({r['state'] for r in rows.values()}, {'firing'})
+        self.assertEqual(rows['billing/down']['system'], 'billing')
+        self.assertEqual(self.call('alarm', 'billing/down')[0]['id'], 'billing/down')
+
+    def test_a_system_name_that_could_read_as_a_path_is_refused(self):
+        self.call('checks', '../billing', status=1)
+        self.assertEqual(self.call('checks', 'no-such-system'), [])
+
+    def test_it_keeps_no_logs_and_answers_what_it_does_not_have_as_not_filled(self):
+        q = self.ws / 'q.txt'
+        q.write_text('system: billing\nsince: 2000-01-01T00:00:00Z\n')
+        self.assertEqual(self.call('query', str(q)), [])
+        q.write_text('contains: x\n')
+        self.call('query', str(q), status=1)
+        self.call('no-such-verb', status=3)
+
+    def test_it_meets_the_monitoring_contract(self):
+        self.assertEqual(slot_contract.check(self.ws, ['monitoring']), [])
+
+    def test_its_entry_reader_and_the_agents_read_a_runbook_the_same_way(self):
+        import checks
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        loader = SourceFileLoader('monitoring_local', str(LOCAL))
+        mod = module_from_spec(spec_from_loader('monitoring_local', loader))
+        loader.exec_module(mod)
+        self.assertEqual({k: v for k, v in mod.entries(WATCH_BOOK).items()}, {k: v for k, v in checks.entries(WATCH_BOOK).items()})
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

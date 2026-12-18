@@ -4,6 +4,9 @@ date: YYYY-MM-DD
 closed:
 severity: S?
 status: open
+# check: the one check that would catch this next time, so the incident cannot close without it:
+#   test <path> | runbook <runbook>#<section> | review-check <class> | alert <runbook>#<section> | none: <reason>
+check:
 systems: []
 items: []
 owner:

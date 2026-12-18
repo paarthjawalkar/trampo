@@ -158,6 +158,69 @@ class OpenClose(Case):
         self.assertIn('2 untagged', self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned'))
 
 
+class IncidentClose(Case):
+    open = OpenClose.open
+    SUBJECT = '2027-01-05-double-charge'
+    DONE = ('close', '--session', 'c1', '--outcome', 'done', '--goal-met', 'the record is complete and the actions are ticketed')
+    RUNBOOK = ('# billing\n\n## Production watch\n\n### errors\nrun: true\nquery: errors per minute\n'
+               'threshold: over 5 for 10 minutes\naction: page the on-call and check the last deploy\n\n'
+               '### latency\nrun: true\nquery: p95 latency\n')
+
+    def incident(self, check=None, kind='incident'):
+        self.open(self.SUBJECT, 'triage')
+        ws = Path(self.ws)
+        (ws / 'incidents' / self.SUBJECT).mkdir(parents=True)
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text(self.RUNBOOK)
+        (ws / 'tests').mkdir(exist_ok=True)
+        (ws / 'tests/test_charge.py').write_text('x = 1\n')
+        line = '' if check is None else f'check: {check}\n'
+        (ws / 'incidents' / self.SUBJECT / 'README.md').write_text(f'---\nid: {self.SUBJECT}\nstatus: closed\nkind: {kind}\n{line}---\n\n# A failure\n')
+
+    def refused(self, check):
+        self.incident(check)
+        with self.assertRaises(SystemExit) as cm:
+            self.run_cmd(*self.DONE)
+        self.assertIn('closes only when it names its check', str(cm.exception.code))
+        self.assertIsNotNone(common.active(self.ws, 'c1'))
+        return str(cm.exception.code)
+
+    def test_a_close_with_no_check_is_refused_and_the_session_stays_open(self):
+        self.assertIn('check:', self.refused(None))
+
+    def test_an_empty_or_unfilled_check_is_refused(self):
+        self.refused('')
+
+    def test_a_test_or_runbook_that_does_not_exist_is_refused(self):
+        self.assertIn('tests/test_nothing.py', self.refused('test tests/test_nothing.py'))
+
+    def test_a_runbook_section_that_does_not_exist_is_refused(self):
+        self.assertIn('no section', self.refused('runbook billing#nothing'))
+
+    def test_a_runbook_that_does_not_exist_is_refused(self):
+        self.assertIn('no runbook', self.refused('runbook shipping#errors'))
+
+    def test_an_alert_whose_section_has_no_action_is_refused(self):
+        self.assertIn('lacks threshold, action', self.refused('alert billing#latency'))
+
+    def test_none_needs_its_reason(self):
+        self.refused('none:')
+
+    def test_each_valid_form_closes_it(self):
+        for n, check in enumerate(('test tests/test_charge.py', 'runbook billing#errors', 'review-check money-rounding',
+                                   'alert billing#errors', 'none: the cause was a vendor outage no check of ours sees')):
+            self.SUBJECT = f'2027-01-0{n + 1}-double-charge'
+            with self.subTest(check):
+                self.incident(check)
+                self.assertIn('closed', self.run_cmd(*self.DONE))
+
+    def test_a_planned_maintenance_and_a_triage_with_no_record_close_without_one(self):
+        self.incident(None, kind='planned-maintenance')
+        self.assertIn('closed', self.run_cmd(*self.DONE))
+        self.run_cmd('open', '--kind', 'triage', '--subject', '2027-01-09-noise', '--session', 'c2')
+        self.assertIn('closed', self.run_cmd('close', '--session', 'c2', '--outcome', 'no-action'))
+
+
 class CardClose(Case):
     open = OpenClose.open
     """A card that closes as done says what it learned about the systems and where that now lives."""

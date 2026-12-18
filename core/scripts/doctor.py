@@ -124,6 +124,14 @@ def check_file_types(ws):
             for p in out.split('\0') if ok and p]
 
 
+def alert_hours_problem(cfg):
+    try:
+        ok = float(cfg.get('alert_action_hours', 24)) > 0
+    except (TypeError, ValueError):
+        ok = False
+    return None if ok else 'alert_action_hours is a number of hours above 0'
+
+
 def check_incidents(ws):
     """An incident folder is a record only with its three files and its row in the index every triage is found by."""
     top = ws / 'incidents'
@@ -379,7 +387,10 @@ def check(ws, rebuild=False):
                      '`approvers:` with one name per line')
 
     for f in sorted((ws / 'agents').glob('*.yaml')):
-        who = {f.stem, str(common.parse_yaml(f.read_text(encoding='utf-8')).get('assignee', ''))}
+        agent_cfg = common.parse_yaml(f.read_text(encoding='utf-8'))
+        who = {f.stem, str(agent_cfg.get('assignee', ''))}
+        if agent_cfg.get('kind') == 'release':
+            fails += [f'agents/{f.name}: {why}' for why in (common.checkpoints(agent_cfg)[1], alert_hours_problem(agent_cfg)) if why]
         fails += [f'{a} is an approver and also an agent (agents/{f.name}): an agent never gives the yes that gates its own actions'
                   for a in listed(cfg, 'approvers') if any(common.same(a, w) for w in who if w)]
 

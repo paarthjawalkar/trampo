@@ -468,3 +468,27 @@ def stats_lines(events, since='', asof=''):
             f'({said(outcomes)}), {len(stopped)} of {n} stopped at least once, {len(started - set(final))} still open, '
             f'by {len(people)} named people, counted by session']
 
+
+
+MAX_CHECKPOINT_HOURS = 24 * 30
+
+
+def checkpoints(cfg):
+    """(hours, why) of a release agent's `checkpoints_hours`: the sorted hours after its window opens at which its checks are
+    read; ([], None) when the definition names none; ([], why) when the list cannot be used."""
+    raw = cfg.get('checkpoints_hours')
+    if raw is None:
+        return [], None
+    if isinstance(raw, str):
+        raw = [p for p in re.split(r'[\s,]+', raw.strip().strip('[]')) if p]
+    elif not isinstance(raw, list):
+        raw = [raw]
+    try:
+        hours = [float(h) for h in raw]
+    except (TypeError, ValueError):
+        return [], 'checkpoints_hours is a list of hours such as [1, 3, 24]'
+    if not hours:
+        return [], 'checkpoints_hours is empty: name at least one hour, or leave it out and use window_hours'
+    if any(not 0 < h <= MAX_CHECKPOINT_HOURS for h in hours) or hours != sorted(set(hours)):
+        return [], f'checkpoints_hours is hours above 0 and up to {MAX_CHECKPOINT_HOURS}, each larger than the one before'
+    return hours, None

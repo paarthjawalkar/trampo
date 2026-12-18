@@ -130,7 +130,7 @@ the name to the host. With one repository a bare id is fine.
 | `code-host comment <review> <file>` | posts findings, one per paragraph, each may open with a `severity:` line | how many findings the request holds |
 | `code-host resolve <review> <finding>` | marks a finding as dealt with | nothing |
 | `code-host merge <review> <head>` | optional: merges the review request, and only at the commit `<head>`: the runner passes the head the approver saw, and an adapter refuses when the request is at another commit. The runner runs it only when an approver's yes naming that review request is on record, given at the head the request is at now (read from `status`) and not used by an earlier merge; the gate hook records the yes only when the approver's own words name that head, at least 12 characters of it (or the full id), as in "Yes, merge <review> at <head>", and stamps it on the yes. A person merging on the code host stays allowed, and the run reads the `state` of the `status` row to record it | the review's row, its `state` now `merged` |
-| `code-host deploys <item>` | optional: the production deploys of the tracker item's change, as the team's own flow links an item to its change and its builds | a row per deploy: `deploy` (its id), `at` (when it reached production, ISO 8601 with its offset, such as `2026-11-30T01:02:03Z`), `build` (the build it put live), `last_good` (the build production ran before it); nothing for an item not live yet, an unknown one included |
+| `code-host deploys <item>` | optional: the production deploys of the tracker item's change, as the team's own flow links an item to its change and its builds | a row per deploy: `deploy` (its id), `at` (when it reached production, ISO 8601 with its offset, such as `2026-11-30T01:02:03Z`), `build` (the build it put live), `last_good` (the build production ran before it), and optionally `commits` (the change's merge commits, each 7 to 64 hexadecimal characters, as the host names them; a failed watch drafts the revert of them); nothing for an item not live yet, an unknown one included |
 | `code-host diff <review>` | optional: the review request's unified diff against its base, as it stands now | the diff as `git diff` prints it, nothing for a request with no change; an answer over 8388608 characters is not read |
 
 Merging and approving are not verbs: a person does them.
@@ -165,6 +165,14 @@ Where alarms, logs and metrics are read. Read-only.
 The team's program keeps the environment explicit and the time window bounded, and removes personal data from what it
 prints where it can. A source with no such filter gives counts and single values only. Going around that filter needs
 a person's yes.
+
+**A team with no monitoring service fills the slot from its runbooks.** `<core>/adapters/monitoring-local`, copied to
+`slots/monitoring`, answers `checks <system>` by running the `run:` commands in the "Production watch" section of
+`runbooks/systems/<system>.md` (one command per `###` entry, run with no shell and no input, `timeout:` seconds at most 60,
+20 by default; exit 0 is passing and anything else, or a run past its limit, is failing; a failing check gives one short line of
+detail and a passing one none), and `alarms` as the checks failing now, with the id `<system>/<check>`. It has no verb that takes
+a command, so it runs only what the runbook lists, and `check <system> <check>` refuses a name the runbook does not list. It keeps
+no logs, so `query` answers no rows.
 
 ## evidence
 
@@ -325,7 +333,7 @@ clone's git user name), `ask sim-open`, `ask sim-notes`, `code-host sim-check`, 
 `sim-approve` and `sim-merge` (a build finishes, a reviewer approves, a person merges, under a branch rule that
 counts approvals, wants every check passed and no open blocker, and refuses the names listed as agents),
 `code-host sim-deploy <build> <item>...` (a build carrying those items reaches production; the mock answers `deploys`
-only after `sim-rule deploys on`, so by default it is a team without the step), `code-host sim-diff <review> <file>`
+only after `sim-rule deploys on`, so by default it is a team without the step; `code-host sim-commits <build> <commit>...` gives that build's deploys the merge commits `deploys` then prints), `code-host sim-diff <review> <file>`
 (the request's diff, which its `diff` answers until `sim-rule diff off`),
 `monitoring sim-alarm`, `sim-clear`, `sim-check` and `sim-log`, and `findings sim-source <name> <what it covers>`,
 `sim-finding <source> <label> <subject words> [field=value]...` and `sim-close <id>` (a scan reports a finding, or

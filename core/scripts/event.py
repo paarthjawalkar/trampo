@@ -32,6 +32,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import checks
 import common
 import severity
 from common import append, config, identity, load_events, path_problem, session_events, state_dir, stats_lines, storage_of
@@ -584,6 +585,8 @@ def close_session(ws, a):
     why, warn = (qa_problem(ws, subject), None) if card_done else (None, None)
     if card_done and not why:
         why, warn = runbook_line(ws, sid)
+    if kind == 'triage' and a.outcome in ('done', 'no-action') and not why:
+        why = checks.incident_problem(ws, subject)
     if why:
         sys.exit(why)
     emit(ws, emit_args(sid=sid, kind=kind, ev='end', outcome=a.outcome, goal_met=a.goal_met, fp=a.fp, prior=a.prior, note=a.note))
