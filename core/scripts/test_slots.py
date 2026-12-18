@@ -259,6 +259,20 @@ class MonitoringLocal(unittest.TestCase):
         self.assertLess(time.time() - started, 1.5)
         self.assertEqual((room, sum(map(len, kept))), (0, mod.OUTPUT_BYTES))
 
+    def test_every_read_of_a_checks_output_is_bounded_and_the_last_is_short(self):
+        mod = self.adapter()
+        self.chdir()
+        (self.ws / 'runbooks/systems/billing.md').write_text('# billing\n\n## Production watch\n\n### a\nrun: true\ntimeout: 5\n')
+        asked, real = [], mod.drain
+        def spy(fd, kept, room, until):
+            asked.append(until - time.time())
+            return real(fd, kept, room, until)
+        with mock.patch.object(mod, 'drain', spy):
+            mod.check_rows('billing')
+        self.assertTrue(asked)
+        self.assertLessEqual(asked[-1], 0.6)
+        self.assertLessEqual(max(asked), 5.1)
+
     def test_a_check_that_prints_far_past_the_cap_and_exits_zero_passes(self):
         mod = self.adapter()
         self.chdir()
