@@ -19,6 +19,7 @@ import agent  # noqa: E402
 import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
+import release_gate  # noqa: E402
 import run  # noqa: E402
 from test_slots import mocked  # noqa: E402
 from test_card_check import record  # noqa: E402
@@ -714,6 +715,18 @@ class Confirm(Case):
         head = self.slot('code-host', 'status', ref)[0]['head']
         self.assertIn(f'no review finished at {head[:7]} on {ref}', self.cmd('confirm', 'W-1', status=1))
         self.review_finished(ref)
+        self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
+
+    def test_a_persons_release_signature_at_the_head_stands_for_the_review_with_no_review_agent(self):
+        ref = self.reviewed()
+        self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        head = self.slot('code-host', 'status', ref)[0]['head']
+        signed = lambda commit, by: release_gate.save(self.ws, 'W-1', {'signature': {'commit': commit, 'by': by}})
+        signed('0' * 40, 'person')
+        self.assertIn(f'no review finished at {head[:7]} on {ref}', self.cmd('confirm', 'W-1', status=1))
+        signed(head, 'agent')
+        self.assertIn(f'no review finished at {head[:7]} on {ref}', self.cmd('confirm', 'W-1', status=1))
+        signed(head, 'person')
         self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
 
     def reviewed(self, report='Committed 3f9c2ab on w-1-export. Acceptance 1: PROVEN, the CSV downloads.\n'):

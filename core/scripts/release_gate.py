@@ -218,6 +218,15 @@ def reviewed_at(ws, review, head):
     return False
 
 
+def signed_at(ws, item, head):
+    """Whether a person's release signature names exactly `head`: with no review agent, that signature is the review."""
+    try:
+        sig = load(ws, item)['signature'] or {}
+    except (OSError, ValueError, Refused):
+        return False
+    return bool(head) and sig.get('by') == 'person' and sig.get('commit') == head
+
+
 def review_check(ws, row, head):
     why = at_head(row, head)
     if why:

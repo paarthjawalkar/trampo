@@ -14,6 +14,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - The seeded review standard `std-01` names no route for a fact about the running system, so it holds in every mode: a measured limit, a timing, a size or how local differs from deployed is not a why, and a kept comment is one line of why that may name where the fact is recorded. The fact goes where the mode records system facts, or to the work's own record when the mode has no such place. It no longer lists what a dependency does or the reason a limit has its value, which contradicted the partner behaviour a comment may keep. The card mode's self review and the run brief are unchanged: both check added comments against the team's `std-01`. A workspace copies the new `std-01` text from the seeds into `memory/review/standards.md` by hand.
 - A push refspec of the form `:name` is a branch delete and is skipped by the push check like `--delete` and `-d`. Before, an empty source resolved to the current head, so `push-proof: block` refused or allowed a colon delete depending on whether the branch held unpushed commits.
 
+### Fixed
+- `run.py confirm` accepts a person's release signature on exactly the review request's head in place of a review agent's review at that head, as the release gate does. Since 0.10.0, a team with no review agent could never pass confirm. A person signs with `release_gate.py sign <item> <head>`.
+
 ## [0.10.0] - 2026-12-18
 
 ### Added
