@@ -272,6 +272,15 @@ class CardClose(Case):
         self.assertEqual(flow.read_text(), text)
         self.assertEqual(len([e for e in common.load_events(self.ws)[0] if e.get('path') == 'runbooks/flows/checkout.md']), 1)
 
+    def test_a_staged_copy_of_the_runbooks_index_is_refused_and_no_system_is_made_from_it(self):
+        self.card('runbook: none learned')
+        self.stage('README.md', '# Runbooks\n\n- systems/<system>.md\n')
+        self.stage('readme.md', '# Runbooks\n')
+        out = self.run_cmd(*self.DONE)
+        self.assertIn('README.md is neither a system file nor the flows folder', out)
+        self.assertFalse((Path(self.ws) / 'runbooks/systems/README.md').exists())
+        self.assertFalse((Path(self.ws) / 'runbooks/systems/readme.md').exists())
+
     def test_a_new_system_is_created_with_the_promoters_front_matter_even_when_the_worker_staged_its_own(self):
         self.card('runbook: none learned')
         ledger = Path(self.ws) / 'runbooks/systems/ledger.md'

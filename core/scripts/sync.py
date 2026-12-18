@@ -366,11 +366,27 @@ class Sync:
             raise Stop(1, gained)
         self.restore_carried()
 
+    @staticmethod
+    def abandoned(folder):
+        try:
+            return not folder.is_dir() or not any(folder.iterdir())
+        except OSError:
+            return False
+
+    def set_up_worktree(self):
+        out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(self.w), self.origin)
+        # a full checkout per sync fills the disk on a large workspace: only the paths the local commits touch are needed
+        paths = sorted({'/' + p for c in self.local if ok(self.ws, 'rev-parse', '-q', '--verify', f'{c}~1')
+                        for p in out(self.ws, 'diff', '--name-only', '--no-renames', f'{c}~1', c).splitlines()})
+        subprocess.run(['git', '-C', str(self.w), 'sparse-checkout', 'set', '--no-cone', '--stdin'], input='\n'.join(paths) + '\n',
+                       text=True, capture_output=True)
+        out(self.w, 'checkout', '-q')
+
     def start_replay(self):
-        if self.w and not self.w.is_dir():
+        if self.w and self.abandoned(self.w):
             gone = self.w
             self.remove_worktree()
-            say(f'cleared the record of a replay whose worktree is gone: {gone}')
+            say(f'cleared the record of a replay whose worktree is gone or empty: {gone}')
         if self.w:
             raise Stop(2, f'a replay is already waiting in {self.w}\nsync: run --continue or --abort')
         self.fetch()
@@ -384,13 +400,11 @@ class Sync:
             return
         self.w = Path(tempfile.mkdtemp(prefix=f'{NAME}.'))
         self.state.write_text(f'worktree={self.w}\nhead={self.start}\n')
-        # a full checkout per sync fills the disk on a large workspace: only the paths the local commits touch are needed
-        out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(self.w), self.origin)
-        paths = sorted({'/' + p for c in self.local if ok(self.ws, 'rev-parse', '-q', '--verify', f'{c}~1')
-                        for p in out(self.ws, 'diff', '--name-only', '--no-renames', f'{c}~1', c).splitlines()})
-        subprocess.run(['git', '-C', str(self.w), 'sparse-checkout', 'set', '--no-cone', '--stdin'], input='\n'.join(paths) + '\n',
-                       text=True, capture_output=True)
-        out(self.w, 'checkout', '-q')
+        try:
+            self.set_up_worktree()
+        except BaseException:
+            self.remove_worktree()
+            raise
         say(f'replaying {len(self.local)} local commit(s) onto {self.origin}')
         if self.strand:
             self.replay_or_strand()

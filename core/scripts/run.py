@@ -582,9 +582,24 @@ def writable_dirs(cfg, keys, ws):
 WORKER_ENV = 'TRAMPO_WORKER'
 
 
+def worker_cache(tree):
+    """Where a worker's rebuildable tool caches go: a folder in its linked worktree's own git folder, which its sandbox
+    already lets it write, and which goes when the worktree does. None for a main checkout, whose git folder every worker
+    on it shares, or when git cannot name the folder."""
+    ok, gitdir = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')
+    ok2, shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    if not (ok and ok2 and gitdir) or os.path.realpath(gitdir) == os.path.realpath(shared):
+        return None
+    return str(Path(gitdir) / 'trampo-cache')
+
+
 def settings(ws, item, tree, hosts=(), ports=(), controller=None):
     """The whole settings file of a worker's start. The spawn check compares the file with this, key for key."""
     env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: item}
+    cache = worker_cache(tree)
+    if cache:
+        env['XDG_CACHE_HOME'] = cache
+        env['PIP_CACHE_DIR'] = str(Path(cache) / 'pip')
     # the runtime's background guard holds file writes to the workspace's checkout; the gate fences them to the
     # sandbox's own folders instead (hooks.worker_reach_why), so the worker can write its record. The runtime holds
     # messages between sessions of different permission modes, and the controller prompts while the worker does not;
