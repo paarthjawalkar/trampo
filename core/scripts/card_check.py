@@ -126,6 +126,7 @@ def table(rows, heading, columns):
 
 EDGE = '`*_"\'.,;:!?()[]'
 KNOWN = SURFACES + PROVED + ('none',)
+SESSION_CAP = 4 * 1024 * 1024
 FIRM = re.compile(r'Touches: [\w-]+|bug item')
 
 
@@ -136,11 +137,16 @@ def words_of(text):
     return [w for w in (w.strip(EDGE) for w in re.split(r'[\s,;]+', text)) if w]
 
 
+def label_of(row):
+    """The label of a table row, read the way its value is: decoration, invisible characters and a trailing colon do not matter."""
+    return ' '.join(words_of(cell(row[0]))) if row else ''
+
+
 def touch_words(secs):
     """Every word of the Touches rows, normalised by words_of, or None when there is no Touches row."""
     words, seen = [], False
     for row in secs[''][1:]:
-        if row and row[0].lower() == 'touches':
+        if label_of(row) == 'touches':
             seen = True
             words += words_of(' '.join(row[1:])) or ['?']
     return words if seen else None
@@ -162,10 +168,13 @@ def facts(ws, card):
         rel = f'sessions/{card}/session.md'
         if not CARD.fullmatch(str(card)) or common.path_problem(ws, rel):
             return None
-        secs, _ = sections((Path(ws) / rel).read_text(encoding='utf-8'))
-    except (OSError, UnicodeDecodeError):
+        text = common.read_record(Path(ws) / rel, SESSION_CAP)
+        if text is None:
+            return None
+        secs, _ = sections(text)
+    except OSError:
         return None
-    kinds = [words_of(cell(' '.join(row[1:]))) for row in secs[''][1:] if row and row[0].lower() == 'kind']
+    kinds = [words_of(cell(' '.join(row[1:]))) for row in secs[''][1:] if label_of(row) == 'kind']
     return touch_words(secs), ([w for k in kinds for w in k] if any(kinds) else [] if kinds else None)
 
 
@@ -185,16 +194,25 @@ def reason_of(touches, kind):
 
 
 def snapshot_path(ws, item):
-    return common.state_dir(ws) / 'card-check' / (re.sub(r'[^\w.-]', '', str(item)) + '.json')
+    return common.proof_dir(ws) / 'card-check' / (re.sub(r'[^\w.-]', '', str(item)) + '.json')
+
+
+def shaped(got):
+    """Whether a state file has the fields of one this module wrote: anything else is no record."""
+    def words(v):
+        return v is None or isinstance(v, list) and all(isinstance(w, str) for w in v)
+    return (('code' not in got or type(got['code']) is int and got['code'] in (0, 1, 2))
+            and words(got.get('touches')) and words(got.get('kind')) and words(got.get('reasons'))
+            and ('firm' not in got or isinstance(got['firm'], str) and bool(FIRM.fullmatch(got['firm']))))
 
 
 def state_of(ws, item):
     """The raw state file of an item's card check: the snapshot fields, once taken, and `firm`, the reason that only rises."""
     try:
-        got = json.loads(snapshot_path(ws, item).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        got = json.loads(common.read_record(snapshot_path(ws, item)) or '')
+    except ValueError:
         return {}
-    return got if isinstance(got, dict) else {}
+    return got if isinstance(got, dict) and shaped(got) else {}
 
 
 def snapshot_of(ws, item):
@@ -209,12 +227,7 @@ def put_state(ws, item, state):
     firm = reason_of(state.get('touches'), state.get('kind'))
     if not FIRM.fullmatch(str(state.get('firm') or '')) and firm and FIRM.fullmatch(firm):
         state = {**state, 'firm': firm}
-    try:
-        f = snapshot_path(ws, item)
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps(state), encoding='utf-8')
-    except OSError:
-        pass
+    common.write_record(snapshot_path(ws, item), json.dumps(state))
 
 
 def ratchet(ws, item):

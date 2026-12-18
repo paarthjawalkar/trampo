@@ -346,6 +346,7 @@ MUTATION = re.compile(r'(?mi)^Mutation: *([^|\n]+?) *\| *([^|\n]+?) *\| *applied
 
 FENCE_LINE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 CLOSED_COMMENT = re.compile(r'<!--.*?-->')
+INLINE_CODE = re.compile(r'(`+)(?:(?!\1).)+\1')
 
 
 def visible(text):
@@ -362,9 +363,11 @@ def visible(text):
             if m and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not line.strip().strip(fence[0]):
                 fence = None
             continue
-        line = CLOSED_COMMENT.sub('', line)
-        if '<!--' in line:
-            line, comment = line.split('<!--', 1)[0], True
+        mask = INLINE_CODE.sub(lambda m: 'x' * len(m[0]), line)
+        for m in reversed(list(CLOSED_COMMENT.finditer(mask))):
+            line, mask = line[:m.start()] + line[m.end():], mask[:m.start()] + mask[m.end():]
+        if '<!--' in mask:
+            line, comment = line[:mask.index('<!--')], True
         m = FENCE_LINE.match(line)
         if m:
             fence = m[1]
@@ -409,29 +412,62 @@ def self_review_head(ws, subject):
 
 
 def qa_writes(ws, card):
-    return state_dir(ws) / ('qa-writes.' + re.sub(r'[^\w.-]', '', str(card)))
+    return common.proof_dir(ws) / 'qa-writes' / re.sub(r'[^\w.-]', '', str(card))
 
 
-def qa_write(ws, card, agent, session):
-    """Record one write of a card's QA report from the hook that saw it. A call made inside a helper carries an agent id
-    (`agent_id` in the runtime's hook input); the session's own call carries none. Pi gives no such field, so its writes
-    are `unknown`."""
+def report_hash(ws, card):
+    """The sha256 of the card's QA report, 'none' when it has none, 'unreadable' when it is not a regular file we may read."""
+    f = Path(ws) / f'sessions/{card}/qa-report.md'
+    if not os.path.lexists(f):
+        return 'none'
+    text = common.read_record(f, 4 * 1024 * 1024)
+    return 'unreadable' if text is None else hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+def note_path(ws, call):
+    return common.proof_dir(ws) / 'qa-notes' / re.sub(r'[^\w.-]', '', str(call))[:120]
+
+
+def qa_note(ws, call, card):
+    """Before a tool call: note the hash of the card's QA report under the call's id."""
+    common.write_record(note_path(ws, call), json.dumps({'card': str(card), 'sha256': report_hash(ws, card)}))
+
+
+def qa_after(ws, call, agent, session):
+    """After the tool call: when the QA report's hash differs from the noted one, record the change as the helper's when the
+    call ran inside a helper (`agent_id` in the runtime's hook input), else as the session's own. Pi gives no such field, so
+    its changes are `unknown`. The note is dropped."""
+    f = note_path(ws, call)
+    try:
+        note = json.loads(common.read_record(f) or '')
+        card, before = str(note['card']), note['sha256']
+    except (ValueError, KeyError, TypeError):
+        card = None
+    try:
+        f.unlink()
+    except OSError:
+        pass
+    now = report_hash(ws, card) if card else None
+    if not card or now == before:
+        return
     by = 'helper' if agent else 'unknown' if os.environ.get('PI_SESSION_FILE') else 'self'
-    f = qa_writes(ws, card)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with f.open('a', encoding='utf-8') as fh:
-        fh.write(json.dumps({'by': by, 'agent': str(agent or '')[:80], 'session': str(session or '')[:80], 't': stamp()}) + '\n')
+    r = qa_writes(ws, card)
+    rows = (common.read_record(r) or '').splitlines()[-49:]
+    rows.append(json.dumps({'by': by, 'sha256': now, 'agent': str(agent or '')[:80], 'session': str(session or '')[:80], 'at': stamp()}))
+    common.write_record(r, '\n'.join(rows) + '\n')
 
 
 def qa_independence(ws, card):
-    """'self' when any recorded write of the QA report was the implementer's own call, 'helper' when every one that was
-    seen came from a helper's, 'unchecked' when none was seen or the runtime cannot say."""
-    try:
-        rows = [json.loads(l) for l in qa_writes(ws, card).read_text(encoding='utf-8').splitlines() if l.strip()]
-    except (OSError, ValueError):
-        rows = []
-    by = {r.get('by') for r in rows if isinstance(r, dict)}
-    return 'self' if 'self' in by else 'helper' if 'helper' in by else 'unchecked'
+    """Who wrote the QA report now on disk: the `by` of the latest recorded change when the report still has the hash that
+    change left, 'helper' or 'self'. 'unchecked' when none was recorded, the report changed since, or the runtime cannot say."""
+    rows = []
+    for line in (common.read_record(qa_writes(ws, card)) or '').splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            pass
+    last = rows[-1] if rows and isinstance(rows[-1], dict) else {}
+    return last['by'] if last.get('by') in ('self', 'helper') and last.get('sha256') == report_hash(ws, card) else 'unchecked'
 
 
 def qa_flag(ws, card):
