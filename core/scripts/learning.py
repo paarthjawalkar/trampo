@@ -45,8 +45,14 @@ def epoch(ts):
         return 0.0
 
 
+def check_sids(events):
+    return {e.get('sid') for e in events if e.get('ev') == 'start' and e.get('subject') == 'label-check'}
+
+
 def last_checked(events):
-    times = [epoch(e.get('ts')) for e in events if e.get('ev') == 'labelcheck']
+    """When the last check ended in which every drawn label was answered. One cut short by the end of input does not count."""
+    sids = check_sids(events)
+    times = [epoch(e.get('ts')) for e in events if e.get('ev') == 'end' and e.get('sid') in sids and e.get('outcome') == 'done']
     return max(times) if times else None
 
 
@@ -119,8 +125,9 @@ def run_check(ws, now, ask, rng=None, since=None, until=None, count=DRAW):
             matched, done = matched + right, done + 1
     except EOFError:
         pass
-    event.emit(ws, event.emit_args(sid=sid, kind='review', ev='end', outcome='done',
-                                   goal_met=f'{done} of {len(drawn)} drawn labels checked by a person'))
+    complete = done == len(drawn)
+    event.emit(ws, event.emit_args(sid=sid, kind='review', ev='end', outcome='done' if complete else 'parked',
+                                   **({'goal_met': f'{done} of {len(drawn)} drawn labels checked by a person'} if complete else {})))
     return f'labels checked: {done}, matched {matched}, corrected {done - matched}'
 
 

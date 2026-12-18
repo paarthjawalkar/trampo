@@ -131,7 +131,7 @@ class Labels(ReviewAgentWorld):
         self.go()
         self.assertEqual(self.outcomes(), [])
 
-    def posted_on_an_item_with_card(self, card):
+    def posted_on_an_item_with_card(self, card, category='correctness'):
         ref = self.changes[0]
         link = agent.kept(self.bot) / 'outward.json'
         link.parent.mkdir(parents=True, exist_ok=True)
@@ -141,13 +141,16 @@ class Labels(ReviewAgentWorld):
         self.go()
         self.reviewed(ref, self.finding())
         return [e.get('gap') for e in common.load_events(self.bot)[0]
-                if e.get('ev') == 'finding' and e['verdict'] == 'posted' and e.get('category') == 'correctness']
+                if e.get('ev') == 'finding' and e['verdict'] == 'posted' and e.get('category') == category]
 
     def test_a_finding_posted_on_an_item_whose_card_check_passes_is_a_build_miss(self):
         self.assertEqual(self.posted_on_an_item_with_card(record()), ['build-miss'])
 
     def test_a_finding_posted_on_an_item_whose_card_check_has_gaps_is_a_criterion_gap(self):
         self.assertEqual(self.posted_on_an_item_with_card(record(tests=[])), ['criterion-gap'])
+
+    def test_the_ticks_own_proof_gap_finding_carries_no_tag(self):
+        self.assertEqual(self.posted_on_an_item_with_card(record(), event.TICK_CATEGORY), [None])
 
     def test_a_finding_on_a_change_no_item_names_carries_no_tag(self):
         self.go()
@@ -262,10 +265,13 @@ class LabelCheck(unittest.TestCase):
     def checked_days_ago(self, days):
         self.checked_seconds_ago(round(days * 86400))
 
-    def checked_seconds_ago(self, seconds):
-        ts = datetime.fromtimestamp(self.NOW - seconds, timezone.utc).strftime(common.TS)
+    def checked_seconds_ago(self, seconds, outcome='done', origin=None):
+        origin = self.NOW if origin is None else origin
+        ts = datetime.fromtimestamp(origin - seconds, timezone.utc).strftime(common.TS)
+        common.append(self.ws, 'check', {'kind': 'review', 'ev': 'start', 'subject': 'label-check'}, ts=ts)
         common.append(self.ws, 'check', {'kind': 'review', 'ev': 'labelcheck', 'subject': 'chg', 'refs': ['chg:old'], 'verdict': 'fixed',
                                          'outcome': 'matched'}, ts=ts)
+        common.append(self.ws, 'check', {'kind': 'review', 'ev': 'end', 'outcome': outcome}, ts=ts)
 
     def label(self, n, verdict='fixed', day=10):
         common.append(self.ws, 'rev', {'kind': 'review', 'ev': 'finding', 'verdict': verdict, 'subject': 'chg', 'refs': [f'chg:f{n}'],
@@ -280,6 +286,41 @@ class LabelCheck(unittest.TestCase):
         asked = []
         said = self.learning.run_check(self.ws, self.NOW, lambda text: asked.append(text) or next(answers, ''), **kw)
         return said, asked
+
+    def answers_then_eof(self, answers):
+        asked = []
+
+        def ask(text):
+            asked.append(text)
+            try:
+                return next(answers)
+            except StopIteration:
+                raise EOFError
+        return ask
+
+    def test_a_check_cut_short_by_the_end_of_input_does_not_restart_the_cadence(self):
+        import time
+        self.cadence('weekly')
+        self.checked_seconds_ago(10 * 86400, origin=time.time())
+        self.labels(3)
+        self.learning.run_check(self.ws, self.NOW, self.answers_then_eof(iter(['fixed'])), since='2026-12-01')
+        self.assertTrue(self.learning.due(self.ws, time.time()))
+
+    def test_a_check_in_which_every_drawn_label_was_answered_restarts_the_cadence(self):
+        import time
+        self.cadence('weekly')
+        self.checked_seconds_ago(10 * 86400, origin=time.time())
+        self.labels(3)
+        self.run_check(iter(['fixed'] * 3), since='2026-12-01')
+        self.assertFalse(self.learning.due(self.ws, time.time()))
+
+    def test_the_label_checks_own_ledger_is_not_counted_as_a_review_session(self):
+        self.labels(3)
+        before = [l for l in event.report(self.ws, '2026-12-01', None) if l.startswith('review: sessions')]
+        self.run_check(iter(['fixed'] * 3), since='2026-12-01')
+        report = event.report(self.ws, '2026-12-01', None)
+        self.assertEqual([l for l in report if l.startswith('review: sessions')], before)
+        self.assertIn('labels checked: 3', '\n'.join(report))
 
     def test_each_cadence_is_due_at_its_own_interval_and_never_before(self):
         for word, days, due in (('daily', 0.5, False), ('daily', 1, True), ('weekly', 6.9, False), ('weekly', 7, True),
@@ -373,6 +414,16 @@ class LabelCheck(unittest.TestCase):
         _, asked = self.run_check(iter(['banana', 'rejected']), since='2026-12-01')
         self.assertEqual(len(asked), 2)
         self.assertIn('labels checked: 1, matched 0', event.report(self.ws, '2026-12-01', None))
+
+    def test_labels_with_no_person_at_the_keyboard_exits_2_and_writes_nothing(self):
+        import io
+        self.labels(3)
+        self.cadence('daily')
+        out = io.StringIO()
+        with mock.patch.object(sys, 'stdin', io.StringIO('fixed\n' * 3)), mock.patch('sys.stdout', out):
+            code = self.learning.main([str(self.ws), 'labels', '--anyway'])
+        self.assertEqual(code, 2)
+        self.assertEqual([e for e in common.load_events(self.ws)[0] if e.get('ev') == 'labelcheck'], [])
 
     def test_a_check_is_refused_to_a_worker(self):
         import agent

@@ -953,9 +953,11 @@ def gap_line(everything, since, until):
 def report(ws, since=None, until=None):
     everything = load_events(ws)[0]
     events = [e for e in everything if e.get('ev') != 'usage' and in_window(e, since, until)]
+    label_checks = {e.get('sid') for e in everything if e.get('ev') == 'start' and e.get('subject') == 'label-check'}
     by_sid = {}
     for e in events:
-        by_sid.setdefault(e.get('sid'), []).append(e)
+        if e.get('sid') not in label_checks:
+            by_sid.setdefault(e.get('sid'), []).append(e)
     kind_of = {sid: next((e['kind'] for e in es if e.get('kind')), None) for sid, es in by_sid.items()}
     fmt = lambda c: ', '.join(f'{k} {v}' for k, v in sorted(c.items())) or 'none'
     out = []
