@@ -7,6 +7,7 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 import common
@@ -17,11 +18,12 @@ MIN_CRITERIA, MAX_CRITERIA, MAX_SIZE = 3, 5, 200
 SURFACES = ('gate', 'approval', 'sandbox', 'path-check', 'untrusted-input')
 CARD = re.compile(r'[\w#][\w.#:-]*')
 CELL = re.compile(r'(?<!\\)\|')
-COMMENT = re.compile(r'<!--.*?(?:-->|\Z)', re.S)
+CLOSED_COMMENT = re.compile(r'<!--.*?-->')
+OPEN_COMMENT = re.compile(r'\s*<!--')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 SEPARATOR = re.compile(r':?-+:?')
 SIZE = re.compile(r'(\d{1,3}(?:,\d{3})+|\d+)(?:\s*lines?)?', re.I)
-PLACEHOLDER = re.compile(r'<.*>')
+PLACEHOLDER = re.compile(r'<[^<>]*>')
 EMPTY_WORDS = {'-', 'n/a', 'na', 'tbd', 'todo', 'none', '?'}
 READ = {'goal list': 'Goal list', 'requirement-to-test map': 'Requirement-to-test map', 'misuse table': 'Misuse table'}
 RANK = ('no-slice', 'no-requirement', 'no-test', 'misuse', 'oversize', 'criteria-count', 'no-size', 'touches-unknown')
@@ -51,8 +53,9 @@ class Result:
 
 
 def cell(text):
-    """A table cell's text, or '' when it is empty, a <placeholder> or a word that stands for nothing."""
-    text = text.strip()
+    """A table cell's text, or '' when it is empty, one <placeholder> or a word that stands for nothing, after width variants
+    are folded and invisible format characters (zero width, soft hyphen) are removed."""
+    text = ''.join(c for c in unicodedata.normalize('NFKC', text) if unicodedata.category(c) != 'Cf').strip()
     return '' if PLACEHOLDER.fullmatch(text) or text.lower() in EMPTY_WORDS else text
 
 
@@ -69,14 +72,23 @@ def row_cells(line):
 def sections(text):
     """({heading in lower case: rows of the first table under it, header first, separator dropped}, headings seen twice).
     The key '' holds the table before the first heading. A table ends at the first line that is not a table row; fenced
-    code and HTML comments are skipped."""
-    out, twice, name, fence, state = {'': []}, set(), '', None, 'before'
-    for line in COMMENT.sub('', text).splitlines():
+    code and HTML comments are skipped; a comment is one that closes, or that opens at the start of a line."""
+    out, twice, name, fence, state, comment = {'': []}, set(), '', None, 'before', False
+    for line in text.splitlines():
         fenced = FENCE.match(line)
         if fence:
             if fenced and fenced.group(1)[0] == fence[0] and len(fenced.group(1)) >= fence[1] and not line.strip().strip(fence[0]):
                 fence = None
             continue
+        if comment:
+            if '-->' not in line:
+                continue
+            line, comment = line.split('-->', 1)[1], False
+        line = CLOSED_COMMENT.sub('', line)
+        if OPEN_COMMENT.match(line):
+            comment = True
+            continue
+        fenced = FENCE.match(line)
         if fenced:
             fence, state = (fenced.group(1)[0], len(fenced.group(1))), ('done' if state == 'in' else state)
         elif line.startswith('## '):
@@ -161,7 +173,7 @@ def gaps_of(text):
     proved = {re.sub(r'\s+', ' ', r['Requirement'].lower()) for r in tests if r['Test']}
     for req in dict.fromkeys(wanted):
         if re.sub(r'\s+', ' ', req.lower()) not in proved:
-            gap('no-test', f'Requirement-to-test map, requirement {q(req, 40)}', f'Which test proves requirement "{q(req)}"?')
+            gap('no-test', f'Requirement-to-test map, requirement "{q(req, 40)}"', f'Which test proves requirement "{q(req)}"?')
     needs = touches(secs)
     if needs is None:
         gap('touches-unknown', 'Field table, row Touches', 'Does the item touch a gate, approval, sandbox, path check or untrusted '

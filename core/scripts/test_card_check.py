@@ -119,7 +119,7 @@ class EachGap(Case):
 
     def test_a_requirement_with_no_row_in_the_map(self):
         g = self.gap(record(tests=[TESTS[0]]), 'no-test')
-        self.assertEqual(('Requirement-to-test map, requirement R2', 'implementer'), (g['anchor'], g['who']))
+        self.assertEqual(('Requirement-to-test map, requirement "R2"', 'implementer'), (g['anchor'], g['who']))
         self.assertIn('R2', g['question'])
 
     def test_a_requirement_whose_test_cell_is_empty(self):
@@ -172,7 +172,7 @@ class Ranking(Case):
         self.put(record('gate', tests=[TESTS[0]]))
         code, out = self.cli('X-1')
         self.assertEqual(1, code)
-        self.assertIn('Requirement-to-test map, requirement R2', out)
+        self.assertIn('Requirement-to-test map, requirement "R2"', out)
         self.assertIn('implementer', out)
         self.assertIn('Misuse table', out)
         self.assertNotIn('PASS', out)
@@ -285,6 +285,39 @@ class Round2(Case):
     def test_the_refusal_says_the_record_text_is_data(self):
         self.put(record(goal=['| 1 | Export | R1; R2 | a; b | 120 | 1 | | | |']))
         self.assertIn(untrusted.DATA, card_check.refusal(self.ws, 'X-1'))
+
+
+class Round3(Case):
+    def assertPasses(self, text):
+        text = text[0] if isinstance(text, tuple) else text
+        self.assertEqual((0, []), (self.run_check(text).code, self.run_check(text).gaps))
+
+    def test_the_requirement_in_a_no_test_anchor_sits_in_quotes_that_it_cannot_close(self):
+        gap = self.run_check(record(tests=[TESTS[0]])).gaps[0]
+        self.assertEqual('Requirement-to-test map, requirement "R2"', gap['anchor'])
+        odd = self.run_check(record(goal=['| 1 | Export | R1; x" and "y | a; b; c | 120 | 1 | | | |'], tests=[TESTS[0]])).gaps[0]
+        self.assertEqual(2, odd['anchor'].count('"'))
+
+    def test_format_characters_and_width_variants_are_empty_or_the_same_word(self):
+        for word in ('\u200b', 't\u200bbd', '\uff34\uff22\uff24', 'T\u00adBD', '\u2060'):
+            self.assertEqual(['no-test'], self.kinds(record(tests=[TESTS[0], f'| R2 | {word} | |'])), repr(word))
+            self.assertEqual(['misuse'], self.kinds(record('gate', misuse=[f'| {word} | {word} | {word} | {word} |'])), repr(word))
+
+    def test_one_placeholder_is_empty_but_text_around_two_tags_is_content(self):
+        self.assertPasses((record(tests=[TESTS[0], '| R2 | <x> real test </y> | |'])))
+        self.assertEqual(['no-test'], self.kinds(record(tests=[TESTS[0], '| R2 | <the test> | |'])))
+
+    def test_an_unclosed_comment_marker_inside_prose_swallows_nothing(self):
+        text = record('gate', misuse=[REFUSAL]).replace('## Path table', 'Notes: the marker `<!--` opens a comment.\n\n## Path table')
+        self.assertPasses((text))
+        mid = record('gate', misuse=[REFUSAL]).replace('## Path table', 'text <!-- more text\n\n## Path table')
+        self.assertPasses((mid))
+
+    def test_a_comment_marker_inside_a_fence_is_code(self):
+        text = record('gate', misuse=[REFUSAL]).replace('## Readiness', '```\n<!--\n```\n\n## Readiness')
+        self.assertPasses((text))
+        tilde = record('gate', misuse=[REFUSAL]).replace('## Readiness', '~~~\n<!--\n~~~\n\n## Readiness')
+        self.assertPasses((tilde))
 
 
 class Unreadable(Case):
