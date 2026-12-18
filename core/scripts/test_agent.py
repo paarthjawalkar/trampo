@@ -2299,6 +2299,19 @@ class ReviewEvidence(ReviewAgentWorld):
         for planted in ('W-5', 'W-4'):
             self.assertNotIn(planted, brief)
 
+    def test_a_planted_ledger_that_names_the_real_run_neither_hides_the_link_nor_goes_unsaid(self):
+        real = self.bot / 'sessions' / 'run-1' / 'run-ledger.md'
+        self.run_ledger('run-1', 'W-7', self.ref)
+        real.write_text(real.read_text() + '| W-9 | t |  | w | b | R-x | n |\n')
+        self.run_ledger('W-9', 'run-1', 'R-y')
+        self.qa(self.pass_at('1' * 40), item='W-7')
+        self.ready()
+        brief, texts = self.review()
+        self.assertIn('Item W-7', brief)
+        self.assertIn('run-1', brief.split('Item W-7')[0])
+        self.assertIn('may have been written by a worker', brief)
+        self.assertEqual(len(self.gaps(texts)), 1)
+
     def test_what_could_not_be_read_is_said_even_when_one_item_was_found(self):
         self.link()
         real = Path(self.tmp.name) / 'real-ledger.md'

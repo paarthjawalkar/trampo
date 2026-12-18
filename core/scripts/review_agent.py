@@ -146,7 +146,11 @@ def linked_items(ws, ref):
             read[name] = held_text(ws, ('sessions', name, 'run-ledger.md'))
         return read[name][0] or ''
 
-    for r in run.trusted_runs(ws, held, ledger):
+    trusted, conflicts = run.trusted_runs(ws, held, ledger)
+    if conflicts:
+        problems.append(f"{', '.join(shown(c, 60) for c in conflicts)} holds a run ledger and is also named as an item, so "
+                        'that ledger may have been written by a worker')
+    for r in trusted:
         if read[r.name][0] is None:
             problems.append(f'the run ledger of {shown(r.name, 60)} could not be read ({read[r.name][1]})')
         items |= {i for i, row in run.ledger_of(ledger(r.name)).items() if row.get('review') == str(ref)}

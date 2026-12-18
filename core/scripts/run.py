@@ -109,10 +109,20 @@ def ledger_of(text):
     return rows
 
 
-def trusted_runs(ws, also=(), read=None):
-    """The Runs whose ledgers and phase logs may be believed. A worker may write sessions/<item>/, so a folder named, case
-    folded, after an item of any run's ledger or of `also` (the hand-over record's items) is never read as a run. `read(name)`
-    gives a run ledger's text; the default follows links, so a caller that reads worker-writable folders passes its own."""
+def trusted_runs(ws, hand=None, read=None):
+    """(the runs whose ledgers and phase logs may be believed, the folders in conflict). A worker may write anything in sessions/<item>/, run-ledger.md included, so no
+    ledger vouches for itself. What no worker can write is the hand-over record `hand` (outward.json): a folder it names as
+    an item is never a run. A ledger whose own folder no other ledger or the record names is clean, and a folder a clean
+    ledger names as an item is not a run either. A folder that holds a ledger and is named as an item, by the record or by
+    another ledger, is in conflict: it is said, never silently dropped, and a caller that decides a link from the ledgers
+    reads every folder the record does not name when there is a conflict. `read(name)` gives a ledger's text; the default
+    follows links, so a caller that reads worker-writable folders passes its own."""
+    if hand is None:
+        import outward
+        try:
+            hand = outward.progress(ws)[1]
+        except outward.Unread:
+            hand = {}
     runs = []
     for f in sorted((Path(ws) / 'sessions').glob('*/run-ledger.md')):
         try:
@@ -120,8 +130,14 @@ def trusted_runs(ws, also=(), read=None):
         except Refused:
             continue
     text = read or (lambda name: Run(ws, name).text('run-ledger'))
-    items = {i.casefold() for r in runs for i in ledger_of(text(r.name))} | {str(i).casefold() for i in also}
-    return [r for r in runs if r.name.casefold() not in items]
+    named = {r.name: {i.casefold() for i in ledger_of(text(r.name))} for r in runs}
+    recorded = {str(i).casefold() for i in hand}
+    open_ = [r for r in runs if r.name.casefold() not in recorded]
+    by_ledger = lambda r: any(r.name.casefold() in named[o.name] for o in runs if o is not r)
+    clean = [r for r in open_ if not by_ledger(r)]
+    barred = recorded | {i for r in clean for i in named[r.name]}
+    conflicts = sorted(r.name for r in runs if r.name.casefold() in recorded or by_ledger(r))
+    return [r for r in runs if r.name.casefold() not in barred], conflicts
 
 
 class Run:

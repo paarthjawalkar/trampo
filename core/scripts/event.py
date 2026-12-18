@@ -724,11 +724,11 @@ def measured(e):
 
 
 def item_moves(ws):
-    """{item: [(at, to)]} from every run's phase log, in time order. A worker may write sessions/<item>/, so a folder named
-    after an item of any run is never read as a run."""
+    """{item: [(at, to)]} from every run's phase log, in time order. A worker may write sessions/<item>/, so which folders are
+    runs is decided by run.trusted_runs, which no ledger a worker wrote can steer."""
     import run
     got = {}
-    for r in run.trusted_runs(ws):
+    for r in run.trusted_runs(ws)[0]:
         for at, item, _, to, _ in r.moves():
             got.setdefault(item, []).append((at, to))
     return {i: sorted(m, key=lambda m: m[0]) for i, m in got.items()}
