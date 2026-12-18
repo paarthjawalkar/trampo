@@ -371,6 +371,19 @@ class MonitoringLocal(unittest.TestCase):
         loader.exec_module(mod)
         self.assertEqual({k: v for k, v in mod.entries(WATCH_BOOK).items()}, {k: v for k, v in checks.entries(WATCH_BOOK).items()})
 
+    def test_a_decorated_run_line_is_run_and_read_as_the_agents_read_it(self):
+        import checks
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        book = '# billing\n\n## Production watch\n\n### bold\n**run:** false\n\n### code\n`run`: false\n\n### spaced\n- __run__ : false\n'
+        (self.ws / 'runbooks/systems/billing.md').write_text(book)
+        self.assertEqual(sorted((r['check'], r['state']) for r in self.call('checks', 'billing')),
+                         [('bold', 'failing'), ('code', 'failing'), ('spaced', 'failing')])
+        loader = SourceFileLoader('monitoring_local', str(LOCAL))
+        mod = module_from_spec(spec_from_loader('monitoring_local', loader))
+        loader.exec_module(mod)
+        self.assertEqual(mod.entries(book), checks.entries(book))
+
 
 class Case(unittest.TestCase):
     def setUp(self):
