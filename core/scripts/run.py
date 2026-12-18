@@ -49,6 +49,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import approval
+import card_check
 import claims
 import common
 import outward
@@ -670,6 +671,10 @@ def dispatch(run, item, brief, worktree):
     why = unready(run, item)
     if why:
         raise Refused(why)
+    if common.hook_mode(run.ws, 'card-check', 'log') == 'block':
+        why = card_check.refusal(run.ws, item)
+        if why:
+            raise Refused(f'{item} cannot start: {why}')
     hosts = item_hosts(run, item)
     if hosts is None:
         raise Refused(f'sessions/{run.name}/readiness.md lists no hosts for {item} under {HOSTS}: one line "- {item}: <host>, '

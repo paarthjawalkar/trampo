@@ -15,6 +15,7 @@ import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
 import pushcheck  # noqa: E402
+from test_card_check import record  # noqa: E402
 
 SH = testenv.sh
 
@@ -284,3 +285,67 @@ class Unread(Case):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CardCheck(Case):
+    SHORT = ['| 1 | Export | R1; R2 | ok; logs | 120 | 1 | | | |']
+
+    def record(self, text):
+        d = self.ws / 'sessions' / 'refund-letter'
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'session.md').write_text(text)
+
+    def ready(self, **mode):
+        f = self.ws / 'workspace.yaml'
+        f.write_text(f.read_text() + 'hooks:\n  push-proof: off\n' + ''.join(f'  {k}: {v}\n' for k, v in mode.items()))
+        self.commit('app/a.py', 'y = 2\n')
+
+    def test_block_refuses_a_push_for_a_card_with_gaps_and_names_them(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        why = self.push()
+        self.assertIn('card check', why)
+        self.assertIn('Goal list, row 1', why)
+        self.assertIn('3 to 5 criteria', why)
+        self.assertIn('Refused feature at', self.log())
+
+    def test_log_lets_the_push_through_and_writes_the_line(self):
+        self.ready(**{'card-check': 'log'})
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push())
+        self.assertIn('Pushed feature at', self.log())
+        self.assertIn('card check', self.log())
+        self.assertIn('Goal list, row 1', self.log())
+
+    def test_the_default_is_log(self):
+        self.ready()
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push())
+        self.assertIn('card check', self.log())
+
+    def test_a_pass_goes_through_under_block_and_writes_nothing(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record())
+        self.assertIsNone(self.push())
+        self.assertEqual('', self.log())
+
+    def test_block_recomputes_so_a_forged_verdict_line_does_not_pass(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT, verdict='Card check: PASS'))
+        self.assertTrue(self.push())
+
+    def test_block_refuses_a_card_whose_record_is_missing_and_says_so(self):
+        self.ready(**{'card-check': 'block'})
+        why = self.push()
+        self.assertIn('sessions/refund-letter/session.md', why)
+
+    def test_log_writes_nothing_for_a_card_with_no_record(self):
+        self.ready(**{'card-check': 'log'})
+        self.assertIsNone(self.push())
+        self.assertEqual('', self.log())
+
+    def test_off_checks_nothing(self):
+        self.ready(**{'card-check': 'off'})
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push())
+        self.assertEqual('', self.log())

@@ -21,6 +21,7 @@ import event  # noqa: E402
 import hooks  # noqa: E402
 import run  # noqa: E402
 from test_slots import mocked  # noqa: E402
+from test_card_check import record  # noqa: E402
 
 testenv.in_process_slots()
 
@@ -274,6 +275,37 @@ class Dispatch(DispatchWorld):
                                 'approvers:\n  - Robin Vale\n')
         self.assertEqual(cfg['run'], {'allowed_domains': ['a.example.test', 'b.example.test'], 'states': ''})
         self.assertEqual(cfg['approvers'], ['Robin Vale'])
+
+
+class CardCheckDispatch(DispatchWorld):
+    def card(self, text):
+        d = self.ws / 'sessions' / 'W-1'
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'session.md').write_text(text)
+
+    def test_block_refuses_an_item_whose_card_check_is_not_pass(self):
+        self.ready()
+        self.team('hooks:\n  card-check: block\n')
+        self.card(record(tests=[]))
+        said = self.go(status=1)
+        self.assertIn('card check', said)
+        self.assertIn('R1', said)
+
+    def test_block_refuses_an_item_with_no_record(self):
+        self.ready()
+        self.team('hooks:\n  card-check: block\n')
+        self.assertIn('sessions/W-1/session.md', self.go(status=1))
+
+    def test_block_starts_an_item_whose_card_check_passes(self):
+        self.ready()
+        self.team('hooks:\n  card-check: block\n')
+        self.card(record())
+        self.assertIn('--bg', self.go())
+
+    def test_log_and_the_default_start_an_item_with_gaps(self):
+        self.ready()
+        self.card(record(tests=[]))
+        self.assertIn('--bg', self.go())
 
 
 class Dispatch2(DispatchWorld):

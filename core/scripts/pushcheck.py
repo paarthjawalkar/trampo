@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """The push proof: a card's push of code with no passing check for its head, or one that adds stubs, is written to the
 card's `sessions/<card>/push-log.md` for a person to read before signing. It reads the typed `git push`, asks git what
-the push carries, and writes a line or nothing. Only `push-proof: block` refuses, and only a push it read in full."""
+the push carries, and writes a line or nothing. Only `push-proof: block` and `card-check: block` refuse, and only a push it read in full."""
 import fnmatch
 import os
 import re
 import time
 from pathlib import Path
 
+import card_check
 import common
 import event
 import shellread
@@ -172,6 +173,15 @@ def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None)
             refused.append(f'No passing check on record for {short}. Run QA on this head, or record a skip and get an approver\'s yes.')
             out.append(f'Refused {branch} at {short}: no passing check for this head.')
             continue
+        card = common.hook_mode(ws, 'card-check', 'log')
+        if card != 'off':
+            problem = card_check.refusal(ws, subject)
+            if problem and card == 'block':
+                refused.append(problem)
+                out.append(f'Refused {branch} at {short}: {problem}')
+                continue
+            if problem and (Path(ws) / 'sessions' / subject / 'session.md').is_file():
+                out.append(f'Pushed {branch} at {short} with the card check not PASS. {problem}')
         if state == 'skip':
             out.append(f'Pushed {branch} at {short} on an approved skip: {seen}.')
         elif state == 'none':
