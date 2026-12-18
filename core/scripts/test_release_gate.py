@@ -417,6 +417,11 @@ class Evidence(unittest.TestCase):
         run.slot_rows(self.ws, 'code-host', 'sim-approve', self.ref, 'Ari Penn')
         self.assertFalse(self.write()['review']['pass'])
 
+    def test_a_record_kept_by_an_agent_of_another_kind_is_not_a_review(self):
+        self.passes()
+        (self.ws / 'agents' / 'review-agent.yaml').write_text('kind: card\nassignee: Tin Agent\n')
+        self.assertFalse(self.write()['review']['pass'])
+
     def test_a_team_with_no_review_agent_fails_the_review_check(self):
         self.passes()
         (self.ws / 'agents' / 'review-agent.yaml').unlink()
