@@ -208,7 +208,7 @@ def reviewed_at(ws, review, head):
     import agent
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
         try:
-            if agent.spec(ws, f.stem)['kind'] != 'review':
+            if agent.spec(ws, f.stem).get('kind') != 'review':
                 continue
             rec = agent.load(ws, f.stem, 'reviews').get(str(review)) or {}
         except (OSError, ValueError, SystemExit):
@@ -218,13 +218,17 @@ def reviewed_at(ws, review, head):
     return False
 
 
-def signed_at(ws, item, head):
-    """Whether a person's release signature names exactly `head`: with no review agent, that signature is the review."""
-    try:
-        sig = load(ws, item)['signature'] or {}
-    except (OSError, ValueError, Refused):
-        return False
-    return bool(head) and sig.get('by') == 'person' and sig.get('commit') == head
+def has_review_agent(ws):
+    """Whether the workspace keeps a review agent. A spec that cannot be read, or names no kind, counts as one."""
+    import agent
+    for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
+        try:
+            kind = agent.spec(ws, f.stem).get('kind')
+        except (OSError, ValueError, SystemExit):
+            return True
+        if kind == 'review' or not isinstance(kind, str) or not kind.strip():
+            return True
+    return False
 
 
 def review_check(ws, row, head):

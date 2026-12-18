@@ -15,7 +15,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 - A push refspec of the form `:name` is a branch delete and is skipped by the push check like `--delete` and `-d`. Before, an empty source resolved to the current head, so `push-proof: block` refused or allowed a colon delete depending on whether the branch held unpushed commits.
 
 ### Fixed
-- `run.py confirm` accepts a person's release signature on exactly the review request's head in place of a review agent's review at that head, as the release gate does. Since 0.10.0, a team with no review agent could never pass confirm. A person signs with `release_gate.py sign <item> <head>`.
+- `run.py confirm` asks for a review finished at the head only when the workspace keeps a review agent (an agent spec it cannot read, or one with no kind, counts as one). Since 0.10.0, a team with no review agent could never pass confirm. Such a team's review is still held at release: the release gate raises the item to Amber and a person signs it.
 
 ## [0.10.0] - 2026-12-18
 

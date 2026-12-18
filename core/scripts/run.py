@@ -1031,8 +1031,7 @@ def confirm(run, item):
             lacks += [f"{rows[0].get('open_findings')} findings still open on {row['review']}"] if rows[0].get('open_findings') else []
             import release_gate
             head = rows[0].get('head')
-            if not release_gate.reviewed_at(run.ws, row['review'], head) and not release_gate.signed_at(run.ws, item, head):
-                lacks.append(f"no review finished at {(head or 'its head')[:7]} on {row['review']}, and no person signed that head")
+            lacks += [f"no review finished at {(head or 'its head')[:7]} on {row['review']}"] if release_gate.has_review_agent(run.ws) and not release_gate.reviewed_at(run.ws, row['review'], head) else []
     else:
         lacks.append('the run ledger names no review request for this item')
     return lacks
