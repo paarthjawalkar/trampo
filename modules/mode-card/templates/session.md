@@ -10,7 +10,8 @@
 | Status | open \| parked on <who or what> \| closed <YYYY-MM-DD> (<outcome>) |
 | Incident | <incidents/<id>/ or none> |
 | Risk | <low\|medium\|high> |
-| Touches | <none, or any of: gate, approval, sandbox, path-check, untrusted-input, comma separated> |
+| Touches | <none, or any of: gate, approval, sandbox, path-check, untrusted-input, money, personal-data, comma separated> |
+| Kind | <bug, or task> |
 | Deploys | <which branch deploys where, and whether a manual step gates it> |
 | Rollback | <R0\|R1\|R2\|R3>, the procedure or the runbook that holds it. Or `no code, no rollback` |
 

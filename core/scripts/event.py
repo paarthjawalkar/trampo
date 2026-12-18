@@ -32,6 +32,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import card_check
 import checks
 import common
 import severity
@@ -284,6 +285,8 @@ def open_session(ws, a):
     f = active_file(ws, a.session)
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(f'{sid} {a.kind}\n', encoding='utf-8')
+    if a.kind == 'card':
+        card_check.snapshot(ws, a.subject)
     return said
 
 
@@ -343,6 +346,169 @@ def qa_head(ws, subject):
     return qa_head_of(report.read_text(encoding='utf-8', errors='replace')) if report.is_file() else (None, None)
 
 
+HEAD_IN = re.compile(r'\bhead +`?([0-9a-fA-F]{7,64})\b')
+SELF_HEADING = re.compile(r'(?m)^## Self review\b.*$')
+SELF_STATUS = re.compile(r'(?m)^Self review: *(ran|not run\b.*)$')
+READ_LINE = re.compile(r'(?m)^Read:(.*)$')
+BULLET = re.compile(r'[ \t]*[-*] +(.*)$')
+MUTATION = re.compile(r'(?mi)^Mutation: *([^|\n]+?) *\| *([^|\n]+?) *\| *applied: *(yes|no) *\| *([^|\n]+?) *\| *(\w[\w-]*) *$')
+
+
+FENCE_LINE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+CLOSED_COMMENT = re.compile(r'<!--.*?-->')
+INLINE_CODE = re.compile(r'(`+)(?:(?!\1).)+\1')
+
+
+def visible(text):
+    """The text with fenced code blocks and HTML comments left out, as a record shows it. An unclosed fence or comment hides
+    the rest. What a record only quotes or hides proves nothing."""
+    out, fence, comment = [], None, False
+    for line in text.split('\n'):
+        if comment:
+            if '-->' not in line:
+                continue
+            line, comment = line.split('-->', 1)[1], False
+        elif fence:
+            m = FENCE_LINE.match(line)
+            if m and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not line.strip().strip(fence[0]):
+                fence = None
+            continue
+        mask = INLINE_CODE.sub(lambda m: 'x' * len(m[0]), line)
+        for m in reversed(list(CLOSED_COMMENT.finditer(mask))):
+            line, mask = line[:m.start()] + line[m.end():], mask[:m.start()] + mask[m.end():]
+        if '<!--' in mask:
+            line, comment = line[:mask.index('<!--')], True
+        m = FENCE_LINE.match(line)
+        if m:
+            fence = m[1]
+            continue
+        out.append(line)
+    return '\n'.join(out)
+
+
+def read_files(section):
+    """The files a self review section names after `Read:`, on that line or as the bullets under it."""
+    found = READ_LINE.search(section)
+    if not found:
+        return []
+    items, rest = [found[1]], section[found.end():].split('\n')[1:]
+    for line in rest:
+        bullet = BULLET.fullmatch(line)
+        if not bullet:
+            break
+        items.append(bullet[1])
+    listed = re.split(r'[,;]|\n', re.sub(r'<[^<>]*>', '', ' , '.join(items)))
+    return [f for f in (card_check.cell(i) for i in listed) if f and f.lower() != 'nothing']
+
+
+def self_review_head_of(text):
+    """The head of the last section of a self review record that ran: its last `Self review:` line says `ran` and its
+    `Read:` names at least one file. A section that read no file is not run whatever it says. Only line starts count."""
+    text = visible(text)
+    heads = list(SELF_HEADING.finditer(text))
+    out = None
+    for i, m in enumerate(heads):
+        body = text[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+        head, status = HEAD_IN.search(m.group(0)), SELF_STATUS.findall(body)
+        if head and status and status[-1] == 'ran' and read_files(body):
+            out = head[1].lower()
+    return out
+
+
+def self_review_head(ws, subject):
+    """self_review_head_of the subject's self review record, or None when it has none."""
+    f = Path(ws) / f'sessions/{subject}/self-review.md'
+    return self_review_head_of(f.read_text(encoding='utf-8', errors='replace')) if f.is_file() else None
+
+
+def qa_writes(ws, card):
+    return common.proof_dir(ws) / 'qa-writes' / re.sub(r'[^\w.-]', '', str(card))
+
+
+def report_hash(ws, card):
+    """The sha256 of the card's QA report, 'none' when it has none, 'unreadable' when it is not a regular file we may read."""
+    f = Path(ws) / f'sessions/{card}/qa-report.md'
+    if not os.path.lexists(f):
+        return 'none'
+    text = common.read_record(f, 4 * 1024 * 1024)
+    return 'unreadable' if text is None else hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+def note_path(ws, call):
+    return common.proof_dir(ws) / 'qa-notes' / re.sub(r'[^\w.-]', '', str(call))[:120]
+
+
+def qa_note(ws, call, card):
+    """Before a tool call: note the hash of the card's QA report under the call's id."""
+    common.write_record(note_path(ws, call), json.dumps({'card': str(card), 'sha256': report_hash(ws, card)}))
+
+
+def qa_after(ws, call, agent, session):
+    """After the tool call: when the QA report's hash differs from the noted one, record the change as the helper's when the
+    call ran inside a helper (`agent_id` in the runtime's hook input), else as the session's own. Pi gives no such field, so
+    its changes are `unknown`. The note is dropped."""
+    f = note_path(ws, call)
+    try:
+        note = json.loads(common.read_record(f) or '')
+        card, before = str(note['card']), note['sha256']
+    except (ValueError, KeyError, TypeError):
+        card = None
+    try:
+        f.unlink()
+    except OSError:
+        pass
+    now = report_hash(ws, card) if card else None
+    if not card or now == before:
+        return
+    by = 'helper' if agent else 'unknown' if os.environ.get('PI_SESSION_FILE') else 'self'
+    r = qa_writes(ws, card)
+    rows = (common.read_record(r) or '').splitlines()[-49:]
+    rows.append(json.dumps({'by': by, 'sha256': now, 'agent': str(agent or '')[:80], 'session': str(session or '')[:80], 'at': stamp()}))
+    common.write_record(r, '\n'.join(rows) + '\n')
+
+
+def qa_independence(ws, card):
+    """Who wrote the QA report now on disk: the `by` of the latest recorded change when the report still has the hash that
+    change left, 'helper' or 'self'. 'unchecked' when none was recorded, the report changed since, the runtime cannot say,
+    or the report has no hash to compare: a link or an oversized file can change without its hash changing."""
+    rows = []
+    for line in (common.read_record(qa_writes(ws, card)) or '').splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            pass
+    last = rows[-1] if rows and isinstance(rows[-1], dict) else {}
+    now = report_hash(ws, card)
+    return last['by'] if last.get('by') in ('self', 'helper') and now not in ('none', 'unreadable') and last.get('sha256') == now \
+        else 'unchecked'
+
+
+def qa_flag(ws, card):
+    """The line for the push log and the close when the QA report's independence is not shown, or None."""
+    if not (Path(ws) / f'sessions/{card}/qa-report.md').is_file():
+        return None
+    how = qa_independence(ws, card)
+    if how == 'self':
+        return 'QA independence: the QA report was written by the implementer\'s own calls, not a helper\'s. Independence is not shown.'
+    if how == 'unchecked':
+        return ('QA independence: not checkable. No write of the QA report by a helper was seen, so the pass\'s own '
+                '"Written by:" line is the only record of who wrote it.')
+    return None
+
+
+def mutation_gap(ws, card):
+    """The reason (`Touches: money`, `bug item`, `Kind is not set`) when the card needs a mutation proof and the last QA pass has none, else None.
+    A proof is one `Mutation:` line of that pass with `applied: yes` and a result of `failed`."""
+    reason = card_check.mutation_reason(ws, card)
+    if not reason:
+        return None
+    report = Path(ws) / f'sessions/{card}/qa-report.md'
+    body = qa_last_pass(report.read_text(encoding='utf-8', errors='replace'))[0] if report.is_file() else None
+    proved = any(m[3].lower() == 'yes' and m[5].lower() == 'failed' and all(map(card_check.cell, (m[1], m[2], m[4])))
+                 for m in MUTATION.finditer(visible(body or '')))
+    return None if proved else reason
+
+
 def approvals_of(ws, gate, key):
     """Every approver's yes to `gate` naming `key` on record, oldest first. Only the gate hook writes approve lines, so
     this is the same trust as any other approval."""
@@ -394,7 +560,13 @@ def qa_problem(ws, subject):
     if not there:
         return (f'{rel} is missing, and a card closes as done only on a QA verdict of PASS. Have an independent helper check '
                 f'the card against its criteria and append its pass to that file, ending with the line "Verdict: PASS". {park}')
-    if last == 'PASS' or (last == 'SKIPPED' and skip_approved(ws, subject)):
+    if last == 'PASS':
+        gap = mutation_gap(ws, subject)
+        return None if not gap else (
+            f'{subject} needs a mutation proof ({gap}), and a PASS on it counts only with a mutation line in its pass in {rel}: '
+            '"Mutation: <file> | <what was removed> | applied: yes | <test> | failed", a test that failed with the guarded '
+            'behaviour removed. A mutation that did not apply, or that no test failed on, is no proof')
+    if last == 'SKIPPED' and skip_approved(ws, subject):
         return None
     if last == 'SKIPPED':
         return (f'QA for {subject} was recorded as skipped ("Verdict: SKIPPED: <reason>") in {rel}, and no approver\'s yes to closing it that way is on '
@@ -627,7 +799,8 @@ def close_session(ws, a):
     emit(ws, emit_args(sid=sid, kind=kind, ev='end', outcome=a.outcome, goal_met=a.goal_met, fp=a.fp, prior=a.prior, note=a.note))
     active_file(ws, a.session).unlink(missing_ok=True)
     promoted, refused = promote_runbooks(ws, subject) if card_done else ([], [])
-    said = [f'promoted {p}' for p in promoted] + [f'not promoted: {r}' for r in refused] + ([warn] if warn else [])
+    flag = qa_flag(ws, subject) if card_done else None
+    said = [f'promoted {p}' for p in promoted] + [f'not promoted: {r}' for r in refused] + ([warn] if warn else []) + ([flag] if flag else [])
     return f'closed {sid} ({a.outcome}).{tags}' + ''.join(f'\n{s}' for s in said)
 
 

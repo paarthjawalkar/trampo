@@ -20,6 +20,7 @@ from urllib.parse import unquote, urlsplit
 
 import approval
 import common
+import event
 import pushcheck
 import shellread
 import slot
@@ -32,6 +33,8 @@ DECLARES = re.compile(r'(?<!\w)TRAMPO_USER\s*=')
 DECLARED_FILES = ['trampo/user', 'trampo/areas', 'trampo/bound']
 GIT_CONFIG_FILES = [r'\.git/config', r'\.gitconfig', r'\.config/git/config']
 ASK_FILE = re.compile(r'state/ask/([\w.-]+)')
+HOOK_RECORD = r'state/(?:proof(?![\w-])\S*|p\S*[*?]\S*)'
+REMOVES = re.compile(r'(?<![\w-])(?:rm|unlink|shred|rmdir)\b[^;&|\n]*?(?:' + HOOK_RECORD + r'|\.trampo(?:/state)?/?(?=\s|$))')
 AGENT_STATE = r'(?:state/agent-[\w.-]+|\.trampo/agents/[\w.-]+|sessions/agents/[\w.-]+)'
 LEDGER_FILE = r'''telemetry/events/[^\s;&|<>"']*\.jsonl'''
 PROPOSAL = re.compile(r'proposals/([\w.-]+)\.md')
@@ -145,13 +148,23 @@ def declared_why(cmd, path):
     return None
 
 
-def records_why(ws, cmd, path):
+POWERSHELL_READS = re.compile(r'^\s*(?:get-content|select-string|type|cat|gc|get-childitem|gci|ls|dir|test-path)\b[^>|;&]*$', re.I)
+PROOF_NAMED = re.compile(r'state[\\/]+(?:proof|p\S*[*?])', re.I)
+
+
+def records_why(ws, cmd, path, tool=''):
     asks = common.state_dir(ws) / 'ask'
     names = {f.name for f in approval.bridge_files(ws)} | set(ASK_FILE.findall(cmd or ''))
     if (path and inside(path, asks)) or (cmd and names and shellread.shell_write(cmd, sorted(names))):
         return ('the ask-a-person records are written only by the team\'s bridge adapter: an answer a session could write '
                 'would be a yes it gave itself. Read them, never write them')
     state = common.state_dir(ws)
+    powershell = tool.lower() == 'powershell' and cmd and PROOF_NAMED.search(cmd) \
+        and not all(POWERSHELL_READS.match(seg) for seg in re.split(r'[;\n]|\|\||&&', cmd) if seg.strip())
+    if (path and inside(path, common.proof_dir(ws))) or powershell \
+            or (cmd and (shellread.shell_write(cmd, [HOOK_RECORD], raw=True) or REMOVES.search(cmd))):
+        return ('the record of who wrote a QA report and the snapshot of the card check are written only by the hooks '
+                'and checks that read them: a record the session could write or remove would prove nothing. Read them, never change them')
     if (path and ((inside(path, state) and Path(path).name.startswith('agent-')) or inside(path, state.parent / 'agents')
                   or inside(path, Path(ws) / 'sessions' / 'agents'))) \
             or (cmd and shellread.shell_write(cmd, [AGENT_STATE], raw=True)):
@@ -1174,16 +1187,28 @@ def gate(data):
 
 def push_check(ws, data, cmd, cwd):
     """Writes a card session's pushes to its log through pushcheck and returns why one is refused, only under `push-proof:
-    block` or `card-check: block`. It never raises."""
+    block` or `card-check: block`. An error while checking a push refuses it under block and is logged under log."""
+    pushing = False
     try:
         here = common.active(ws, data.get('session_id'))
         subject = here and here[1] in (None, 'card') and subject_of(ws, here[0])
         if subject and re.search(r'(?<![\w-])push(?![\w-])', cmd or ''):
+            pushing = True
             mode = common.hook_mode(ws, 'push-proof', 'log')
             refused = pushcheck.run(ws, subject, cmd, cwd, mode=mode)
-            return refused[0] if refused else None
+            return ' '.join(refused) if refused else None
     except Exception as e:
         common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__})
+        if pushing and 'block' in (_mode_or_block(ws, 'push-proof'), _mode_or_block(ws, 'card-check')):
+            return f'the push check failed with {type(e).__name__}, so this push is refused until it runs: tell the person'
+    return None
+
+
+def _mode_or_block(ws, name):
+    try:
+        return common.hook_mode(ws, name, 'log')
+    except Exception:
+        return 'block'
 
 
 def gate_why(data):
@@ -1214,6 +1239,12 @@ def gate_why(data):
         return worker_reach_why(None, data, path) or unreadable or runtime()
     filed(ws, data.get('session_id'))
     gated(ws, data.get('session_id'))
+    try:
+        card = worker_item(ws, data)
+        if card and data.get('tool_use_id'):
+            event.qa_note(ws, data['tool_use_id'], card)
+    except Exception as e:
+        common.hook_log(ws, {'hook': 'qa-note', 'error': type(e).__name__})
     reach = worker_reach_why(ws, data, path)
     if reach:
         return reach
@@ -1248,7 +1279,7 @@ def gate_why(data):
             common.hook_log(ws, {'hook': 'gate', 'would_block': True, 'tool': tool, 'why': why[:200]})
             return None
         return why or None
-    why = unreadable or records_why(ws, cmd, path) or ledger_why(ws, cmd, path) or runtime() or stub_why(ws, cmd, path, cwd) \
+    why = unreadable or records_why(ws, cmd, path, tool) or ledger_why(ws, cmd, path) or runtime() or stub_why(ws, cmd, path, cwd) \
         or (cmd and spawn_why(cmd, ws, cwd))
     if not why and cmd and shellread.push_bypass(cmd):
         why = ('this push skips git\'s own hooks, where the team\'s boundary check runs, or sets a variable that moves the runtime\'s or git\'s own configuration. '
@@ -1781,7 +1812,20 @@ def index(data):
     return {'say': '\n'.join(said)}
 
 
-HOOKS = {'gate': lambda data: (lambda why: {'refuse': why} if why else None)(gate(data)), 'start': start, 'sync-gate': sync_gate,
+def post_tool(data):
+    """After a tool call: record a change to the card's QA report that the call made, as the helper's when the call ran inside
+    one. The report's content is what is compared, so how the call spelled its write does not matter."""
+    cwd = data.get('cwd') or os.getcwd()
+    ws = common.find_workspace(cwd) or common.bound_workspace(cwd)
+    if ws and data.get('tool_use_id'):
+        try:
+            event.qa_after(ws, data['tool_use_id'], data.get('agent_id'), data.get('session_id'))
+        except Exception as e:
+            common.hook_log(ws, {'hook': 'qa-after', 'error': type(e).__name__})
+    return None
+
+
+HOOKS = {'post-tool': post_tool, 'gate': lambda data: (lambda why: {'refuse': why} if why else None)(gate(data)), 'start': start, 'sync-gate': sync_gate,
          'touch': touch, 'needs-you': needs_you, 'index': index}
 
 

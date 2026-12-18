@@ -483,6 +483,49 @@ class CardBuildRules(unittest.TestCase):
 
 
 
+class ProofRecords(unittest.TestCase):
+    """The self review and QA records the push proof and the close read."""
+    CARD = 'modules/mode-card/seeds/modes/card.md'
+    FILES = ('modules/mode-card/templates/self-review.md', 'modules/mode-card/templates/qa-report.md', CARD, 'docs/review-and-qa.md')
+
+    def flat(self, rel):
+        return ' '.join((ROOT / rel).read_text().split())
+
+    def test_the_self_review_template_has_the_shape_the_reader_parses(self):
+        text = (ROOT / 'modules/mode-card/templates/self-review.md').read_text()
+        for words in ('## Self review <n>, <time UTC>, base <commit> head <full commit hash>', 'Read:', 'Self review: ran',
+                      'Self review: not run, <reason>'):
+            self.assertIn(words, text)
+
+    def test_a_filled_in_template_does_not_read_as_a_review_that_ran(self):
+        import event
+        self.assertIsNone(event.self_review_head_of((ROOT / 'modules/mode-card/templates/self-review.md').read_text()))
+
+    def test_the_card_mode_tells_the_implementer_and_the_second_reviewer_to_write_the_record(self):
+        step = self.flat(self.CARD).split('3. **Before every push')[1].split('4. **One review round')[0]
+        self.assertIn('sessions/<item>/self-review.md', step)
+        self.assertIn('the helper of the second self review writes its own section', step)
+
+    def test_the_qa_template_records_what_the_helper_was_given_and_who_wrote_it(self):
+        text = (ROOT / 'modules/mode-card/templates/qa-report.md').read_text()
+        for words in ('Given:', 'Written by:', 'Mutation: <file> | <what was removed> | applied: <yes or no> | <test> | <failed or passed>'):
+            self.assertIn(words, text)
+
+    def test_the_card_mode_states_the_mutation_rule_and_the_flag(self):
+        qa = self.flat(self.CARD).split('## 5. How QA runs')[1]
+        for words in ('Touches', 'money', 'personal-data', 'a bug item', 'applied: no', 'independence'):
+            self.assertIn(words, qa)
+
+    def test_the_review_and_qa_doc_says_t132_is_built_and_what_each_record_holds(self):
+        text = self.flat('docs/review-and-qa.md')
+        for words in ('T132 is built', 'sessions/<item>/self-review.md', 'Given:', 'Written by:', 'push-proof: block', 'push-proof: log'):
+            self.assertIn(words, text)
+
+    def test_no_dash_in_the_records(self):
+        for rel in self.FILES:
+            self.assertEqual([c for c in (ROOT / rel).read_text() if c in '\u2013\u2014'], [], rel)
+
+
 class SessionSkill(unittest.TestCase):
     def skill(self):
         return ' '.join((ROOT / 'core/skills/session/SKILL.md').read_text().split())

@@ -4,6 +4,7 @@ and the ledger in <ws>/telemetry/events/<sid>.jsonl (one file per session, appen
 import json
 import os
 import re
+import stat
 import subprocess
 import time
 import uuid
@@ -359,6 +360,56 @@ def real(ws, rel):
 def state_dir(ws):
     """Per-machine state of one workspace copy: never committed, never synced on purpose."""
     return Path(ws) / '.trampo' / 'state'
+
+
+def proof_dir(ws):
+    """The records the hooks and checks keep for the proofs: written only by them, denied to a worker's sandbox."""
+    return state_dir(ws) / 'proof'
+
+
+RECORD_CAP = 65536
+
+
+def read_record(path, cap=None):
+    """The text of a record the hooks keep, or None when it is missing, a link, not a regular file, over RECORD_CAP bytes
+    or not text. The cap is RECORD_CAP unless one is given. It never follows a link and never waits on a pipe or device."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        cap = cap or RECORD_CAP
+        data = os.read(fd, cap + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    try:
+        return data.decode('utf-8') if len(data) <= cap else None
+    except UnicodeDecodeError:
+        return None
+
+
+def write_record(path, text):
+    """Replace a record with this text through a new file in its folder, so a link in its place is replaced, not written
+    through. Returns whether it was written."""
+    path = Path(path)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
 
 
 def active(ws, session=None):

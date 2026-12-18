@@ -151,12 +151,16 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
    (`/code-review` on Claude Code) and **checks it against `memory/review/`** (the team's standards, lessons and classes
    of defect fixed before), recording one line per item that applies: pass, not applicable with why, or fixed. Every
    finding, from this self review or from the review after the push (step 6), gets a row in
-   `memory/review/findings.md`: its class, its severity, and whether it was caught by the self review. Check every added comment against `std-01`: a fact about the running system is recorded as close-out item 6 (section 7) records runbook facts, and the comment is deleted or cut to one line of why that may name the runbook section. As a worker, write the rows to
+   `memory/review/findings.md`: its class, its severity, and whether it was caught by the self review. **Write the self
+   review down** in `sessions/<item>/self-review.md` (template: `self-review.md`): one section per run, its heading naming
+   the base and the full head commit, `Read:` the files it read, each finding with its verdict, and a last line
+   `Self review: ran` or `Self review: not run, <reason>`. A section whose `Read:` names no file reads as not run. The
+   self review that ran at the head being pushed is what the push proof wants. The record is the implementer's own statement: the files it lists are not checked against the diff. Check every added comment against `std-01`: a fact about the running system is recorded as close-out item 6 (section 7) records runbook facts, and the comment is deleted or cut to one line of why that may name the runbook section. As a worker, write the rows to
    `sessions/<item>/review-findings.md` instead; the controller or the tick copies them over. **A large or exposed
    change gets a second self review:** when the base-to-head diff is over 400 changed lines (added plus removed, as
    `git diff --shortstat` counts them), or the item's colour questions answered yes to `personal-data` or
-   `agent-controls`, a second, independent self review runs before the push: a helper briefed with the whole diff and
-   `memory/review/`, never the first pass's findings. Its findings get rows like the first pass's.
+   `agent-controls`, a second, independent self review runs before the push (asked for, not checked): a helper briefed with the whole diff and
+   `memory/review/`, never the first pass's findings. Its findings get rows like the first pass's, and the helper of the second self review writes its own section in the same file.
 4. **One review round is one push.** Before fixing a finding, ask whether it is one symptom of a shared cause: search
    the other callers of what it flags, and fix it once where they all route through, not only on the flagged line.
    Fix or refute every finding, ask "what does this fix break?" of the fix alone, then commit once and push. A finding
@@ -212,6 +216,22 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
   the word: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. Tell the helper to write that line as its
   last line. The last verdict line in the file is the card's QA verdict.
 - A push needs a pass for its head: the pass heading names the commit it checked by its full hash (`git rev-parse HEAD`), and a push of any other commit has no proof (`hooks: push-proof` logs it, or refuses it when set to `block`).
+- Each pass records what the helper was given on a `Given:` line (the criteria, the diff's base and head, the runbooks) and
+  who wrote it on a `Written by:` line, which is the helper's own statement. The hooks record separately who changed the
+  file, from its content: before each tool call they note the hash of the card's QA report, and after it, when the hash
+  differs, they record the change as a helper's (the runtime's hook input carries an agent id there) or the session's own.
+  The report counts as the helper's only while it still has the hash of a helper's change; a change by the session's own
+  call, or one no hook saw, flags it, and a runtime that cannot say (Pi) flags independence as not checkable. Any
+  sub-agent counts as a helper, and a change made while a helper's call is running may be credited to that helper. A
+  flag is written once to the card's push log and shown at close, and never blocks. The records sit in
+  `.trampo/state/proof/`: a worker's sandbox makes that folder unwritable, and in a person's own session, which has no
+  sandbox, the gate refuses the plain spellings of a write or removal, so a session that aliases the folder can still
+  reach it.
+- **Mutation proof.** When the record's `Touches` field names `money`, `personal-data` or a security surface (gate,
+  approval, sandbox, path-check, untrusted-input), or its `Kind` field is `bug` (a bug item), a PASS counts only when its pass
+  carries a line `Mutation: <file> | <what was removed> | applied: yes | <test> | failed`: a test failing with the guarded
+  behaviour removed. A `Mutation:` line inside a code fence or an HTML comment, or with a `<...>` placeholder for its file, what was removed or test, is no proof. The card check takes a snapshot of the record where work on the item starts (`card_check.snapshot`, kept in `.trampo/state/proof/card-check/<item>.json`, which a worker's sandbox makes unwritable), so lowering `Touches` or `Kind` later does not lift the proof; an unknown `Touches` word or an unset `Kind` also asks for it. Every word in the `Touches` and `Kind` rows counts, a parenthetical included, and once read the reason stays, so keep both rows to plain words. `applied: no`, a result other than `failed` or no line is no proof: the close refuses done and the push
+  proof treats the pass as no passing check.
 - Three verdicts: **PASS** with evidence; **FAIL**, which goes back to the implementer; **CANNOT-VERIFY**, which means
   the runbook was not enough: update the runbook, then run again. Never proceed past it.
 - **A card closes as done only on a last verdict of PASS.** The close command reads that one line and refuses a done

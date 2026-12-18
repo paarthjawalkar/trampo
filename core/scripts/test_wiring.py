@@ -77,6 +77,13 @@ class Registered(unittest.TestCase):
                 self.assertTrue(script and (HERE / script.group(1)).is_file(), command)
 
 
+class PostTool(unittest.TestCase):
+    def test_the_post_step_has_the_same_matcher_as_the_gate(self):
+        match = lambda event: [e['matcher'] for e in WIRING[event]]
+        self.assertEqual(match('PreToolUse'), match('PostToolUse'))
+        self.assertTrue(any('hooks.py post-tool' in c for c in registered('PostToolUse', 'Bash')))
+
+
 class Sync(unittest.TestCase):
     def test_the_stop_gate_and_the_session_start_step_are_registered(self):
         self.assertTrue(any('hooks.py sync-gate' in c for c in registered('Stop')), 'no stop gate: a session could end with its work unsaved')
