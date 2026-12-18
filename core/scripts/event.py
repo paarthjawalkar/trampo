@@ -304,17 +304,20 @@ def qa_verdict(ws, subject):
     return rel, ('SKIPPED' if last and SKIPPED.fullmatch(last) else 'SKIPPED with no reason' if last == 'SKIPPED' else last), True
 
 
-PASS_HEAD = re.compile(r'(?m)^## Pass\b.*\bhead +`?([0-9a-fA-F]{7,40})\b')
+PASS_HEADING = re.compile(r'(?m)^## Pass\b.*$')
+PASS_HEAD = re.compile(r'(?m)^## Pass\b.*\bhead +`?([0-9a-fA-F]{7,64})\b')
 
 
 def qa_head_of(text):
-    """(head commit of the pass the last Verdict line of `text` closes, or None; that line's text). Only that pass counts, so
-    an earlier pass for another commit proves nothing about a later one."""
+    """(head commit that the last `## Pass` heading before the last Verdict line names, or None; that line's text). Only that
+    pass counts and its own heading must carry the head, so an earlier pass for another commit proves nothing about a later
+    one."""
     last = list(VERDICT_LINE.finditer(text))
     if not last:
         return None, None
-    heads = PASS_HEAD.findall(text[:last[-1].start()])
-    return (heads[-1].lower() if heads else None), last[-1].group(1).strip()
+    headings = list(PASS_HEADING.finditer(text[:last[-1].start()]))
+    found = PASS_HEAD.search(headings[-1].group(0)) if headings else None
+    return (found[1].lower() if found else None), last[-1].group(1).strip()
 
 
 def qa_head(ws, subject):

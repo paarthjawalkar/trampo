@@ -301,24 +301,27 @@ def refuted_spots(comments, tree):
 
 def check(findings, tree, diff, comments=(), cap=12, rules=(), table=TABLE, unranked=None, trusted=()):
     """Each label a finding carries that maps to no rank goes into unranked, for the caller to tell a person once. A finding
-    that is one of `trusted` (the caller's own objects, built in code, never read from a worker's file) is not held to the
-    anchoring rules; it is ranked, suppressed and capped like the rest."""
+    that is one of `trusted` (the caller's own objects, built in code, never read from a worker's file) is not a worker's
+    opinion: it skips the anchoring rules, the suppressions and the cap, and takes no place in the ranking."""
     tree, hunks = os.path.realpath(tree), changed(diff)
     refuted = refuted_spots(comments, tree)
     unranked = set() if unranked is None else unranked
     rank = lambda label: severity.rank(label, table, unranked)
-    rows, kept = [], []
+    rows, kept, own = [], [], set()
     for i, f in enumerate(findings.get('findings', []), 1):
         rank(f.get('severity'))
-        why = None if any(f is t for t in trusted) else judge(f, tree, hunks, refuted, comments)
-        if not why:
+        mine = any(f is t for t in trusted)
+        why = None if mine else judge(f, tree, hunks, refuted, comments)
+        if not why and not mine:
             stop, f = ruled(f, rules, rank)
             why = f"suppressed by {stop['id']}: {stop['reason']}" if stop else None
         rows.append((i, f, why))
-        if not why and not nit(f):
+        if mine:
+            own.add(i)
+        elif not why and not nit(f):
             kept.append((i, f))
     kept.sort(key=lambda t: (*severity.key(t[1].get('severity'), goal(t[1]), table, unranked), t[0]))
-    post = {i for i, _ in kept[:cap]} | {i for i, f in kept if f.get('category') == 'security'}
+    post = {i for i, _ in kept[:cap]} | {i for i, f in kept if f.get('category') == 'security'} | own
     return [(i, f, why or ('KEEP' if i in post else 'over the cap' if not nit(f) else 'a nit is recorded, never posted'))
             for i, f, why in rows], post
 

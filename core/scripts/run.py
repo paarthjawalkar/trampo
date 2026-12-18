@@ -99,6 +99,16 @@ def cell(value):
     return ' '.join(str(value).replace('|', '/').split())
 
 
+def ledger_of(text):
+    """{item: its cells} of the rows of a run ledger's text."""
+    rows = {}
+    for line in text.splitlines():
+        c = [x.strip() for x in line.strip().strip('|').split('|')]
+        if line.startswith('| ') and len(c) == 7 and c[0] not in ('item', '---'):
+            rows[c[0]] = dict(zip(LEDGER_CELLS, c[1:]))
+    return rows
+
+
 class Run:
     def __init__(self, ws, run):
         if not re.fullmatch(r'[A-Za-z0-9][\w.-]{0,59}', run):
@@ -125,12 +135,7 @@ class Run:
         return {item: to for _, item, _, to, _ in self.moves()}
 
     def ledger(self):
-        rows = {}
-        for line in self.text('run-ledger').splitlines():
-            c = [x.strip() for x in line.strip().strip('|').split('|')]
-            if line.startswith('| ') and len(c) == 7 and c[0] not in ('item', '---'):
-                rows[c[0]] = dict(zip(LEDGER_CELLS, c[1:]))
-        return rows
+        return ledger_of(self.text('run-ledger'))
 
     def waiting_on(self, item):
         """Why the item cannot be dispatched now, as a list; empty when it can."""
