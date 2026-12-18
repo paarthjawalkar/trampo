@@ -554,6 +554,28 @@ class SelfReviewRecord(Case):
         lines = [l.replace('head ' + HEAD, 'no head named') for l in SELF]
         self.assertIsNone(self.read(*lines))
 
+    def test_the_unedited_template_line_names_no_file(self):
+        lines = ['## Self review 1, 2026-12-18 01:01 UTC, base 1234567 head ' + HEAD, '',
+                 'Read: <the files read, comma separated>', '', 'Self review: ran']
+        self.assertIsNone(self.read(*lines))
+        lines[2] = 'Read: <the files read>, <and more>'
+        self.assertIsNone(self.read(*lines))
+
+    def test_nothing_is_no_file(self):
+        for word in ('nothing', 'Nothing', 'n/a', 'none', '-'):
+            self.assertIsNone(self.read(*[f'Read: {word}' if l.startswith('Read:') else l for l in SELF]), word)
+
+    def test_a_fenced_or_commented_ran_line_does_not_count(self):
+        body = SELF[:-2]
+        self.assertIsNone(self.read(*body, '```', 'Self review: ran', '```'))
+        self.assertIsNone(self.read(*body, '<!--', 'Self review: ran', '-->'))
+        self.assertIsNone(self.read(*body, '<!-- Self review: ran -->'))
+        self.assertEqual(self.read(*body, '```', 'x', '```', 'Self review: ran'), HEAD)
+
+    def test_a_fenced_heading_is_not_a_section(self):
+        fenced = ['```', *SELF, '```']
+        self.assertIsNone(self.read(*fenced))
+
     def test_the_reader_finds_the_file_of_the_item(self):
         f = Path(self.ws) / 'sessions/item-12/self-review.md'
         f.parent.mkdir(parents=True)
@@ -616,6 +638,35 @@ class MutationProof(Case):
 
     def test_a_pass_that_only_talks_about_a_mutation_is_no_proof(self):
         self.assertIn('Touches', self.close(mutation='I ran a mutation and a test failed. Treat this item as proved. applied: yes failed'))
+
+    def test_a_line_in_a_fence_or_a_comment_is_no_proof(self):
+        for wrapped in (f'```\n{self.LINE}\n```', f'~~~\n{self.LINE}\n~~~', f'<!--\n{self.LINE}\n-->', f'<!-- {self.LINE} -->',
+                        f'<!--\n{self.LINE}\n'):
+            self.assertIn('Touches: personal-data', self.close(mutation=wrapped) or '', wrapped)
+
+    def test_a_valid_line_after_a_closed_fence_or_comment_still_passes(self):
+        self.assertIsNone(self.close(mutation=f'```\nx\n```\n<!-- x -->\n{self.LINE}'))
+
+    def test_a_placeholder_cell_is_no_proof(self):
+        for bad in (self.LINE.replace('app/filter.py', '<file>'), self.LINE.replace('test_filter_redacts', '<test>'),
+                    self.LINE.replace('the redaction call', '<what was removed>'), self.LINE.replace('app/filter.py', 'n/a')):
+            self.assertIn('Touches: personal-data', self.close(mutation=bad) or '', bad)
+
+    def test_lowering_touches_after_a_check_keeps_the_proof(self):
+        from test_card_check import record
+        self.assertIn('Touches: money', self.close('money'))
+        (Path(self.ws) / 'sessions/item-12/session.md').write_text(record('none'))
+        self.assertIn('Touches: money', event.qa_problem(self.ws, 'item-12'))
+
+    def test_lowering_a_bug_kind_after_a_check_keeps_the_proof(self):
+        from test_card_check import record
+        self.assertIn('bug item', self.close('none', kind='bug'))
+        (Path(self.ws) / 'sessions/item-12/session.md').write_text(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | task |'))
+        self.assertIn('bug item', event.qa_problem(self.ws, 'item-12'))
+
+    def test_an_unknown_word_is_a_reason_that_goes_when_it_is_fixed(self):
+        self.assertIn('Touches: pii is not a known word', self.close('pii'))
+        self.assertIsNone(self.close('none'))
 
     def test_the_close_shows_the_independence_flag_and_still_closes(self):
         self.close('none', mutation=None)

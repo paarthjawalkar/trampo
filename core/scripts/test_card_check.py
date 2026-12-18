@@ -238,6 +238,64 @@ class Round2(Case):
         self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
         self.assertIsNone(card_check.mutation_reason(self.ws, 'X-9'))
 
+    def reason(self, touches='none', kind=None):
+        text = record(touches, misuse=[REFUSAL] if touches == 'gate' else None)
+        if kind is not None:
+            text = text.replace('| Card | X-1 |', f'| Card | X-1 |\n| Kind | {kind} |')
+        self.put(text)
+        return card_check.mutation_reason(self.ws, 'X-1')
+
+    def test_spellings_of_the_proved_words_still_need_the_proof(self):
+        for touches in ('personal data', 'personal_data', 'Personal Data', '`money`', '**money**', "'money'", 'money?', 'money.', 'gate, personal data'):
+            ws = tempfile.TemporaryDirectory()
+            self.ws = Path(ws.name)
+            self.assertIn('Touches:', self.reason(touches if 'gate' not in touches else 'money, personal data') or '', touches)
+            ws.cleanup()
+
+    def test_the_spellings_are_known_words_for_the_card_check_too(self):
+        for touches in ('personal data', 'personal_data', '`money`', 'money?'):
+            self.assertEqual([], self.gaps(record(touches)), touches)
+
+    def test_an_unknown_touches_word_is_a_reason(self):
+        self.assertEqual('Touches: pii is not a known word', self.reason('pii'))
+
+    def test_a_bug_is_any_kind_word_that_starts_with_bug_or_is_defect(self):
+        for kind in ('bug', 'Bug', '**bug**', '`bug`', 'bug, task', 'bugfix', 'defect', 'a bug'):
+            ws = tempfile.TemporaryDirectory()
+            self.ws = Path(ws.name)
+            self.assertEqual('bug item', self.reason('none', kind), kind)
+            ws.cleanup()
+
+    def test_a_task_is_no_reason(self):
+        self.assertIsNone(self.reason('none', 'task'))
+        self.assertIsNone(self.reason('none', 'debug'))
+
+    def test_a_kind_that_is_empty_or_unedited_is_a_reason(self):
+        for kind in ('', '<bug, or task>', 'n/a'):
+            ws = tempfile.TemporaryDirectory()
+            self.ws = Path(ws.name)
+            self.assertEqual('Kind is not set', self.reason('none', kind), kind)
+            ws.cleanup()
+
+    def test_a_record_with_neither_row_is_unchanged(self):
+        self.put(record(None))
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_the_first_check_records_the_reason_and_it_sticks(self):
+        self.assertEqual('Touches: money', self.reason('money'))
+        self.assertEqual('Touches: money', self.reason('none', 'task'))
+        self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_the_card_check_itself_records_it(self):
+        self.put(record('personal-data'))
+        card_check.check(self.ws, 'X-1')
+        self.put(record('none'))
+        self.assertEqual('Touches: personal-data', card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_an_unknown_word_is_not_recorded(self):
+        self.assertEqual('Touches: pii is not a known word', self.reason('pii'))
+        self.assertIsNone(self.reason('none'))
+
     def test_an_expected_size_is_one_plain_integer_of_at_least_one(self):
         for size, kinds in (('120', []), ('120 lines', []), ('1 line', []), ('200', []), ('1,200', ['oversize']), ('1,200 lines', ['oversize']),
                             ('1.5k', ['no-size']), ('10 (maybe 900)', ['no-size']), ('0', ['no-size']), ('1,20', ['no-size']),

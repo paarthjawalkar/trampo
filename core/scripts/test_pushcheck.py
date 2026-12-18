@@ -399,6 +399,70 @@ class Independence(Case):
         self.write(agent_id='agent-7')
         self.assertEqual([], self.flags())
 
+    def forget(self):
+        event.qa_writes(self.ws, 'refund-letter').unlink(missing_ok=True)
+
+    def shell(self, cmd, cwd=None, **extra):
+        return hooks.gate({'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': str(cwd or self.ws), 'session_id': 'c1', **extra})
+
+    def test_a_write_the_hook_cannot_name_by_path_is_still_the_implementers(self):
+        report = 'sessions/refund-letter/qa-report.md'
+        for cmd in ('cd sessions/refund-letter && echo x >> qa-report.md',
+                    f'f={report}; echo x >> "$f"',
+                    'echo x >> sessions/refund-letter/qa-rep*.md',
+                    'echo x >> sessions/refund-letter/qa-{report,old}.md',
+                    'echo x >> sessions/refund-letter/qa-re{port,x}.md',
+                    f"python3 -c \"from pathlib import Path; Path('{report}').write_text('x')\"",
+                    f"ruby -e \"File.write('{report}', 'x')\"",
+                    'echo x >> sessions/other/../refund-letter/qa-report.md',
+                    'echo x >> qa-report.md',
+                    'sed -i s/a/b/ sessions/refund-letter/qa-report.md'):
+            self.forget()
+            self.shell(cmd)
+            self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'), cmd)
+
+    def test_a_bare_file_name_takes_the_card_of_the_working_folder(self):
+        self.shell('echo x >> qa-report.md', cwd=self.ws / 'sessions' / 'refund-letter')
+        self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'))
+
+    def test_a_helper_call_that_cds_first_is_still_the_helpers(self):
+        self.shell('cd sessions/refund-letter && echo x >> qa-report.md', agent_id='agent-7')
+        self.assertEqual('helper', event.qa_independence(self.ws, 'refund-letter'))
+
+    def test_a_write_through_a_symlink_is_seen(self):
+        (self.ws / 'sessions/refund-letter').mkdir(parents=True, exist_ok=True)
+        (self.ws / 'sessions/refund-letter/qa-report.md').write_text('x')
+        (self.ws / 'notes.md').symlink_to(self.ws / 'sessions/refund-letter/qa-report.md')
+        hooks.gate({'tool_name': 'Write', 'tool_input': {'file_path': str(self.ws / 'notes.md'), 'content': 'x'}, 'cwd': str(self.ws),
+                    'session_id': 'c1'})
+        self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'))
+
+    def test_a_dotdot_path_in_a_file_tool_is_seen(self):
+        self.write(path='sessions/other/../refund-letter/qa-report.md')
+        self.assertEqual('self', event.qa_independence(self.ws, 'refund-letter'))
+
+    def test_reading_the_report_records_nothing(self):
+        (self.ws / 'sessions/refund-letter').mkdir(parents=True, exist_ok=True)
+        (self.ws / 'sessions/refund-letter/qa-report.md').write_text('Verdict: PASS\n')
+        for cmd in ('cat sessions/refund-letter/qa-report.md', 'grep Verdict sessions/refund-letter/qa-report.md',
+                    'sed -n 1,5p sessions/refund-letter/qa-report.md', 'cd sessions/refund-letter && cat qa-report.md',
+                    'head -3 sessions/refund-letter/qa-report.md | wc -l'):
+            self.shell(cmd)
+            self.assertFalse(event.qa_writes(self.ws, 'refund-letter').exists(), cmd)
+
+    def test_the_write_records_cannot_be_written_or_removed_by_the_session(self):
+        for name in ('qa-writes.refund-letter', 'mutation-reason.refund-letter'):
+            rel = f'.trampo/state/{name}'
+            (self.ws / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.ws / rel).write_text('{}\n')
+            for kind, call in (('Write', {'file_path': str(self.ws / rel), 'content': 'x'}),
+                               ('Edit', {'file_path': str(self.ws / rel), 'old_string': '{}', 'new_string': 'x'}),
+                               ('Bash', {'command': f'rm {rel}'}), ('Bash', {'command': f'echo x > {rel}'}),
+                               ('Bash', {'command': f'echo x >> {rel}'}), ('Bash', {'command': f'rm -f .trampo/state/qa-*'})):
+                why = hooks.gate({'tool_name': kind, 'tool_input': call, 'cwd': str(self.ws), 'session_id': 'c1'})
+                self.assertTrue(why, (name, kind, call))
+            self.assertIsNone(self.shell(f'cat {rel}'))
+
     def test_no_report_means_no_flag(self):
         self.assertEqual([], self.flags())
 
