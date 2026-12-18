@@ -726,14 +726,14 @@ class Confirm(Case):
         release_gate.save(self.ws, 'W-1', {'signature': {'commit': '0' * 40, 'by': 'person'}})
         self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
 
-    def test_an_unreadable_agent_spec_counts_as_a_review_agent(self):
+    def test_an_unreadable_agent_spec_holds_confirm_and_is_named(self):
         ref = self.reviewed()
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
         (self.ws / 'agents').mkdir()
         (self.ws / 'agents' / 'odd.yaml').write_bytes(b'kind: \xff\xfe\n')
-        self.assertIn('no review finished', self.cmd('confirm', 'W-1', status=1))
+        self.assertIn('agents/odd.yaml cannot be read or names no kind', self.cmd('confirm', 'W-1', status=1))
         (self.ws / 'agents' / 'odd.yaml').write_text('assignee: Tin Agent\n')
-        self.assertIn('no review finished', self.cmd('confirm', 'W-1', status=1))
+        self.assertIn('agents/odd.yaml cannot be read or names no kind', self.cmd('confirm', 'W-1', status=1))
         (self.ws / 'agents' / 'odd.yaml').write_text('kind: card\nassignee: Tin Agent\n')
         self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
 

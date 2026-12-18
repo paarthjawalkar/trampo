@@ -218,17 +218,19 @@ def reviewed_at(ws, review, head):
     return False
 
 
-def has_review_agent(ws):
-    """Whether the workspace keeps a review agent. A spec that cannot be read, or names no kind, counts as one."""
+def review_agents(ws):
+    """(whether the workspace keeps a review agent, the specs that cannot be read or name no kind)."""
     import agent
+    found, odd = False, []
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
         try:
             kind = agent.spec(ws, f.stem).get('kind')
         except (OSError, ValueError, SystemExit):
-            return True
-        if kind == 'review' or not isinstance(kind, str) or not kind.strip():
-            return True
-    return False
+            kind = None
+        if not isinstance(kind, str) or not kind.strip():
+            odd.append(f'agents/{f.name}')
+        found = found or kind == 'review'
+    return found, odd
 
 
 def review_check(ws, row, head):
