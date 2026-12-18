@@ -150,6 +150,16 @@ class Line(unittest.TestCase):
             real.symlink_to(outside)
         self.assertEqual(self.line(), 'review: none in this window')
 
+    def test_a_ledger_that_is_a_link_names_nothing_so_it_makes_no_conflict(self):
+        self.moves('alpha', TO_RELEASE)
+        self.moves('ghost', ['Coding'], run='planted')
+        ledger = self.ws / 'sessions' / 'planted' / 'run-ledger.md'
+        outside = Path(self.tmp.name) / 'outside-ledger.md'
+        outside.write_text(ledger.read_text().replace('ghost', 'sprint'))
+        ledger.unlink()
+        ledger.symlink_to(outside)
+        self.assertNotIn('left out', self.line())
+
     def test_the_seed_names_the_columns_the_measure_reads(self):
         header = next(l for l in SEED.read_text().splitlines() if l.startswith('| ') and 'Class' in l)
         for column in ('Item', 'Class', 'Severity', 'Caught by the self review', 'Source'):
