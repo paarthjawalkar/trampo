@@ -149,6 +149,17 @@ def check_incidents(ws):
     return fails
 
 
+def check_runbook_watch(ws):
+    """A check title written twice in a system runbook's watch section: the first entry is used, so a person removes the other."""
+    fails = []
+    for f in sorted((ws / 'runbooks' / 'systems').glob('*.md')) if (ws / 'runbooks' / 'systems').is_dir() else []:
+        dup = checks.duplicates(f.read_text(encoding='utf-8', errors='replace'))
+        if dup:
+            fails.append(f'runbooks/systems/{f.name}: the Production watch section has more than one entry titled '
+                         f'{", ".join(repr(d) for d in dup)}; only the first is used, so remove or rename the others')
+    return fails
+
+
 # The totals line of `event.py stats`, as a review file quotes it. It names its own window, so it is counted again
 STATS_LINE = re.compile(r'stats (?:all dates|since (\d{4}-\d{2}-\d{2})), as of (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z): '
                         r'[^\n`]*?counted by session')
@@ -451,6 +462,7 @@ def check(ws, rebuild=False):
         except Exception:
             pass
     fails += check_incidents(ws)
+    fails += check_runbook_watch(ws)
     fails += check_reviews(ws, events, files)
     fails += check_improvements(ws, files)
     import run

@@ -191,7 +191,7 @@ def moved_once(ws):
 # every state file an agent keeps as JSON: one that cannot be read stops the agent rather than read as empty
 STATE = ('pool', 'waits', 'told', 'watching', 'seen', 'reviews', 'intake', 'launched', 'proofs', 'dispositions', 'ready',
          'declined', 'reported', 'scanned', 'questions', 'research', 'coverage', 'noted', 'blockers', 'notices', 'sessions')
-STATE += ('held', 'alarms')
+STATE += ('held', 'alarms', 'closed')
 
 
 class Damaged(SystemExit):
@@ -1937,14 +1937,17 @@ def revert_draft(ws, name, cfg, item, commits, reason, now):
     return (f'{by_hand}, a person decides', lines, None)
 
 
-def kept_check(rec):
-    """The `check:` and `Closed:` lines a person's close left in a watch record, so a rewrite of the record keeps them."""
+def kept_check(ws, name, item, rec):
+    """The close of a watch, written from the agent's own `closed` state, never read back from the record: the text a code
+    host or a monitor sent cannot forge it. Before a close, the `check:` line a person wrote in the record is kept."""
+    closed = load(ws, name, 'closed').get(item)
+    if isinstance(closed, dict):
+        return f"\ncheck: {closed.get('check', '')}\n\nClosed: {closed.get('at', '')}\n"
     try:
         m = checks.CHECK_LINE.search(rec.read_text(encoding='utf-8'))
     except OSError:
         return ''
-    closed = re.search(r'(?m)^Closed:.*$', rec.read_text(encoding='utf-8'))
-    return (f'\ncheck: {m.group(1)}\n' if m else '') + (f'\n{closed.group(0)}\n' if closed else '')
+    return f'\ncheck: {m.group(1)}\n' if m else ''
 
 
 def release(ws, name, now=None, dry=False):
@@ -2021,8 +2024,8 @@ def release(ws, name, now=None, dry=False):
         rec.write_text(f'# Release watch: {item}\n\nVerdict: {verdict}\n\nWindow opened: {stamp(since)}\n\n'
                        + (f"Last good build: {', '.join(good)}\n\n" if good else '')
                        + ('\n'.join(checkpoint_lines(points, since, recorded, interval(ws, cfg))) + '\n\n' if recorded is not None else '')
-                       + ''.join(f'- {b}\n' for b in bad) + ('\n' + '\n'.join(revert['lines']) + '\n' if revert else '')
-                       + kept_check(rec), encoding='utf-8')
+                       + ''.join(f"- {' '.join(b.split())}\n" for b in bad) + ('\n' + '\n'.join(revert['lines']) + '\n' if revert else '')
+                       + kept_check(ws, name, item, rec), encoding='utf-8')
         # the build to go back to comes first, so the notice's length cap never cuts it
         fail = f"{item}: release watch FAIL{', last good build ' + ', '.join(good) if good else ''}{', ' + revert['said'] if revert else ''}: "
         if bad and tell(ws, name, [f'{item}:{b}' for b in bad], fail + '; '.join(bad), now, every=float('inf'),
@@ -2048,7 +2051,7 @@ def release(ws, name, now=None, dry=False):
     return finish(ws, name, 'told' if notes else 'quiet', notes + said)
 
 
-def close_watch(ws, item):
+def close_watch(ws, name, item):
     """None once the failed watch of `item` is closed, else why it is not: a close needs the `check:` line a person wrote in
     the record, naming the check that would catch the failure next time (checks.py)."""
     rec = Path(ws) / 'sessions' / 'release-monitor' / f'{item}.md'
@@ -2057,12 +2060,16 @@ def close_watch(ws, item):
     text = rec.read_text(encoding='utf-8')
     if 'Verdict: FAIL' not in text:
         return f'the watch of {item} is not a FAIL, so there is nothing to close'
-    if re.search(r'(?m)^Closed:', text):
+    if item in load(ws, name, 'closed'):
         return f'the watch of {item} is closed already'
     why = checks.record_problem(ws, text, f'the watch of {item}')
     if why:
         return why
-    rec.write_text(text.rstrip('\n') + f'\n\nClosed: {stamp(time.time())}\n', encoding='utf-8')
+    at = stamp(time.time())
+    closed = load(ws, name, 'closed')
+    closed[item] = {'check': checks.CHECK_LINE.search(text).group(1).strip(), 'at': at}
+    mark(ws, name, 'closed', json.dumps(closed))
+    rec.write_text(text.rstrip('\n') + f'\n\nClosed: {at}\n', encoding='utf-8')
     return None
 
 
@@ -2285,7 +2292,7 @@ def main(argv=None):
     if a.verb == 'close-watch':
         if len(a.rest) != 1:
             p.error('close-watch takes NAME ITEM')
-        why = close_watch(ws, a.rest[0])
+        why = close_watch(ws, a.name, a.rest[0])
         print(why or f'closed the watch of {a.rest[0]}')
         return 1 if why else 0
     if a.verb == 'wait':

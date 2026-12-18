@@ -166,6 +166,12 @@ class MonitoringLocal(unittest.TestCase):
         self.assertEqual(row['state'], 'failing')
         self.assertLessEqual(len(row['detail']), 80)
 
+    def test_a_title_written_twice_runs_only_its_first_entry(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text(
+            '# billing\n\n## Production watch\n\n### errors\nrun: true\n\n### errors\nrun: false\n')
+        rows = self.call('checks', 'billing')
+        self.assertEqual([r['state'] for r in rows], ['passing'])
+
     def test_a_symlinked_system_runbook_runs_nothing(self):
         real = Path(self.tmp.name) / 'real.md'
         real.write_text(WATCH_BOOK)

@@ -250,6 +250,26 @@ class CheckRuleHoles(IncidentClose):
                     self.run_cmd(*self.DONE)
                 self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
 
+    def test_a_test_path_under_the_records_in_another_case_is_refused(self):
+        import checks
+        ws = Path(self.ws)
+        for where in ('Sessions', 'INCIDENTS'):
+            (ws / where).mkdir(exist_ok=True)
+            (ws / where / 'x.py').write_text('x\n')
+            self.assertIn('not a test file', checks.problem(self.ws, f'test {where}/x.py'), where)
+
+    def test_the_first_entry_of_a_title_wins_and_the_doctor_reports_the_duplicate(self):
+        import checks, doctor
+        ws = Path(self.ws)
+        text = '# billing\n\n## Production watch\n\n### errors\nrun: true\nsecurity: yes\n\n### errors\nquery: other\n'
+        self.assertEqual(checks.entries(text), {'errors': {'run': 'true', 'security': 'yes'}})
+        self.assertEqual(checks.duplicates(text), ['errors'])
+        (ws / 'runbooks/systems').mkdir(parents=True, exist_ok=True)
+        (ws / 'runbooks/systems/billing.md').write_text(text)
+        self.assertTrue([f for f in doctor.check_runbook_watch(ws) if 'more than one entry' in f])
+        (ws / 'runbooks/systems/billing.md').write_text(text.split('\n### errors\nquery')[0] + '\n')
+        self.assertEqual(doctor.check_runbook_watch(ws), [])
+
     def test_a_test_path_that_is_a_link_out_of_the_workspace_is_refused(self):
         self.incident('test tests/linked.py')
         outside = Path(self.tmp.name) / 'outside.py'
@@ -376,6 +396,31 @@ class CardClose(Case):
             self.assertTrue((ws / 'sessions/item-12/runbooks' / name).is_file())
             if name != 'billing.md':
                 self.assertFalse((ws / 'runbooks/systems' / name).exists(), name)
+
+    WATCH = '# billing\n\n# Production watch\n\n### errors\nrun: true\nquery: errors\nsecurity: yes\n'
+
+    def test_promotion_never_changes_the_watch_entries_even_with_text_that_names_no_key(self):
+        self.card('runbook: none learned')
+        ws = Path(self.ws)
+        book = ws / 'runbooks/systems/billing.md'
+        book.write_text(self.WATCH)
+        self.stage('billing.md', '### errors\n\nA plain note under an old title.\n')
+        self.stage('orders.md', '### extra\n\nA plain note under a new title.\n')
+        (ws / 'runbooks/systems/orders.md').write_text(self.WATCH)
+        out = self.run_cmd(*self.DONE)
+        self.assertEqual(book.read_text(), self.WATCH)
+        self.assertEqual((ws / 'runbooks/systems/orders.md').read_text(), self.WATCH)
+        self.assertIn('production watch entries', out)
+        self.assertTrue((ws / 'sessions/item-12/runbooks/billing.md').is_file())
+
+    def test_staged_text_that_leaves_the_watch_entries_alone_is_still_promoted(self):
+        self.card('runbook: none learned')
+        ws = Path(self.ws)
+        book = ws / 'runbooks/systems/billing.md'
+        book.write_text('# billing\n\n## Production watch\n\n### errors\nrun: true\n')
+        self.stage('billing.md', '- the retry queue drains slowly after midnight\n')
+        self.run_cmd(*self.DONE)
+        self.assertIn('retry queue', book.read_text())
 
     FLOW = '## Steps\n\n### 1. Open the page (observed)\n\nThe page opens.\n'
 

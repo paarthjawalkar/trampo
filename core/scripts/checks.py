@@ -47,9 +47,22 @@ def fields(body):
 
 def entries(text):
     """{check name: its fields} of the "Production watch" section: one `###` entry for each check."""
-    body = section(text, WATCH) or ''
-    parts = re.split(r'(?m)^###[ \t]+(.+?)[ \t#]*$', body)
-    return {parts[i].strip(): fields(parts[i + 1]) for i in range(1, len(parts) - 1, 2)}
+    found = {}
+    for title, entry in watch_parts(text):
+        found.setdefault(title, entry)
+    return found
+
+
+def watch_parts(text):
+    """[(title, fields)] of every `###` entry of the watch section, in order: a title written twice is listed twice."""
+    parts = re.split(r'(?m)^###[ \t]+(.+?)[ \t#]*$', section(text, WATCH) or '')
+    return [(parts[i].strip(), fields(parts[i + 1])) for i in range(1, len(parts) - 1, 2)]
+
+
+def duplicates(text):
+    """Titles that head more than one entry of the watch section: the first is the one that is used."""
+    titles = [t.casefold() for t, _ in watch_parts(text)]
+    return sorted({t for t in titles if titles.count(t) > 1})
 
 
 def watch_entry(ws, system, *names):
@@ -84,7 +97,7 @@ def problem(ws, value):
         root = Path(ws).resolve()
         real = path.resolve()
         ok = '..' not in ref.split('/') and not ref.startswith('/') and path.is_file() and root in real.parents \
-            and real.relative_to(root).parts[0] not in RECORDS
+            and real.relative_to(root).parts[0].casefold() not in RECORDS
         return None if ok else f'test {ref[:80]} is not a test file in the workspace (a record under incidents/ or sessions/ is no test): write its path, or write the test first'
     name, _, title = ref.partition('#')
     f = runbook_file(ws, name)

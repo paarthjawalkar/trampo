@@ -532,21 +532,25 @@ def promote_runbooks(ws, item):
                       'holds a production watch heading or a run, timeout, action, security, query or threshold line, which only a person writes')
         why = why or (f'names {dest}, which exists, and a promotion never changes a flow' if name.startswith('flows/') and os.path.lexists(target) else
                       'comes from an item name that cannot head a runbook' if not os.path.lexists(target) and not SAFE_ITEM.fullmatch(item) else None)
+        try:
+            if not why and not body.strip():
+                continue
+            old = target.read_text(encoding='utf-8') if os.path.lexists(target) else None
+            if why is None:
+                new = (old.rstrip('\n') + f'\n\n## From {item} ({day})\n\n{body.strip()}\n') if old is not None else new_runbook(name, item, day, body)
+                if checks.watch_parts(new) != checks.watch_parts(old or ''):
+                    why = 'would change the runbook\'s production watch entries, which only a person writes'
+        except OSError:
+            break
         if why:
             refused.append(f'{rel} {why}')
             reason = ('its flow already has a runbook, which a promotion never changes' if 'which exists' in why else
-                      'it holds lines that steer how a check is run, which only a person writes' if 'only a person writes' in why else
+                      'it would change what a check runs or alerts on, which only a person writes' if 'only a person writes' in why else
                       'the staged file could not be used safely')
             told_once(ws, f'runbook refusal: {rel} {why}', f'{item}: a runbook fact was not promoted, as {reason}. '
                       'It stays staged for a person to judge.', f'{rel} {why}')
             continue
         try:
-            if not body.strip():
-                continue
-            if os.path.lexists(target):
-                new = target.read_text(encoding='utf-8').rstrip('\n') + f'\n\n## From {item} ({day})\n\n{body.strip()}\n'
-            else:
-                new = new_runbook(name, item, day, body)
             journal_write(ws, sid, dest, new, extra={'note': f'runbook promotion: {rel} {sha(text)}', 'subject': item})
         except OSError:
             # a worker's own close runs in its sandbox, where the runbooks are not writable: the tick or the controller promotes
