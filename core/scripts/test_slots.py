@@ -142,7 +142,75 @@ class MonitoringLocal(unittest.TestCase):
         self.assertEqual(mod.limit_of({'timeout': '0'}), 1)
         self.assertEqual(mod.limit_of({'timeout': '5'}), 5)
 
-    def test_a_check_not_started_inside_the_time_budget_is_reported_failing_never_dropped(self):
+    def chdir(self):
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.ws)
+
+    def test_a_check_cut_short_by_the_time_budget_is_unknown_never_failing(self):
+        mod = self.adapter()
+        self.chdir()
+        (self.ws / 'runbooks/systems/billing.md').write_text(
+            '# billing\n\n## Production watch\n\n### a\nrun: sleep 3\ntimeout: 2\n\n### b\nrun: sleep 3\ntimeout: 2\n\n### healthy\nrun: true\n')
+        mod.DEADLINE = time.time() + 1.2
+        rows = {r['check']: r['state'] for r in mod.check_rows('billing')}
+        self.assertEqual(rows, {'a': 'unknown', 'b': 'unknown', 'healthy': 'unknown'})
+        self.assertEqual(mod.failing(), [])
+
+    def test_output_past_the_cap_does_not_fail_a_check_and_the_exit_code_is_kept(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text(
+            "# billing\n\n## Production watch\n\n### big\nrun: sh -c 'head -c 300000 /dev/zero'\n\n### bigfail\nrun: sh -c 'head -c 300000 /dev/zero; exit 4'\n")
+        rows = {r['check']: r for r in self.call('checks', 'billing')}
+        self.assertEqual(rows['big']['state'], 'passing')
+        self.assertEqual(rows['bigfail']['state'], 'failing')
+        self.assertTrue(rows['bigfail']['detail'].startswith('exit 4'))
+
+    def test_a_check_leaves_no_process_behind_even_when_it_ends_on_time(self):
+        pid = self.ws / 'pid'
+        (self.ws / 'runbooks/systems/billing.md').write_text(
+            f"# billing\n\n## Production watch\n\n### spawn\nrun: sh -c 'sleep 30 & echo $! > {pid}'\n")
+        self.assertEqual(self.call('checks', 'billing')[0]['state'], 'passing')
+        child = int(pid.read_text())
+        for _ in range(40):
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        os.kill(child, 9)
+        self.fail('the check left its background process running')
+
+    def test_a_runbooks_folder_that_is_a_link_runs_nothing(self):
+        for top in ('runbooks', 'runbooks/systems'):
+            with self.subTest(top):
+                real = Path(self.tmp.name) / ('real' + top.replace('/', '-'))
+                shutil.copytree(self.ws / top, real)
+                shutil.rmtree(self.ws / top)
+                (self.ws / top).symlink_to(real)
+                self.assertEqual(self.call('checks', 'billing'), [])
+                self.assertEqual(self.call('alarms'), [])
+                (self.ws / top).unlink()
+                shutil.copytree(real, self.ws / top)
+
+    def test_a_title_in_another_case_is_the_same_check_and_the_first_wins(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text('# billing\n\n## Production watch\n\n### Errors\nrun: true\n\n### errors\nrun: false\n')
+        self.assertEqual([(r['check'], r['state']) for r in self.call('checks', 'billing')], [('Errors', 'passing')])
+
+    def test_a_title_with_a_space_has_a_slug_id_and_keeps_its_title(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text('# billing\n\n## Production watch\n\n### Orders health\nrun: false\n\n### !!!\nrun: false\n')
+        rows = self.call('alarms')
+        self.assertEqual([(r['id'], r['title']) for r in rows], [('billing/orders-health', 'Orders health'), ('', '!!!')])
+        self.assertEqual(self.call('alarm', 'billing/orders-health')[0]['title'], 'Orders health')
+
+    def test_the_template_ships_no_live_entry_and_a_fenced_example_is_never_read(self):
+        import checks
+        text = (HERE.parent.parent / 'modules/runbooks/templates/system.md').read_text()
+        self.assertEqual(checks.entries(text), {})
+        self.assertEqual(self.adapter().entries(text), {})
+        fenced = '## Production watch\n\n```\n# a comment\n### x\nrun: false\n```\n'
+        self.assertEqual((checks.entries(fenced), self.adapter().entries(fenced)), ({}, {}))
+
+    def test_a_check_not_started_inside_the_time_budget_is_reported_unknown_never_dropped(self):
         mod = self.adapter()
         mod.DEADLINE = time.time() - 1
         here = os.getcwd()
@@ -150,7 +218,7 @@ class MonitoringLocal(unittest.TestCase):
         os.chdir(self.ws)
         rows = mod.check_rows('billing')
         self.assertEqual({r['check'] for r in rows}, {'up', 'down', 'noisy'})
-        self.assertEqual({(r['state'], r['detail']) for r in rows}, {('failing', 'not run: time budget')})
+        self.assertEqual({(r['state'], r['detail']) for r in rows}, {('unknown', 'not run: time budget')})
 
     def test_a_command_gets_a_minimal_environment(self):
         (self.ws / 'runbooks/systems/billing.md').write_text(
@@ -163,8 +231,7 @@ class MonitoringLocal(unittest.TestCase):
         (self.ws / 'runbooks/systems/billing.md').write_text(
             '# billing\n\n## Production watch\n\n### flood\nrun: sh -c \'yes | head -c 200000000\'\ntimeout: 20\n')
         row = self.call('checks', 'billing')[0]
-        self.assertEqual(row['state'], 'failing')
-        self.assertLessEqual(len(row['detail']), 80)
+        self.assertEqual(row['state'], 'passing')
 
     def test_a_title_written_twice_runs_only_its_first_entry(self):
         (self.ws / 'runbooks/systems/billing.md').write_text(
