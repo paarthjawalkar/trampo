@@ -219,17 +219,20 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
   last line. The last verdict line in the file is the card's QA verdict.
 - A push needs a pass for its head: the pass heading names the commit it checked by its full hash (`git rev-parse HEAD`), and a push of any other commit has no proof (`hooks: push-proof` logs it, or refuses it when set to `block`).
 - Each pass records what the helper was given on a `Given:` line (the criteria, the diff's base and head, the runbooks) and
-  who wrote it on a `Written by:` line, which is the helper's own statement. The hooks record separately who wrote the
-  file: a write made inside a helper (the runtime's hook input carries an agent id there) counts as the helper's, a write
-  by the session's own call flags the report, and a runtime that cannot say flags independence as not checkable. The record
-  covers the writes the hooks can name: any sub-agent counts as a helper, a file tool is read by the path it resolves to,
-  a shell command by the QA report's file name or a glob or brace spelling of it, and a write spelled to hide that name
-  (a name split across strings) is not seen. A flag is written once to the card's push log and shown at close, and never
-  blocks.
+  who wrote it on a `Written by:` line, which is the helper's own statement. The hooks record separately who changed the
+  file, from its content: before each tool call they note the hash of the card's QA report, and after it, when the hash
+  differs, they record the change as a helper's (the runtime's hook input carries an agent id there) or the session's own.
+  The report counts as the helper's only while it still has the hash of a helper's change; a change by the session's own
+  call, or one no hook saw, flags it, and a runtime that cannot say (Pi) flags independence as not checkable. Any
+  sub-agent counts as a helper, and a change made while a helper's call is running may be credited to that helper. A
+  flag is written once to the card's push log and shown at close, and never blocks. The records sit in
+  `.trampo/state/proof/`: a worker's sandbox makes that folder unwritable, and in a person's own session, which has no
+  sandbox, the gate refuses the plain spellings of a write or removal, so a session that aliases the folder can still
+  reach it.
 - **Mutation proof.** When the record's `Touches` field names `money`, `personal-data` or a security surface (gate,
   approval, sandbox, path-check, untrusted-input), or its `Kind` field is `bug` (a bug item), a PASS counts only when its pass
   carries a line `Mutation: <file> | <what was removed> | applied: yes | <test> | failed`: a test failing with the guarded
-  behaviour removed. A `Mutation:` line inside a code fence or an HTML comment, or with a `<...>` placeholder for its file, what was removed or test, is no proof. The card check takes a snapshot of the record where work on the item starts (`card_check.snapshot`, kept in `.trampo/state/card-check/<item>.json`, which the session cannot write), so lowering `Touches` or `Kind` later does not lift the proof; an unknown `Touches` word or an unset `Kind` also asks for it. `applied: no`, a result other than `failed` or no line is no proof: the close refuses done and the push
+  behaviour removed. A `Mutation:` line inside a code fence or an HTML comment, or with a `<...>` placeholder for its file, what was removed or test, is no proof. The card check takes a snapshot of the record where work on the item starts (`card_check.snapshot`, kept in `.trampo/state/proof/card-check/<item>.json`, which a worker's sandbox makes unwritable), so lowering `Touches` or `Kind` later does not lift the proof; an unknown `Touches` word or an unset `Kind` also asks for it. Every word in the `Touches` and `Kind` rows counts, a parenthetical included, and once read the reason stays, so keep both rows to plain words. `applied: no`, a result other than `failed` or no line is no proof: the close refuses done and the push
   proof treats the pass as no passing check.
 - Three verdicts: **PASS** with evidence; **FAIL**, which goes back to the implementer; **CANNOT-VERIFY**, which means
   the runbook was not enough: update the runbook, then run again. Never proceed past it.

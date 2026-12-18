@@ -33,7 +33,7 @@ DECLARES = re.compile(r'(?<!\w)TRAMPO_USER\s*=')
 DECLARED_FILES = ['trampo/user', 'trampo/areas', 'trampo/bound']
 GIT_CONFIG_FILES = [r'\.git/config', r'\.gitconfig', r'\.config/git/config']
 ASK_FILE = re.compile(r'state/ask/([\w.-]+)')
-HOOK_RECORD = r'state/(?:qa-writes\.[\w.#:-]+|card-check(?![\w-])\S*)|state/(?:qa-|card-)\S*[*?]\S*'
+HOOK_RECORD = r'state/(?:proof(?![\w-])\S*|p\S*[*?]\S*)'
 REMOVES = re.compile(r'(?<![\w-])(?:rm|unlink|shred|rmdir)\b[^;&|\n]*?(?:' + HOOK_RECORD + r'|\.trampo(?:/state)?/?(?=\s|$))')
 AGENT_STATE = r'(?:state/agent-[\w.-]+|\.trampo/agents/[\w.-]+|sessions/agents/[\w.-]+)'
 LEDGER_FILE = r'''telemetry/events/[^\s;&|<>"']*\.jsonl'''
@@ -148,14 +148,20 @@ def declared_why(cmd, path):
     return None
 
 
-def records_why(ws, cmd, path):
+POWERSHELL_READS = re.compile(r'^\s*(?:get-content|select-string|type|cat|gc|get-childitem|gci|ls|dir|test-path)\b[^>|;&]*$', re.I)
+PROOF_NAMED = re.compile(r'state[\\/]+(?:proof|p\S*[*?])', re.I)
+
+
+def records_why(ws, cmd, path, tool=''):
     asks = common.state_dir(ws) / 'ask'
     names = {f.name for f in approval.bridge_files(ws)} | set(ASK_FILE.findall(cmd or ''))
     if (path and inside(path, asks)) or (cmd and names and shellread.shell_write(cmd, sorted(names))):
         return ('the ask-a-person records are written only by the team\'s bridge adapter: an answer a session could write '
                 'would be a yes it gave itself. Read them, never write them')
     state = common.state_dir(ws)
-    if (path and inside(path, state) and (Path(path).name.startswith('qa-writes.') or inside(path, state / 'card-check'))) \
+    powershell = tool.lower() == 'powershell' and cmd and PROOF_NAMED.search(cmd) \
+        and not all(POWERSHELL_READS.match(seg) for seg in re.split(r'[;\n]|\|\||&&', cmd) if seg.strip())
+    if (path and inside(path, common.proof_dir(ws))) or powershell \
             or (cmd and (shellread.shell_write(cmd, [HOOK_RECORD], raw=True) or REMOVES.search(cmd))):
         return ('the record of who wrote a QA report and the snapshot of the card check are written only by the hooks '
                 'and checks that read them: a record the session could write or remove would prove nothing. Read them, never change them')
@@ -1181,16 +1187,28 @@ def gate(data):
 
 def push_check(ws, data, cmd, cwd):
     """Writes a card session's pushes to its log through pushcheck and returns why one is refused, only under `push-proof:
-    block` or `card-check: block`. It never raises."""
+    block` or `card-check: block`. An error while checking a push refuses it under block and is logged under log."""
+    pushing = False
     try:
         here = common.active(ws, data.get('session_id'))
         subject = here and here[1] in (None, 'card') and subject_of(ws, here[0])
         if subject and re.search(r'(?<![\w-])push(?![\w-])', cmd or ''):
+            pushing = True
             mode = common.hook_mode(ws, 'push-proof', 'log')
             refused = pushcheck.run(ws, subject, cmd, cwd, mode=mode)
             return ' '.join(refused) if refused else None
     except Exception as e:
         common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__})
+        if pushing and 'block' in (_mode_or_block(ws, 'push-proof'), _mode_or_block(ws, 'card-check')):
+            return f'the push check failed with {type(e).__name__}, so this push is refused until it runs: tell the person'
+    return None
+
+
+def _mode_or_block(ws, name):
+    try:
+        return common.hook_mode(ws, name, 'log')
+    except Exception:
+        return 'block'
 
 
 def gate_why(data):
@@ -1222,9 +1240,11 @@ def gate_why(data):
     filed(ws, data.get('session_id'))
     gated(ws, data.get('session_id'))
     try:
-        qa_written(ws, data, tool, cmd, path, cwd)
+        card = worker_item(ws, data)
+        if card and data.get('tool_use_id'):
+            event.qa_note(ws, data['tool_use_id'], card)
     except Exception as e:
-        common.hook_log(ws, {'hook': 'qa-write', 'error': type(e).__name__})
+        common.hook_log(ws, {'hook': 'qa-note', 'error': type(e).__name__})
     reach = worker_reach_why(ws, data, path)
     if reach:
         return reach
@@ -1259,7 +1279,7 @@ def gate_why(data):
             common.hook_log(ws, {'hook': 'gate', 'would_block': True, 'tool': tool, 'why': why[:200]})
             return None
         return why or None
-    why = unreadable or records_why(ws, cmd, path) or ledger_why(ws, cmd, path) or runtime() or stub_why(ws, cmd, path, cwd) \
+    why = unreadable or records_why(ws, cmd, path, tool) or ledger_why(ws, cmd, path) or runtime() or stub_why(ws, cmd, path, cwd) \
         or (cmd and spawn_why(cmd, ws, cwd))
     if not why and cmd and shellread.push_bypass(cmd):
         why = ('this push skips git\'s own hooks, where the team\'s boundary check runs, or sets a variable that moves the runtime\'s or git\'s own configuration. '
@@ -1329,74 +1349,6 @@ def changed(ws, *paths):
     # the first record of a file changed but not staged opens with a space, and the output arrives stripped
     recs = [rec if rec[2:3] == ' ' else ' ' + rec for rec in out.split('\0') if rec]
     return [rec[3:] for rec in recs if len(rec) > 3 and not rec.startswith('R')]
-
-
-QA_NAME = 'qa-report.md'
-QA_CARD = re.compile(r'sessions/([\w.#:-]+)/')
-SED_READS = re.compile(r'\s*(?:\S*/)?sed\s+-n\b')
-
-
-def braces(word):
-    """The spellings a shell makes of a word with {a,b} in it."""
-    m = re.search(r'\{([^{}]*)\}', word)
-    if not m or ',' not in m[1]:
-        return [word]
-    return [e for part in m[1].split(',') for e in braces(word[:m.start()] + part + word[m.end():])]
-
-
-def names_report(seg):
-    """Whether a shell part names the QA report: by its file name anywhere in the text, or by a word that a glob or a
-    brace expansion turns into it."""
-    if QA_NAME in seg:
-        return True
-    for tok in (t for ws_ in shellread.words(seg) for t in ws_):
-        tok = re.sub(r'^\w+=', '', tok)
-        if any(fnmatch.fnmatchcase(QA_NAME, os.path.basename(e)) for e in braces(tok) if os.path.basename(e)):
-            return True
-    return False
-
-
-def writes_report(cmd):
-    """Whether a command names the QA report in a part that does not only read: a part that starts with a reading program
-    (`cat`, `grep`, `sed -n`, ...) and redirects nowhere is a read. Anything else that names it is taken as a write, a
-    variable holding the name and an interpreter included."""
-    for seg in shellread.segments(cmd):
-        if not names_report(seg):
-            continue
-        reads = (shellread.ONLY_READS.match(seg) or SED_READS.match(seg)) and not shellread.WRITES_FILE.search(seg) \
-            and not re.search(r'\s-\w*i\b', seg)
-        if not reads:
-            return True
-    return False
-
-
-def qa_card_of(ws, data, cmd, cwd):
-    """The card whose QA report a command names: the card in the path it spells (after `..`), else a `sessions/<card>/` in
-    the command, else in the folder it runs in, else the session's own card."""
-    for tok in (t for seg in shellread.words(cmd) for t in seg):
-        for e in braces(re.sub(r'^\w+=', '', tok)):
-            found = QA_CARD.search(os.path.normpath(e))
-            if found and fnmatch.fnmatchcase(QA_NAME, os.path.basename(e)):
-                return found[1]
-    found = QA_CARD.search(cmd) or QA_CARD.search(str(cwd).rstrip('/') + '/')
-    return found[1] if found else subject_of_active(ws, data)
-
-
-def qa_written(ws, data, tool, cmd, path, cwd):
-    """Record who writes a card's QA report: a call inside a helper carries `agent_id`, the session's own call does not.
-    A file tool is read by the path it resolves to; a shell command by what it names, so a name split across strings is not seen."""
-    card = None
-    if path and tool in WRITERS:
-        tops = {str(ws).rstrip('/') + '/', os.path.realpath(ws).rstrip('/') + '/'}
-        for cand, top in ((c, p) for c in dict.fromkeys((os.path.normpath(path), os.path.realpath(path))) for p in tops):
-            found = re.fullmatch(r'sessions/([\w.#:-]+)/qa-report\.md', _workspace_rel(cand, ws, top) or '')
-            if found:
-                card = found[1]
-                break
-    elif cmd and writes_report(cmd):
-        card = qa_card_of(ws, data, cmd, cwd)
-    if card:
-        event.qa_write(ws, card, data.get('agent_id'), data.get('session_id'))
 
 
 def filed(ws, session):
@@ -1860,7 +1812,20 @@ def index(data):
     return {'say': '\n'.join(said)}
 
 
-HOOKS = {'gate': lambda data: (lambda why: {'refuse': why} if why else None)(gate(data)), 'start': start, 'sync-gate': sync_gate,
+def post_tool(data):
+    """After a tool call: record a change to the card's QA report that the call made, as the helper's when the call ran inside
+    one. The report's content is what is compared, so how the call spelled its write does not matter."""
+    cwd = data.get('cwd') or os.getcwd()
+    ws = common.find_workspace(cwd) or common.bound_workspace(cwd)
+    if ws and data.get('tool_use_id'):
+        try:
+            event.qa_after(ws, data['tool_use_id'], data.get('agent_id'), data.get('session_id'))
+        except Exception as e:
+            common.hook_log(ws, {'hook': 'qa-after', 'error': type(e).__name__})
+    return None
+
+
+HOOKS = {'post-tool': post_tool, 'gate': lambda data: (lambda why: {'refuse': why} if why else None)(gate(data)), 'start': start, 'sync-gate': sync_gate,
          'touch': touch, 'needs-you': needs_you, 'index': index}
 
 

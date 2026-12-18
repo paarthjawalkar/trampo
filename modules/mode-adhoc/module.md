@@ -1,6 +1,6 @@
 ---
 name: mode-adhoc
-version: 0.10.0
+version: 0.10.1
 kind: adhoc
 seeds:
   - seeds/modes/adhoc.md

@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""The monitoring slot for a team with no monitoring service: it runs the commands a system runbook lists, and nothing else.
+
+Copy this file to slots/monitoring. Each system runbook (runbooks/systems/<system>.md) has a "Production watch" section with
+one `### <check>` entry per check, and in it a `run: <command>` line, optionally `timeout: <seconds>` (1 to 60, 20 by default),
+and the `action:` and `security:` lines the release agent reads. A command is split into words and run with no shell, in the
+workspace, with no input; an exit code of 0 is passing and any other, or a run past its own time limit, is failing; a command that could not be started is `unknown`. Output is
+never passed on beyond a detail of one short line, and a passing check gives none; at most 64 KB of it is read and the rest is
+discarded, with the exit code kept. A command gets only PATH, HOME and LANG, and its whole process group is stopped when it ends.
+The whole call has a time budget of 45 seconds: a check not started inside it, or cut short by it, is reported `unknown`, never
+failing and never dropped, because the monitor does not know whether the system is healthy.
+
+`checks <system>` runs each listed command. `check <system> <check>` runs one, and refuses a name the runbook does not list.
+`alarms` is the checks failing now, and those the monitor could not judge (state `unknown`, which keeps an alarm open and starts none),
+over every system with a runbook, and `alarm <id>` reads one of them. Its ids are
+`<system>/<slug of the check's title>` (lowercase letters, digits and dashes), and the row's title is the title as written. A
+title that has no letter or digit gets no usable id. It keeps no logs, so `query` answers no rows.
+
+Read-only by contract: there is no verb that takes a command, so what runs is what the runbook lists, and a person reviews the
+runbook like any other file of the workspace. Exit: 0 done, 3 a verb this slot does not have, 1 refused (reason on standard error).
+"""
+import json
+import math
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import select
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+NOT_FILLED = 3
+WATCH = 'production watch'
+KEYS = ('run', 'query', 'threshold', 'action', 'security', 'timeout')
+HEADING = re.compile(r'^(#{1,6})[ \t]+(.+?)[ \t#]*$', re.M)
+NAME = re.compile(r'\w[\w.-]{0,79}', re.ASCII)
+DETAIL = 80
+FENCE = re.compile(r'(?ms)^[ \t]*(```+|~~~+).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)')
+COMMENT = re.compile(r'(?s)<!--.*?-->')
+BULLET = r'(?:[-*+][ \t]+)?'
+DECOR = r'[*_`]*'
+TIMEOUT = (1, 60, 20)
+OUTPUT_BYTES = 64 * 1024
+BUDGET = 45
+DEADLINE = time.time() + BUDGET
+
+
+class Refused(Exception):
+    pass
+
+
+def section(text, title):
+    heads = list(HEADING.finditer(text))
+    for i, h in enumerate(heads):
+        if h.group(2).strip().casefold() == title:
+            end = next((n.start() for n in heads[i + 1:] if len(n.group(1)) <= len(h.group(1))), len(text))
+            return text[h.end():end]
+    return None
+
+
+def fields(body):
+    out = {}
+    for m in re.finditer(rf'(?mi)^[ \t]*{BULLET}{DECOR}({"|".join(KEYS)}){DECOR}[ \t]*:{DECOR}[ \t]*(.*)$', body):
+        key, value = m.group(1).lower(), m.group(2).strip()
+        out[key] = out[key] + '\n' + value if key == 'security' and key in out else value
+    return out
+
+
+def entries(text):
+    parts = re.split(r'(?m)^###[ \t]+(.+?)[ \t#]*$', section(FENCE.sub('', COMMENT.sub('', text)), WATCH) or '')
+    found, seen = {}, set()
+    for i in range(1, len(parts) - 1, 2):
+        title = parts[i].strip()
+        known = {k for k in (title.casefold(), slug(title)) if k}
+        if not known & seen:
+            found[title] = fields(parts[i + 1])
+        seen |= known
+    return found
+
+
+def slug(title):
+    return re.sub(r'[^a-z0-9]+', '-', title.casefold()).strip('-')
+
+
+def system_entries(system):
+    if not NAME.fullmatch(system):
+        raise Refused(f'{system[:40]!r} is not a system name')
+    f = Path('runbooks/systems') / f'{system}.md'
+    if not f.is_file() or linked(f):
+        return {}
+    return {k: v for k, v in entries(f.read_text(encoding='utf-8', errors='replace')).items() if v.get('run')}
+
+
+def linked(f):
+    return any(p.is_symlink() for p in (f, f.parent, f.parent.parent))
+
+
+def now():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def detail(text):
+    line = next((l.strip() for l in text.splitlines() if l.strip()), '')
+    return ''.join(c if c.isprintable() else ' ' for c in line)[:DETAIL]
+
+
+def limit_of(entry):
+    """The seconds a check may run: its `timeout:` when that is a finite number, held between 1 and 60, else 20."""
+    low, high, default = TIMEOUT
+    try:
+        value = float(entry.get('timeout') or default)
+    except (TypeError, ValueError):
+        return default
+    return min(max(value, low), high) if math.isfinite(value) else default
+
+
+def stop(p):
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        try:
+            p.kill()
+        except OSError:
+            pass
+
+
+def drain(fd, kept, room, until):
+    """Read what the pipe holds now, never waiting for more and never past `until`: a process that left the check's group and
+    kept the pipe open, even one writing nonstop, must not hold the call. Returns the room left under the cap; the rest is
+    read and discarded, so a command that prints more than the cap still ends."""
+    while time.time() < until and select.select([fd], [], [], 0)[0]:
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        kept.append(chunk[:room])
+        room = max(0, room - len(chunk))
+    return room
+
+
+def run_check(system, name, entry):
+    """One check's row: its command run as listed, in a minimal environment, with a time limit, at most 64 KB of its output read,
+    and its process group stopped when it ends. Nothing here waits past the limit: the output is read without blocking, so a
+    process that escaped the group holding the pipe cannot keep the call. `failing` is a check that ran and failed or ran past
+    its own time limit; `unknown` is one that could not be judged: not started, kept from running by the time budget, or cut
+    short by it."""
+    row = {'system': system, 'check': name, 'at': now()}
+    own = limit_of(entry)
+    limit = min(own, DEADLINE - time.time())
+    if limit <= 0:
+        return {**row, 'state': 'unknown', 'detail': 'not run: time budget'}
+    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG') if k in os.environ}
+    try:
+        argv = shlex.split(entry['run'])
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                             start_new_session=True, bufsize=0)
+    except (OSError, ValueError, KeyError):
+        return {**row, 'state': 'unknown', 'detail': 'not run: the command could not be started'}
+    fd, kept, room, end, timed_out = p.stdout.fileno(), [], OUTPUT_BYTES, time.time() + limit, False
+    try:
+        while p.poll() is None:
+            left = end - time.time()
+            if left <= 0:
+                timed_out = True
+                break
+            if select.select([fd], [], [], min(left, 0.1))[0]:
+                room = drain(fd, kept, room, end)
+        stop(p)
+        try:
+            p.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        drain(fd, kept, room, time.time() + 0.5)
+    finally:
+        p.stdout.close()
+    if timed_out:
+        if limit < own:
+            return {**row, 'state': 'unknown', 'detail': 'cut short by the time budget'}
+        return {**row, 'state': 'failing', 'detail': f'time limit of {limit:g} s reached'}
+    if p.returncode == 0:
+        return {**row, 'state': 'passing'}
+    printed = b''.join(kept).decode('utf-8', 'replace')
+    return {**row, 'state': 'failing', 'detail': detail(f'exit {p.returncode}: {detail(printed)}')}
+
+
+def check_rows(system):
+    return [run_check(system, n, e) for n, e in system_entries(system).items()]
+
+
+def unsettled():
+    """The checks failing now and those that could not be judged: an alarm that turns unknown is still open."""
+    rows = []
+    top = Path('runbooks/systems')
+    for f in sorted(top.glob('*.md')) if top.is_dir() and not linked(top / 'x.md') else []:
+        if NAME.fullmatch(f.stem):
+            rows += [r for r in check_rows(f.stem) if r['state'] in ('failing', 'unknown')]
+    return rows
+
+
+def alarm(row):
+    return {'id': f"{row['system']}/{slug(row['check'])}" if slug(row['check']) else '', 'system': row['system'], 'state': 'firing' if row['state'] == 'failing' else 'unknown', 'fired': row['at'], 'cleared': None,
+            'title': row['check'], 'payload': row.get('detail', '')}
+
+
+def main(argv):
+    verb, args = (argv[0] if argv else ''), argv[1:]
+    if verb == 'checks' and len(args) == 1:
+        for row in check_rows(args[0]):
+            print(json.dumps(row))
+    elif verb == 'check' and len(args) == 2:
+        found = system_entries(args[0])
+        if args[1] not in found:
+            raise Refused(f'{args[1][:60]!r} is not on the runbook of {args[0][:60]!r}: only a listed check runs')
+        print(json.dumps(run_check(args[0], args[1], found[args[1]])))
+    elif verb == 'alarms':
+        for r in unsettled():
+            print(json.dumps({k: v for k, v in alarm(r).items() if k != 'payload'}))
+    elif verb == 'alarm' and len(args) == 1:
+        found = [alarm(r) for r in unsettled() if alarm(r)['id'] == args[0]]
+        if not found:
+            raise Refused(f'there is no alarm {args[0][:60]!r}: it is not failing now')
+        print(json.dumps(found[0]))
+    elif verb == 'query' and len(args) == 1:
+        text = Path(args[0]).read_text(encoding='utf-8', errors='replace')
+        if not (re.search(r'(?m)^system:\s*\S', text) and re.search(r'(?m)^since:\s*\S', text)):
+            raise Refused('a query names its "system:" and its "since:" time')
+    else:
+        return NOT_FILLED
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Refused as e:
+        print(f'monitoring-local: {e}', file=sys.stderr)
+        sys.exit(1)

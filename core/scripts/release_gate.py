@@ -208,7 +208,7 @@ def reviewed_at(ws, review, head):
     import agent
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
         try:
-            if agent.spec(ws, f.stem)['kind'] != 'review':
+            if agent.spec(ws, f.stem).get('kind') != 'review':
                 continue
             rec = agent.load(ws, f.stem, 'reviews').get(str(review)) or {}
         except (OSError, ValueError, SystemExit):
@@ -216,6 +216,21 @@ def reviewed_at(ws, review, head):
         if rec.get('state') == 'reviewed' and head and rec.get('head') == head:
             return True
     return False
+
+
+def review_agents(ws):
+    """(whether the workspace keeps a review agent, the specs that cannot be read or name no kind)."""
+    import agent
+    found, odd = False, []
+    for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
+        try:
+            kind = agent.spec(ws, f.stem).get('kind')
+        except (OSError, ValueError, SystemExit):
+            kind = None
+        if not isinstance(kind, str) or not kind.strip():
+            odd.append(f'agents/{f.name}')
+        found = found or kind == 'review'
+    return found, odd
 
 
 def review_check(ws, row, head):

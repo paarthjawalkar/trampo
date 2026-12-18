@@ -4,6 +4,7 @@ and the ledger in <ws>/telemetry/events/<sid>.jsonl (one file per session, appen
 import json
 import os
 import re
+import stat
 import subprocess
 import time
 import uuid
@@ -361,6 +362,56 @@ def state_dir(ws):
     return Path(ws) / '.trampo' / 'state'
 
 
+def proof_dir(ws):
+    """The records the hooks and checks keep for the proofs: written only by them, denied to a worker's sandbox."""
+    return state_dir(ws) / 'proof'
+
+
+RECORD_CAP = 65536
+
+
+def read_record(path, cap=None):
+    """The text of a record the hooks keep, or None when it is missing, a link, not a regular file, over RECORD_CAP bytes
+    or not text. The cap is RECORD_CAP unless one is given. It never follows a link and never waits on a pipe or device."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        cap = cap or RECORD_CAP
+        data = os.read(fd, cap + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    try:
+        return data.decode('utf-8') if len(data) <= cap else None
+    except UnicodeDecodeError:
+        return None
+
+
+def write_record(path, text):
+    """Replace a record with this text through a new file in its folder, so a link in its place is replaced, not written
+    through. Returns whether it was written."""
+    path = Path(path)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+
+
 def active(ws, session=None):
     """(sid, kind) of the ledger this assistant session files under, or None. One file per assistant session, so
     two sessions in one checkout never file each other's prompts; the shared file is the fallback."""
@@ -468,3 +519,27 @@ def stats_lines(events, since='', asof=''):
             f'({said(outcomes)}), {len(stopped)} of {n} stopped at least once, {len(started - set(final))} still open, '
             f'by {len(people)} named people, counted by session']
 
+
+
+MAX_CHECKPOINT_HOURS = 24 * 30
+
+
+def checkpoints(cfg):
+    """(hours, why) of a release agent's `checkpoints_hours`: the sorted hours after its window opens at which its checks are
+    read; ([], None) when the definition names none; ([], why) when the list cannot be used."""
+    raw = cfg.get('checkpoints_hours')
+    if raw is None:
+        return [], None
+    if isinstance(raw, str):
+        raw = [p for p in re.split(r'[\s,]+', raw.strip().strip('[]')) if p]
+    elif not isinstance(raw, list):
+        raw = [raw]
+    try:
+        hours = [float(h) for h in raw]
+    except (TypeError, ValueError):
+        return [], 'checkpoints_hours is a list of hours such as [1, 3, 24]'
+    if not hours:
+        return [], 'checkpoints_hours is empty: name at least one hour, or leave it out and use window_hours'
+    if any(not 0 < h <= MAX_CHECKPOINT_HOURS for h in hours) or hours != sorted(set(hours)):
+        return [], f'checkpoints_hours is hours above 0 and up to {MAX_CHECKPOINT_HOURS}, each larger than the one before'
+    return hours, None

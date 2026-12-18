@@ -12,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+import checks
 import common
 import hours
 from common import config, listed, load_events, path_problem
@@ -124,6 +125,14 @@ def check_file_types(ws):
             for p in out.split('\0') if ok and p]
 
 
+def alert_hours_problem(cfg):
+    try:
+        ok = float(cfg.get('alert_action_hours', 24)) > 0
+    except (TypeError, ValueError):
+        ok = False
+    return None if ok else 'alert_action_hours is a number of hours above 0'
+
+
 def check_incidents(ws):
     """An incident folder is a record only with its three files and its row in the index every triage is found by."""
     top = ws / 'incidents'
@@ -132,9 +141,43 @@ def check_incidents(ws):
     for d in sorted(x for x in top.iterdir() if x.is_dir() and not x.is_symlink()) if top.is_dir() else []:
         fails += [f'incidents/{d.name}/{name} is missing: an incident folder holds README.md, analysis.md and actions.md'
                   for name in ('README.md', 'analysis.md', 'actions.md') if not (d / name).is_file()]
+        why = checks.closed_problem(ws, d.name)
+        if why:
+            fails.append(f'incidents/{d.name}/README.md says status: closed and {why}')
         if d.name not in index:
             fails.append(f'incidents/{d.name}/ has no row in incidents/index.md: every triage gets one, in the commit that creates the folder')
     return fails
+
+
+def check_runbook_watch(ws):
+    """A check title written twice in a system runbook's watch section: the first entry is used, so a person removes the other."""
+    fails = []
+    for f in sorted((ws / 'runbooks' / 'systems').glob('*.md')) if (ws / 'runbooks' / 'systems').is_dir() else []:
+        dup = checks.duplicates(f.read_text(encoding='utf-8', errors='replace'))
+        if dup:
+            fails.append(f'runbooks/systems/{f.name}: the Production watch section has more than one entry titled '
+                         f'{", ".join(repr(d) for d in dup)}; only the first is used, so remove or rename the others')
+    return fails
+
+
+def check_runbook_runs(ws):
+    """A watch entry whose `run:` line still holds a placeholder or a _(verify)_ mark: it would fail for ever."""
+    warns = []
+    for f in sorted((ws / 'runbooks' / 'systems').glob('*.md')) if (ws / 'runbooks' / 'systems').is_dir() else []:
+        for title, entry in checks.watch_parts(f.read_text(encoding='utf-8', errors='replace')):
+            run = entry.get('run', '')
+            if run and ('_(verify)_' in run or checks.PLACEHOLDER.search(run)):
+                warns.append(f'runbooks/systems/{f.name}: the check {title!r} still has a placeholder in its run line, so the monitor cannot start it '
+                             'and the release watch reads it as unknown: finish the command or remove the entry')
+            flag = entry.get('security')
+            if flag is not None and any(v.strip().strip('"\'').strip().casefold() not in ('yes', 'no', 'true', 'false') for v in flag.split('\n')):
+                warns.append(f'runbooks/systems/{f.name}: the check {title!r} has a `security:` value that is not yes, no, true or false: '
+                             'any value but no or false counts as security, so it is never proposed for removal')
+        body = checks.section(checks.plain(f.read_text(encoding='utf-8', errors='replace')), checks.WATCH) or ''
+        if re.search(rf'(?mi)^[ \t]*[-*+][ \t]+(?:{"|".join(checks.KEYS)}):', body):
+            warns.append(f'runbooks/systems/{f.name}: a Production watch entry writes a key as a bullet (`- run: ...`): it is read, '
+                         'but write it as a plain `key: value` line so every reader agrees')
+    return warns
 
 
 # The totals line of `event.py stats`, as a review file quotes it. It names its own window, so it is counted again
@@ -381,7 +424,20 @@ def check(ws, rebuild=False):
                      '`approvers:` with one name per line')
 
     for f in sorted((ws / 'agents').glob('*.yaml')):
-        who = {f.stem, str(common.parse_yaml(f.read_text(encoding='utf-8')).get('assignee', ''))}
+        agent_cfg = common.parse_yaml(f.read_text(encoding='utf-8'))
+        who = {f.stem, str(agent_cfg.get('assignee', ''))}
+        if agent_cfg.get('kind') == 'release':
+            fails += [f'agents/{f.name}: {why}' for why in (common.checkpoints(agent_cfg)[1], alert_hours_problem(agent_cfg)) if why]
+            if not listed(agent_cfg, 'systems'):
+                fails.append(f'agents/{f.name}: a release agent lists no systems:, so its watch would read nothing and could never call a release passing')
+            points = common.checkpoints(agent_cfg)[0]
+            try:
+                gap = float(agent_cfg.get('interval', 15))
+            except (TypeError, ValueError):
+                gap = 15.0
+            if any((b - a) * 60 < gap for a, b in zip(points, points[1:])):
+                warns.append(f'agents/{f.name}: checkpoints_hours has checkpoints closer together than the {gap:g} minutes between its ticks: '
+                             'one tick would read them both, so the earlier is recorded as missed')
         fails += [f'{a} is an approver and also an agent (agents/{f.name}): an agent never gives the yes that gates its own actions'
                   for a in listed(cfg, 'approvers') if any(common.same(a, w) for w in who if w)]
 
@@ -430,6 +486,8 @@ def check(ws, rebuild=False):
         except Exception:
             pass
     fails += check_incidents(ws)
+    fails += check_runbook_watch(ws)
+    warns += check_runbook_runs(ws)
     fails += check_reviews(ws, events, files)
     fails += check_improvements(ws, files)
     import run

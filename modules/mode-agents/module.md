@@ -1,6 +1,6 @@
 ---
 name: mode-agents
-version: 0.10.0
+version: 0.10.1
 kind: agents
 seeds:
   - seeds/modes/agents.md
@@ -13,8 +13,8 @@ slots:
   code-host: list findings comment
 optional_slots:
   tracker: search comment
-  code-host: deploys diff
-  monitoring: checks
+  code-host: deploys diff open-review
+  monitoring: checks alarms
   findings: sources list at settle
   packages: versions
 agent_kinds:

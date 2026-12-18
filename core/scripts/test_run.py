@@ -19,6 +19,7 @@ import agent  # noqa: E402
 import common  # noqa: E402
 import event  # noqa: E402
 import hooks  # noqa: E402
+import release_gate  # noqa: E402
 import run  # noqa: E402
 from test_slots import mocked  # noqa: E402
 from test_card_check import record  # noqa: E402
@@ -306,7 +307,7 @@ class CardCheckDispatch(DispatchWorld):
         self.ready()
         self.card(record('money'))
         self.assertIn('--bg', self.go())
-        snap = json.loads((self.ws / '.trampo/state/card-check/W-1.json').read_text())
+        snap = json.loads((self.ws / '.trampo/state/proof/card-check/W-1.json').read_text())
         self.assertEqual(['money'], snap['touches'])
 
     def test_log_and_the_default_start_an_item_with_gaps(self):
@@ -351,6 +352,12 @@ class Dispatch2(DispatchWorld):
         seed = (HERE.parent / 'seeds/workspace.yaml').read_text()
         for key in ('allowed_domains:', 'forbidden_domains:', 'credential_dirs:', 'credential_env:', 'probe_must_pass:', 'probe_must_fail:'):
             self.assertIn(key, seed)
+
+    def test_a_workers_sandbox_cannot_write_the_proof_records(self):
+        box = run.sandbox(self.ws, 'W-1', self.ws / 'tree')['filesystem']
+        self.assertIn(str(self.ws.resolve() / '.trampo/state/proof'), box['denyWrite'])
+        self.assertIn(str(self.ws.resolve() / '.trampo/state'), box['allowWrite'])
+        self.assertNotIn('qa-writes', ' '.join(box['allowWrite']))
 
     def test_the_credential_folders_the_team_lists_are_neither_read_nor_written_by_a_worker(self):
         self.team('run:\n  credential_dirs:\n    - ~/.cloud-keys\n')
@@ -719,8 +726,28 @@ class Confirm(Case):
         ref = self.reviewed()
         self.slot('code-host', 'sim-check', ref, 'build', 'passed')
         head = self.slot('code-host', 'status', ref)[0]['head']
+        (self.ws / 'agents').mkdir()
+        (self.ws / 'agents' / 'review-agent.yaml').write_text('kind: review\nassignee: Tin Agent\n')
         self.assertIn(f'no review finished at {head[:7]} on {ref}', self.cmd('confirm', 'W-1', status=1))
         self.review_finished(ref)
+        self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
+
+    def test_with_no_review_agent_confirm_leaves_the_review_to_the_release_gates_signature(self):
+        ref = self.reviewed()
+        self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
+        release_gate.save(self.ws, 'W-1', {'signature': {'commit': '0' * 40, 'by': 'person'}})
+        self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
+
+    def test_an_unreadable_agent_spec_holds_confirm_and_is_named(self):
+        ref = self.reviewed()
+        self.slot('code-host', 'sim-check', ref, 'build', 'passed')
+        (self.ws / 'agents').mkdir()
+        (self.ws / 'agents' / 'odd.yaml').write_bytes(b'kind: \xff\xfe\n')
+        self.assertIn('agents/odd.yaml cannot be read or names no kind', self.cmd('confirm', 'W-1', status=1))
+        (self.ws / 'agents' / 'odd.yaml').write_text('assignee: Tin Agent\n')
+        self.assertIn('agents/odd.yaml cannot be read or names no kind', self.cmd('confirm', 'W-1', status=1))
+        (self.ws / 'agents' / 'odd.yaml').write_text('kind: card\nassignee: Tin Agent\n')
         self.assertNotIn('no review finished', self.cmd('confirm', 'W-1'))
 
     def reviewed(self, report='Committed 3f9c2ab on w-1-export. Acceptance 1: PROVEN, the CSV downloads.\n'):
