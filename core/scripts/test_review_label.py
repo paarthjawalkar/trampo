@@ -138,6 +138,8 @@ class Labels(ReviewAgentWorld):
         link.write_text(json.dumps({'alpha': {'commit': 'c' * 40, 'review': ref}}))
         (self.bot / 'sessions' / 'alpha').mkdir(parents=True, exist_ok=True)
         (self.bot / 'sessions' / 'alpha' / 'session.md').write_text(card)
+        import card_check
+        card_check.snapshot(self.bot, 'alpha')
         self.go()
         self.reviewed(ref, self.finding())
         return [e.get('gap') for e in common.load_events(self.bot)[0]
@@ -453,21 +455,49 @@ class Gaps(unittest.TestCase):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text)
 
-    def test_a_card_whose_check_passes_means_the_build_missed_what_the_criteria_covered(self):
+    def snap(self, name):
+        import card_check
+        card_check.snapshot(self.ws, name)
+
+    def test_a_card_whose_snapshot_passed_means_the_build_missed_what_the_criteria_covered(self):
         self.card('alpha', record())
+        self.snap('alpha')
         self.assertEqual(self.learning.card_gap(self.ws, ['alpha']), 'build-miss')
 
-    def test_a_card_whose_check_finds_gaps_means_the_criteria_did_not_cover_it(self):
+    def test_a_card_whose_snapshot_has_gaps_means_the_criteria_did_not_cover_it(self):
         self.card('beta', record(tests=[]))
+        self.snap('beta')
         self.assertEqual(self.learning.card_gap(self.ws, ['beta']), 'criterion-gap')
 
-    def test_no_item_or_no_readable_card_record_tags_nothing(self):
+    def test_a_worker_filling_in_the_criteria_after_the_snapshot_does_not_change_the_tag(self):
+        self.card('alpha', record(tests=[]))
+        self.snap('alpha')
+        self.card('alpha', record())
+        self.assertEqual(self.learning.card_gap(self.ws, ['alpha']), 'criterion-gap')
+
+    def test_an_item_with_no_snapshot_is_not_tagged_even_when_its_record_would_pass_now(self):
+        self.card('alpha', record())
+        self.assertIsNone(self.learning.card_gap(self.ws, ['alpha']))
+
+    def test_no_item_tags_nothing(self):
         self.assertIsNone(self.learning.card_gap(self.ws, []))
+        self.assertIsNone(self.learning.card_gap(self.ws, None))
+
+    def test_a_snapshot_of_a_record_that_could_not_be_read_tags_nothing(self):
+        self.snap('nowhere')
         self.assertIsNone(self.learning.card_gap(self.ws, ['nowhere']))
 
-    def test_any_item_with_a_gap_makes_it_a_criterion_gap(self):
+    def test_one_item_passing_and_one_with_no_snapshot_tags_nothing(self):
+        self.card('alpha', record())
+        self.snap('alpha')
+        self.card('beta', record())
+        self.assertIsNone(self.learning.card_gap(self.ws, ['alpha', 'beta']))
+
+    def test_one_item_passing_and_one_with_gaps_is_a_criterion_gap(self):
         self.card('alpha', record())
         self.card('beta', record(tests=[]))
+        self.snap('alpha')
+        self.snap('beta')
         self.assertEqual(self.learning.card_gap(self.ws, ['alpha', 'beta']), 'criterion-gap')
 
     def test_the_report_prints_the_split_for_findings_that_were_real(self):

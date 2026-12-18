@@ -287,11 +287,11 @@ def record_escapes(ws, name, kind, now):
 
 
 def card_gap(ws, items):
-    """criterion-gap when a card of the items had gaps in its card check, build-miss when every card passed it, None when no item
-    has a card record to read: the criteria the check reads were missing, or they were there and the build missed it."""
+    """criterion-gap when an item's card check, taken where work on it started, had gaps; build-miss when every item has one
+    and all passed; None otherwise. Only the snapshot is read: the record is one a worker writes."""
     import card_check
-    codes = {card_check.check(ws, i).code for i in items or ()}
-    return 'criterion-gap' if 1 in codes else 'build-miss' if codes == {0} else None
+    codes = [(card_check.snapshot_of(ws, i) or {}).get('code') for i in items or ()]
+    return 'criterion-gap' if 1 in codes else 'build-miss' if codes and set(codes) == {0} else None
 
 
 def main(argv):
