@@ -3,6 +3,7 @@
 a small team's week played on files."""
 import contextlib
 import csv
+import os
 import hashlib
 import io
 import json
@@ -124,6 +125,58 @@ class MonitoringLocal(unittest.TestCase):
         q.write_text('contains: x\n')
         self.call('query', str(q), status=1)
         self.call('no-such-verb', status=3)
+
+    def adapter(self):
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        loader = SourceFileLoader('monitoring_local2', str(LOCAL))
+        mod = module_from_spec(spec_from_loader('monitoring_local2', loader))
+        loader.exec_module(mod)
+        return mod
+
+    def test_a_timeout_that_is_not_a_finite_number_in_range_falls_back_and_one_above_the_range_is_clamped(self):
+        mod = self.adapter()
+        for bad in ('nan', 'inf', '-inf', 'soon', '', None):
+            self.assertEqual(mod.limit_of({'timeout': bad}), 20, bad)
+        self.assertEqual(mod.limit_of({'timeout': '600'}), 60)
+        self.assertEqual(mod.limit_of({'timeout': '0'}), 1)
+        self.assertEqual(mod.limit_of({'timeout': '5'}), 5)
+
+    def test_a_check_not_started_inside_the_time_budget_is_reported_failing_never_dropped(self):
+        mod = self.adapter()
+        mod.DEADLINE = time.time() - 1
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.ws)
+        rows = mod.check_rows('billing')
+        self.assertEqual({r['check'] for r in rows}, {'up', 'down', 'noisy'})
+        self.assertEqual({(r['state'], r['detail']) for r in rows}, {('failing', 'not run: time budget')})
+
+    def test_a_command_gets_a_minimal_environment(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text(
+            '# billing\n\n## Production watch\n\n### env\nrun: sh -c \'test -z "$SECRET_TOKEN"\'\naction: none\n')
+        r = subprocess.run([str(self.ws / 'slots/monitoring'), 'checks', 'billing'], cwd=self.ws, capture_output=True, text=True,
+                           env={**os.environ, 'SECRET_TOKEN': 'x'})
+        self.assertEqual(json.loads(r.stdout)['state'], 'passing')
+
+    def test_output_is_capped_in_bytes_and_the_check_still_ends(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text(
+            '# billing\n\n## Production watch\n\n### flood\nrun: sh -c \'yes | head -c 200000000\'\ntimeout: 20\n')
+        row = self.call('checks', 'billing')[0]
+        self.assertEqual(row['state'], 'failing')
+        self.assertLessEqual(len(row['detail']), 80)
+
+    def test_a_symlinked_system_runbook_runs_nothing(self):
+        real = Path(self.tmp.name) / 'real.md'
+        real.write_text(WATCH_BOOK)
+        (self.ws / 'runbooks/systems/billing.md').unlink()
+        (self.ws / 'runbooks/systems/billing.md').symlink_to(real)
+        self.assertEqual(self.call('checks', 'billing'), [])
+        self.assertEqual(self.call('alarms'), [])
+
+    def test_a_passing_check_gives_no_detail_even_when_it_printed(self):
+        (self.ws / 'runbooks/systems/billing.md').write_text('# billing\n\n## Production watch\n\n### loud\nrun: sh -c \'echo hello\'\n')
+        self.assertNotIn('detail', self.call('checks', 'billing')[0])
 
     def test_it_meets_the_monitoring_contract(self):
         self.assertEqual(slot_contract.check(self.ws, ['monitoring']), [])

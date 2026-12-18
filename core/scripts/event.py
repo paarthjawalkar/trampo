@@ -503,6 +503,9 @@ def new_runbook(name, item, day, text):
             f'\n## From {item} ({day})\n\n{text.strip()}\n')
 
 
+STEERS = re.compile(r'(?mi)^[\s>*`-]*(?:#+\s*production\s+watch\b|(?:run|timeout|action|security|query|threshold)\s*:)')
+
+
 def promote_runbooks(ws, item):
     """Promote what a card staged in sessions/<item>/runbooks/ from outside the worker's sandbox and only once the card's
     session has ended, once per content, as a journal write in the ledger: a system file is appended under a dated heading,
@@ -525,11 +528,14 @@ def promote_runbooks(ws, item):
         # so its own front matter is dropped and the promoter writes the one a new file gets
         body = FRONT_MATTER.sub('', text, count=1) if text is not None else None
         dropped = body is not None and body != text
+        why = why or (None if text is None or not STEERS.search(text) else
+                      'holds a production watch heading or a run, timeout, action, security, query or threshold line, which only a person writes')
         why = why or (f'names {dest}, which exists, and a promotion never changes a flow' if name.startswith('flows/') and os.path.lexists(target) else
                       'comes from an item name that cannot head a runbook' if not os.path.lexists(target) and not SAFE_ITEM.fullmatch(item) else None)
         if why:
             refused.append(f'{rel} {why}')
             reason = ('its flow already has a runbook, which a promotion never changes' if 'which exists' in why else
+                      'it holds lines that steer how a check is run, which only a person writes' if 'only a person writes' in why else
                       'the staged file could not be used safely')
             told_once(ws, f'runbook refusal: {rel} {why}', f'{item}: a runbook fact was not promoted, as {reason}. '
                       'It stays staged for a person to judge.', f'{rel} {why}')
@@ -585,7 +591,7 @@ def close_session(ws, a):
     why, warn = (qa_problem(ws, subject), None) if card_done else (None, None)
     if card_done and not why:
         why, warn = runbook_line(ws, sid)
-    if kind == 'triage' and a.outcome in ('done', 'no-action') and not why:
+    if kind == 'triage' and a.outcome in INCIDENT_CLOSES and not why:
         why = checks.incident_problem(ws, subject)
     if why:
         sys.exit(why)
@@ -596,6 +602,7 @@ def close_session(ws, a):
     return f'closed {sid} ({a.outcome}).{tags}' + ''.join(f'\n{s}' for s in said)
 
 
+INCIDENT_CLOSES = ('done', 'no-action', 'card-raised')
 DATED_SUBJECT = re.compile(r'\d{4}-\d{2}-\d{2}-(.+)')
 
 

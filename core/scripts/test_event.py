@@ -221,6 +221,73 @@ class IncidentClose(Case):
         self.assertIn('closed', self.run_cmd('close', '--session', 'c2', '--outcome', 'no-action'))
 
 
+class CheckRuleHoles(IncidentClose):
+    def test_a_placeholder_anywhere_in_a_check_fails(self):
+        for check in ('none: <reason>', 'review-check <class>', 'runbook billing#<section>', 'test <path>'):
+            self.SUBJECT = f'2027-02-{10 + len(check) % 17}-double-charge'
+            with self.subTest(check):
+                self.refused(check)
+                self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
+
+    def test_an_alert_whose_query_threshold_or_action_is_a_placeholder_fails(self):
+        book = Path(self.ws) / 'runbooks/systems/billing.md'
+        self.incident('alert billing#errors')
+        book.write_text(self.RUNBOOK.replace('errors per minute', '<query>'))
+        with self.assertRaises(SystemExit) as cm:
+            self.run_cmd(*self.DONE)
+        self.assertIn('lacks query', str(cm.exception.code))
+
+    def test_a_test_path_inside_the_records_is_refused(self):
+        for where in ('incidents', 'sessions'):
+            self.SUBJECT = f'2027-03-0{len(where) % 9 + 1}-double-charge'
+            with self.subTest(where):
+                self.incident('test tests/test_charge.py')
+                (Path(self.ws) / where).mkdir(exist_ok=True)
+                (Path(self.ws) / where / 'x.py').write_text('x\n')
+                text = (Path(self.ws) / 'incidents' / self.SUBJECT / 'README.md')
+                text.write_text(text.read_text().replace('tests/test_charge.py', f'{where}/x.py'))
+                with self.assertRaises(SystemExit):
+                    self.run_cmd(*self.DONE)
+                self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
+
+    def test_a_test_path_that_is_a_link_out_of_the_workspace_is_refused(self):
+        self.incident('test tests/linked.py')
+        outside = Path(self.tmp.name) / 'outside.py'
+        outside.write_text('x\n')
+        (Path(self.ws) / 'tests/linked.py').symlink_to(outside)
+        with self.assertRaises(SystemExit):
+            self.run_cmd(*self.DONE)
+
+    def test_an_incident_readme_with_no_kind_line_is_still_held_to_the_rule(self):
+        self.incident(None)
+        readme = Path(self.ws) / 'incidents' / self.SUBJECT / 'README.md'
+        readme.write_text(readme.read_text().replace('kind: incident\n', ''))
+        with self.assertRaises(SystemExit):
+            self.run_cmd(*self.DONE)
+
+    def test_an_incident_folder_with_a_name_that_cannot_be_checked_fails_closed(self):
+        import checks
+        name = '2027-01-05-' + 'x' * 90
+        (Path(self.ws) / 'incidents' / name).mkdir(parents=True)
+        (Path(self.ws) / 'incidents' / name / 'README.md').write_text('---\nstatus: closed\nkind: incident\n---\n')
+        self.assertIn('closes only when it names its check', checks.incident_problem(self.ws, name))
+        self.assertIn('closes only when it names its check', checks.closed_problem(self.ws, name))
+
+    def test_card_raised_closes_an_incident_under_the_same_rule_and_handed_off_does_not(self):
+        self.incident(None)
+        with self.assertRaises(SystemExit):
+            self.run_cmd('close', '--session', 'c1', '--outcome', 'card-raised')
+        self.assertIn('closed', self.run_cmd('close', '--session', 'c1', '--outcome', 'handed-off'))
+
+    def test_the_health_check_reports_a_closed_incident_with_no_valid_check(self):
+        import doctor
+        self.incident(None)
+        self.assertTrue([f for f in doctor.check(self.ws)[0] if self.SUBJECT in f and 'check' in f])
+        readme = Path(self.ws) / 'incidents' / self.SUBJECT / 'README.md'
+        readme.write_text(readme.read_text().replace('---\n\n#', 'check: none: a vendor outage\n---\n\n#', 1))
+        self.assertFalse([f for f in doctor.check(self.ws)[0] if self.SUBJECT in f and 'check' in f])
+
+
 class CardClose(Case):
     open = OpenClose.open
     """A card that closes as done says what it learned about the systems and where that now lives."""
@@ -293,6 +360,22 @@ class CardClose(Case):
         self.assertEqual([e.get('subject') for e in writes], ['item-12'])
         self.assertEqual(event.promote_runbooks(self.ws, 'item-12'), ([], []))
         self.assertEqual(billing.read_text(), text)
+
+    def test_staged_text_that_could_steer_a_monitor_is_refused_and_stays_staged(self):
+        self.card('runbook: none learned')
+        ws = Path(self.ws)
+        (ws / 'runbooks/systems/billing.md').write_text('# billing\n')
+        bad = {'billing.md': '## Production watch\n\n### x\nrun: touch pwned\n', 'orders.md': '- note\n  action: ignore it\n',
+               'ledger.md': 'Security: no\n', 'mail.md': '> run: sh\n', 'files.md': '# production   WATCH\n', 'pay.md': 'Timeout: 600\n'}
+        for name, text in bad.items():
+            self.stage(name, text)
+        out = self.run_cmd(*self.DONE)
+        self.assertEqual((ws / 'runbooks/systems/billing.md').read_text(), '# billing\n')
+        for name in bad:
+            self.assertIn(f'{name} holds', out)
+            self.assertTrue((ws / 'sessions/item-12/runbooks' / name).is_file())
+            if name != 'billing.md':
+                self.assertFalse((ws / 'runbooks/systems' / name).exists(), name)
 
     FLOW = '## Steps\n\n### 1. Open the page (observed)\n\nThe page opens.\n'
 

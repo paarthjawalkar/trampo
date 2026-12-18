@@ -12,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+import checks
 import common
 import hours
 from common import config, listed, load_events, path_problem
@@ -140,6 +141,9 @@ def check_incidents(ws):
     for d in sorted(x for x in top.iterdir() if x.is_dir() and not x.is_symlink()) if top.is_dir() else []:
         fails += [f'incidents/{d.name}/{name} is missing: an incident folder holds README.md, analysis.md and actions.md'
                   for name in ('README.md', 'analysis.md', 'actions.md') if not (d / name).is_file()]
+        why = checks.closed_problem(ws, d.name)
+        if why:
+            fails.append(f'incidents/{d.name}/README.md says status: closed and {why}')
         if d.name not in index:
             fails.append(f'incidents/{d.name}/ has no row in incidents/index.md: every triage gets one, in the commit that creates the folder')
     return fails
@@ -391,6 +395,14 @@ def check(ws, rebuild=False):
         who = {f.stem, str(agent_cfg.get('assignee', ''))}
         if agent_cfg.get('kind') == 'release':
             fails += [f'agents/{f.name}: {why}' for why in (common.checkpoints(agent_cfg)[1], alert_hours_problem(agent_cfg)) if why]
+            points = common.checkpoints(agent_cfg)[0]
+            try:
+                gap = float(agent_cfg.get('interval', 15))
+            except (TypeError, ValueError):
+                gap = 15.0
+            if any((b - a) * 60 < gap for a, b in zip(points, points[1:])):
+                warns.append(f'agents/{f.name}: checkpoints_hours has checkpoints closer together than the {gap:g} minutes between its ticks: '
+                             'one tick would read them both, so the earlier is recorded as missed')
         fails += [f'{a} is an approver and also an agent (agents/{f.name}): an agent never gives the yes that gates its own actions'
                   for a in listed(cfg, 'approvers') if any(common.same(a, w) for w in who if w)]
 

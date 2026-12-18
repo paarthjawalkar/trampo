@@ -121,7 +121,7 @@ way, outside this incident, goes to `memory/shared/known-issues.md` under its fi
 that would catch it next time: `test <path>` (a new test), `runbook <runbook>#<section>` (a check in the system runbook's
 "Production watch"), `review-check <class>` (a review check), `alert <runbook>#<section>` (an alert or monitor drafted in
 the runbook with its query, threshold and action, which a person creates in the team's tool, or the local monitor runs), or
-`none: <reason>` when no check can hold it. The close is refused without one, and with a path or a runbook section that does
+`none: <reason>` when no check can hold it. The close (outcomes done, no-action and card-raised) is refused without one, and with a path or a runbook section that does
 not exist. The same rule closes a failed release watch (`agent.py close-watch`).
 
 Close through the `session` skill: tag each prompt that changed the work (a sent-back draft or a changed conclusion

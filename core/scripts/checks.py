@@ -14,6 +14,8 @@ FORMS = 'test <path>, runbook <runbook>#<section>, review-check <class>, alert <
 WATCH = 'production watch'
 KEYS = ('run', 'query', 'threshold', 'action', 'security', 'timeout')
 HEADING = re.compile(r'^(#{1,6})[ \t]+(.+?)[ \t#]*$', re.M)
+PLACEHOLDER = re.compile(r'<[^<>\n]*>')
+RECORDS = ('incidents', 'sessions')
 SAFE = re.compile(r'[\w][\w.-]{0,79}')
 
 
@@ -51,23 +53,23 @@ def entries(text):
 
 
 def watch_entry(ws, system, *names):
-    """(the entry, its runbook file) of the check a system's runbook lists under any of `names`, else (None, None)."""
+    """(the entry, its runbook file, its heading) of the check a system's runbook lists under any of `names`, else (None, None, None)."""
     f = runbook_file(ws, system)
     if not f:
-        return None, None
+        return None, None, None
     found = entries(f.read_text(encoding='utf-8', errors='replace'))
     wanted = [str(n).casefold() for n in names if n]
     for title, entry in found.items():
         if title.casefold() in wanted:
-            return entry, f
-    return None, f
+            return entry, f, title
+    return None, f, None
 
 
 def problem(ws, value):
     """Why `value` names no check, or None when it does. A path or a section it names must exist; an alert's section must
     hold a query, a threshold and an action."""
     value = str(value or '').strip()
-    if not value or value.startswith('<'):
+    if not value or PLACEHOLDER.search(value):
         return f'name the check that would catch this next time, as `check:` with one of {FORMS}'
     if value.startswith('none:'):
         return None if value[5:].strip() else 'none: needs its reason: say why no check can hold it'
@@ -80,8 +82,10 @@ def problem(ws, value):
     if kind == 'test':
         path = Path(ws) / ref.strip()
         root = Path(ws).resolve()
-        return None if '..' not in ref.split('/') and not ref.startswith('/') and path.is_file() and root in path.resolve().parents \
-            else f'test {ref[:80]} is not a file in the workspace: write its path, or write the test first'
+        real = path.resolve()
+        ok = '..' not in ref.split('/') and not ref.startswith('/') and path.is_file() and root in real.parents \
+            and real.relative_to(root).parts[0] not in RECORDS
+        return None if ok else f'test {ref[:80]} is not a test file in the workspace (a record under incidents/ or sessions/ is no test): write its path, or write the test first'
     name, _, title = ref.partition('#')
     f = runbook_file(ws, name)
     if not f:
@@ -90,7 +94,7 @@ def problem(ws, value):
     if body is None:
         return f'{kind} {ref[:80]}: the runbook has no section {title.strip()[:60]!r}'
     if kind == 'alert':
-        lacks = [k for k in ('query', 'threshold', 'action') if not fields(body).get(k)]
+        lacks = [k for k in ('query', 'threshold', 'action') if not fields(body).get(k) or PLACEHOLDER.search(fields(body)[k])]
         if lacks:
             return f'alert {ref[:80]}: its section lacks {", ".join(lacks)}: an alert is drafted in the runbook with its query, threshold and action'
     return None
@@ -106,14 +110,27 @@ def record_problem(ws, text, what):
     return f'{what} closes only when it names its check: {why}' if why else None
 
 
-def incident_problem(ws, subject):
-    """Why the incident record incidents/<subject>/README.md may not close, or None; also None when it is no incident's record."""
+def incident_head(ws, subject):
+    """The metadata block of incidents/<subject>/README.md, or None when that is no incident record."""
     f = Path(ws) / 'incidents' / str(subject) / 'README.md'
-    if not SAFE.fullmatch(str(subject)) or not f.is_file():
+    if '/' in str(subject) or str(subject) in ('', '.', '..') or not f.is_file():
         return None
     text = f.read_text(encoding='utf-8', errors='replace')
     head = text.split('---')[1] if text.startswith('---') and text.count('---') > 1 else ''
     kind = re.search(r'(?m)^kind:[ \t]*(\S+)', head)
-    if kind and kind.group(1) != 'incident':
+    return None if kind and kind.group(1) != 'incident' else head
+
+
+def incident_problem(ws, subject):
+    """Why the incident record incidents/<subject>/README.md may not close, or None; also None when it is no incident's record.
+    A folder name nobody can check is no excuse: any folder with a README of kind incident is held to the rule."""
+    head = incident_head(ws, subject)
+    return None if head is None else record_problem(ws, head, f'incident {str(subject)[:60]}')
+
+
+def closed_problem(ws, subject):
+    """Why an incident record that says `status: closed` names no valid check, or None."""
+    head = incident_head(ws, subject)
+    if head is None or not re.search(r'(?m)^status:[ \t]*closed\b', head):
         return None
-    return record_problem(ws, head, f'incident {subject}')
+    return record_problem(ws, head, f'incident {str(subject)[:60]}')
