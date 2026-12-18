@@ -1854,33 +1854,65 @@ ALARM_REPEATS = 3
 ALARMS = Path('sessions') / 'release-monitor' / 'alarms'
 
 
-def checked(ws, cfg):
-    """The checks of every system the definition lists that are not passing, as one line each."""
-    bad = []
+UNREAD_HOURS = 2
+
+
+def forget(ws, name, key):
+    told = load(ws, name, 'told')
+    if key in told:
+        mark(ws, name, 'told', json.dumps({k: v for k, v in told.items() if k != key}))
+
+
+def checked(ws, name, cfg, now, dry, cache):
+    """(failing, unknown): one line each for the checks of every system the definition lists that are failing, and for those
+    the monitoring could not give a verdict on (a check that never ran, a slot that gave no answer or no checks). A system is
+    asked once for a tick: `cache` holds what it answered. A slot with no answer is told once per outage."""
+    bad, unknown = [], []
     for system in common.listed(cfg, 'systems'):
-        rows = slot_rows(ws, 'monitoring', 'checks', system)
+        if system not in cache:
+            cache[system] = slot_rows(ws, 'monitoring', 'checks', system)
+            key = f'checks:unreadable:{system}'
+            if cache[system]:
+                if not dry:
+                    forget(ws, name, key)
+            elif not dry and (Path(ws) / 'slots' / 'monitoring').is_file():
+                said = (f"{shown(system, 60)}: the monitoring slot did not answer for its checks, so none can be read" if cache[system] is None
+                        else f"{shown(system, 60)}: the monitoring slot gave no checks for it, so nothing can be read")
+                if tell(ws, name, [key], said + ': a person looks at the slot until it answers, and the watch is called neither passing nor failing meanwhile',
+                        now, every=float('inf')):
+                    cache.setdefault(None, []).append(said)
+        rows = cache[system]
         if not rows:
-            bad.append(f'{system}: the monitoring slot reports no checks, so nothing can be called passing')
-        bad += [f"{shown(system, 60)}/{shown(c.get('check'), 60)}: {shown(c.get('detail') or c.get('state'), 120)}"
-                for c in rows or [] if c.get('state') != 'passing']
-    return bad
+            unknown.append(f'{shown(system, 60)}: no check could be read, so nothing can be called passing or failing')
+        for c in rows or []:
+            if c.get('state') == 'passing':
+                continue
+            line = f"{shown(system, 60)}/{shown(c.get('check'), 60)}: {shown(c.get('detail') or c.get('state'), 120)}"
+            (unknown if c.get('state') == 'unknown' else bad).append(line)
+    return bad, unknown
 
 
-def checkpoint_read(ws, cfg, points, watch, now):
-    """(verdict, bad, the checkpoints now recorded) of one item at this tick. A checkpoint reached is read once; one a later
-    checkpoint was reached before this tick is missed, never read late as if nothing was skipped."""
+def checkpoint_read(ws, name, cfg, points, watch, now, dry, cache):
+    """(verdict, failing, unknown, the checkpoints now recorded) of one item at this tick. A checkpoint reached is read once;
+    one a later checkpoint was reached before this tick is missed, never read late as if nothing was skipped. A read that gives
+    no verdict (a check that never ran, a monitor that did not answer) records nothing and is read again at the next tick, until
+    UNREAD_HOURS have passed and the checkpoint is missed."""
     since, recorded = float(watch['since']), {k: dict(v) for k, v in (watch.get('checkpoints') or {}).items()}
     due = [h for h in points if f'{h:g}' not in recorded and now >= since + h * 3600]
-    bad = list(watch.get('bad') or [])
+    bad, unknown = list(watch.get('bad') or []), list(watch.get('unknown') or [])
     for h in due[:-1]:
         recorded[f'{h:g}'] = {'verdict': 'MISSED'}
     if due:
-        bad = checked(ws, cfg)
-        recorded[f'{due[-1]:g}'] = {'verdict': 'FAIL' if bad else 'PASS', 'at': now, 'late': max(0, now - since - due[-1] * 3600)}
+        h = due[-1]
+        bad, unknown = checked(ws, name, cfg, now, dry, cache)
+        if bad or not unknown:
+            recorded[f'{h:g}'] = {'verdict': 'FAIL' if bad else 'PASS', 'at': now, 'late': max(0, now - since - h * 3600)}
+        elif now - since - h * 3600 > UNREAD_HOURS * 3600:
+            recorded[f'{h:g}'] = {'verdict': 'MISSED'}
     verdicts = [r['verdict'] for r in recorded.values()]
     done = all(f'{h:g}' in recorded for h in points)
     verdict = 'FAIL' if 'FAIL' in verdicts else ('INCOMPLETE' if 'MISSED' in verdicts else 'PASS') if done else 'WATCHING'
-    return verdict, bad, recorded
+    return verdict, bad, unknown, recorded
 
 
 def checkpoint_lines(points, since, recorded, interval_minutes):
@@ -1927,7 +1959,8 @@ def revert_draft(ws, name, cfg, item, commits, reason, now):
             draft = mark(ws, name, 'revert', f"Revert {item}: {' '.join(reason.split())[:100]}\n\nThe release watch of {item} failed. "
                          f'Revert its change with {command}. A person merges this request or not.\n')
             made = slot_rows(ws, 'code-host', 'open-review', branch, str(draft))
-            ref = str(made[0].get('review')) if made and REVIEW_ID.fullmatch(str(made[0].get('review'))) else None
+            review = made[0].get('review') if made else None
+            ref = str(review) if isinstance(review, (str, int)) and not isinstance(review, bool) and REVIEW_ID.fullmatch(str(review)) else None
             why = '' if ref else 'the code host answered with no review id that can be used'
     if ref:
         return (f'revert request {ref} opened, a person merges it or not', lines + [f'Review request: {ref}, a person merges it or not'], ref)
@@ -1957,6 +1990,7 @@ def release(ws, name, now=None, dry=False):
         return finish(ws, name, held, [])
     watching, seen, notes = load(ws, name, 'watching'), load(ws, name, 'seen'), []
     told, started = load(ws, name, 'told'), mark(ws, name, 'seen').exists()
+    reads = {}
     points, invalid = common.checkpoints(cfg)
     if invalid:
         said = f'agents/{name}.yaml: {invalid}, so the window_hours watch is used until a person fixes it'
@@ -2002,11 +2036,11 @@ def release(ws, name, now=None, dry=False):
         since, good = float(watch['since']), watch.get('last_good') or []
         recorded = None
         if points and not invalid:
-            verdict, bad, recorded = checkpoint_read(ws, cfg, points, watch, now)
+            verdict, bad, unknown, recorded = checkpoint_read(ws, name, cfg, points, watch, now, dry, reads)
         else:
-            bad = checked(ws, cfg)
+            bad, unknown = checked(ws, name, cfg, now, dry, reads)
             over = now - since > float(cfg.get('window_hours', 24)) * 3600
-            verdict = 'FAIL' if bad else 'PASS' if over else 'WATCHING'
+            verdict = 'FAIL' if bad else ('INCOMPLETE' if over else 'WATCHING') if unknown else 'PASS' if over else 'WATCHING'
         if dry:
             notes += [f'would tell: {item}: {b}' for b in bad if f'{item}:{b}' not in told] or [f'{item}: {verdict}, nothing to tell']
             if bad and not watch.get('revert'):
@@ -2018,31 +2052,33 @@ def release(ws, name, now=None, dry=False):
         if bad and not revert:
             said, lines, ref = revert_draft(ws, name, cfg, item, watch.get('commits') or [], bad[0], now)
             revert = {'said': said, 'lines': lines, 'review': ref}
-        watching[item] = {**watch, 'verdict': verdict, **({'checkpoints': recorded, 'bad': bad} if recorded is not None else {}),
+        watching[item] = {**watch, 'verdict': verdict, **({'checkpoints': recorded, 'bad': bad, 'unknown': unknown} if recorded is not None else {}),
                           **({'revert': revert} if revert else {})}
         rec.parent.mkdir(parents=True, exist_ok=True)
         rec.write_text(f'# Release watch: {item}\n\nVerdict: {verdict}\n\nWindow opened: {stamp(since)}\n\n'
                        + (f"Last good build: {', '.join(good)}\n\n" if good else '')
                        + ('\n'.join(checkpoint_lines(points, since, recorded, interval(ws, cfg))) + '\n\n' if recorded is not None else '')
-                       + ''.join(f"- {' '.join(b.split())}\n" for b in bad) + ('\n' + '\n'.join(revert['lines']) + '\n' if revert else '')
+                       + ''.join(f"- {' '.join(b.split())}\n" for b in bad) + ''.join(f"- not read: {' '.join(u.split())}\n" for u in unknown) + ('\n' + '\n'.join(revert['lines']) + '\n' if revert else '')
                        + kept_check(ws, name, item, rec), encoding='utf-8')
         # the build to go back to comes first, so the notice's length cap never cuts it
         fail = f"{item}: release watch FAIL{', last good build ' + ', '.join(good) if good else ''}{', ' + revert['said'] if revert else ''}: "
         if bad and tell(ws, name, [f'{item}:{b}' for b in bad], fail + '; '.join(bad), now, every=float('inf'),
                         research=shown(' | '.join(revert['lines'][2:]), RECORD_CHARS) if revert else ''):
             notes.append(f'{item}: FAIL told')
-        ended = recorded is not None and verdict != 'WATCHING' or (recorded is None and verdict == 'PASS')
+        ended = recorded is not None and verdict != 'WATCHING' or (recorded is None and verdict in ('PASS', 'INCOMPLETE'))
         delivered = all(f'{item}:{b}' in load(ws, name, 'told') for b in bad)
         if verdict == 'INCOMPLETE':
-            missed = sum(r['verdict'] == 'MISSED' for r in recorded.values())
-            tell(ws, name, [f'{item}:incomplete'], f'{item}: release watch INCOMPLETE, {missed} checkpoint(s) missed while the agent was not ticking. {NOT_A_PASS}.',
-                 now, every=float('inf'))
+            missed = sum(r['verdict'] == 'MISSED' for r in (recorded or {}).values())
+            why = (f'{missed} checkpoint(s) missed, because the agent was not ticking or the monitoring gave no verdict' if recorded is not None
+                   else 'the monitoring gave no verdict in its window')
+            tell(ws, name, [f'{item}:incomplete'], f'{item}: release watch INCOMPLETE, {why}. {NOT_A_PASS}.', now, every=float('inf'))
             delivered = f'{item}:incomplete' in load(ws, name, 'told')
         if ended and delivered:
             del watching[item]
     if dry:
         notes += alarm_pass(ws, name, cfg, now, True)
         return 'dry-run', notes
+    notes += reads.get(None, [])
     notes += alarm_pass(ws, name, cfg, now, False)
     mark(ws, name, 'watching', json.dumps(watching))
     mark(ws, name, 'seen', json.dumps(seen))
@@ -2102,12 +2138,13 @@ def alarm_pass(ws, name, cfg, now, dry):
     outage = 'alarms:unreadable'
     if rows is None and (Path(ws) / 'slots' / 'monitoring').is_file():
         say([outage], 'alarms could not be read, as the monitoring slot did not answer: a person looks at the slot until it answers, and no alarm is cleared meanwhile')
-    elif rows is not None and outage in load(ws, name, 'told') and not dry:
-        mark(ws, name, 'told', json.dumps({k: v for k, v in load(ws, name, 'told').items() if k != outage}))
+    elif rows is not None and not dry:
+        forget(ws, name, outage)
     mine_listed = [r for r in rows or [] if str(r.get('state')) == 'firing' and str(r.get('system')) in systems]
     for r in mine_listed:
         if not ALARM_ID.fullmatch(str(r.get('id'))):
-            say([f"alarm:unusable:{shown(r.get('id'), 40)}"], f"an alarm of {shown(r.get('system'), 40)} has an id that cannot be used ({shown(r.get('id'), 40)}), so it is not tracked: a person looks at it in the monitoring tool")
+            say([f"alarm:unusable:{shown(r.get('system'), 40)}:{shown(r.get('id'), 40)}:{shown(r.get('title'), 40)}"],
+                f"an alarm of {shown(r.get('system'), 40)} ({shown(r.get('title'), 60)}) has an id that cannot be used ({shown(r.get('id'), 40)}), so it is not tracked: a person looks at it in the monitoring tool")
     firing = {str(r['id']): r for r in mine_listed if ALARM_ID.fullmatch(str(r.get('id')))}
     approvers = ', '.join(common.listed(approval.approved_config(ws), 'approvers')) or 'the approvers'
     for rid, row in firing.items():
@@ -2125,7 +2162,7 @@ def alarm_pass(ws, name, cfg, now, dry):
             if not dry:
                 (Path(ws) / relative).parent.mkdir(parents=True, exist_ok=True)
                 (Path(ws) / relative).write_text(
-                    f'# Alarm: {rid}\n\nAlarm: {rid}\nSystem: {system}\nFired: {stamp(fired)}\nRunbook entry: {entry_name or ''}\nAction recorded:\nFalse alarm:\nCleared:\n\n'
+                    f'# Alarm: {rid}\n\nAlarm: {rid}\nSystem: {system}\nFired: {stamp(fired)}\nRunbook entry: {entry_name or ''}\nTitle: {shown(row.get('title'), 120)}\nAction recorded:\nFalse alarm:\nCleared:\n\n'
                     f"What fired: {shown(row.get('title'), 120)}\n", encoding='utf-8')
             if not (entry or {}).get('action'):
                 say([f'alarm:{rid}:{state[rid]["record"]}:action'], f'alarm {rid} on {system} fired and its runbook entry names no action: a person adds one', state[rid]['record'])
@@ -2153,21 +2190,21 @@ def alarm_pass(ws, name, cfg, now, dry):
             continue
         acted = bool(alarm_field(text, 'Action recorded'))
         ran_over = bool(alarm_field(text, 'Cleared')) or now - fired > limit * 3600
-        mine = seen.setdefault((rid, system), {'false': 0, 'idle': 0, 'at': 0, 'entry': ''})
+        mine = seen.setdefault((rid, system), {'false': 0, 'idle': 0, 'at': 0, 'entry': '', 'title': ''})
         if fired >= mine['at']:
-            mine['at'], mine['entry'] = fired, alarm_field(text, 'Runbook entry')
+            mine['at'], mine['entry'], mine['title'] = fired, alarm_field(text, 'Runbook entry'), alarm_field(text, 'Title')
         false = alarm_field(text, 'False alarm').casefold().startswith('yes')
         mine['false'] += false
         mine['idle'] += not acted and not false and ran_over
     for (rid, system), n in seen.items():
-        entry, _, _ = checks.watch_entry(ws, system, n['entry']) if n['entry'] else (None, None, None)
+        found = checks.candidates(ws, system, rid, rid.rsplit('/', 1)[-1], n['entry'], n['title'])
         why = (f"{n['false']} false alarms" if n['false'] >= ALARM_REPEATS else
                f"{n['idle']} windows with no action recorded" if n['idle'] >= ALARM_REPEATS else '')
         if not why:
             continue
-        if entry is None:
+        if not found:
             say([f'check:{rid}:propose'], f'check {rid} on {system} had {why} in {ALARM_DAYS} days and has no runbook entry to say whether it guards security, so it stays on: a person decides any change')
-        elif entry.get('security', '').casefold().startswith('yes'):
+        elif any(e.get('security', '').casefold().startswith('yes') for e in found):
             say([f'check:{rid}:propose'], f'security check {rid} on {system} had {why} in {ALARM_DAYS} days: it stays on and is never quietened without a person, who decides any change')
         else:
             say([f'check:{rid}:propose'], f'check {rid} on {system} had {why} in {ALARM_DAYS} days: propose a fix or its removal, a person decides')

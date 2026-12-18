@@ -153,6 +153,11 @@ def emit_problem(ws, a):
             return f'sid {a.sid} was already ended. More work on the subject opens a new ledger: event.py open'
         if a.outcome not in OUTCOMES:
             return f"an end needs --outcome, one of: {', '.join(OUTCOMES)}"
+        if a.kind == 'triage' and a.outcome in INCIDENT_CLOSES:
+            subject = next((e['subject'] for e in session_events(ws, a.sid) if e.get('subject')), '')
+            why = checks.incident_problem(ws, subject)
+            if why:
+                return why
     done = a.ev == 'end' and a.outcome == 'done'
     if a.goal_met is not None and not done:
         return '--goal-met goes only on an end with --outcome done'
@@ -536,6 +541,11 @@ def promote_runbooks(ws, item):
             if not why and not body.strip():
                 continue
             old = target.read_text(encoding='utf-8') if os.path.lexists(target) else None
+        except UnicodeDecodeError:
+            old, why = None, why or 'is not valid UTF-8, which a promotion never rewrites'
+        except OSError:
+            break
+        try:
             if why is None:
                 new = (old.rstrip('\n') + f'\n\n## From {item} ({day})\n\n{body.strip()}\n') if old is not None else new_runbook(name, item, day, body)
                 if checks.watch_parts(new) != checks.watch_parts(old or ''):
@@ -546,6 +556,7 @@ def promote_runbooks(ws, item):
             refused.append(f'{rel} {why}')
             reason = ('its flow already has a runbook, which a promotion never changes' if 'which exists' in why else
                       'it would change what a check runs or alerts on, which only a person writes' if 'only a person writes' in why else
+                      'the runbook is not valid UTF-8, and a promotion never rewrites what it cannot read' if 'UTF-8' in why else
                       'the staged file could not be used safely')
             told_once(ws, f'runbook refusal: {rel} {why}', f'{item}: a runbook fact was not promoted, as {reason}. '
                       'It stays staged for a person to judge.', f'{rel} {why}')
@@ -595,8 +606,6 @@ def close_session(ws, a):
     why, warn = (qa_problem(ws, subject), None) if card_done else (None, None)
     if card_done and not why:
         why, warn = runbook_line(ws, sid)
-    if kind == 'triage' and a.outcome in INCIDENT_CLOSES and not why:
-        why = checks.incident_problem(ws, subject)
     if why:
         sys.exit(why)
     emit(ws, emit_args(sid=sid, kind=kind, ev='end', outcome=a.outcome, goal_met=a.goal_met, fp=a.fp, prior=a.prior, note=a.note))

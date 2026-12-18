@@ -958,7 +958,9 @@ class ReleaseMonitor(ReleaseMonitorWorld):
 
     def test_a_system_that_reports_no_checks_is_not_called_passing(self):
         self.assertEqual(self.go(), 'told')
-        self.assertIn('reports no checks', self.notes()[0])
+        self.assertIn('gave no checks', self.notes()[0])
+        self.assertNotIn('FAIL', self.notes()[0])
+        self.assertIn('Verdict: WATCHING', self.record())
 
     def test_an_item_that_stays_green_for_its_window_ends_as_a_pass_with_no_post(self):
         run.slot_rows(self.lead, 'monitoring', 'sim-check', 'billing', 'errors', 'passing')

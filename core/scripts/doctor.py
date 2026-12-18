@@ -160,6 +160,18 @@ def check_runbook_watch(ws):
     return fails
 
 
+def check_runbook_runs(ws):
+    """A watch entry whose `run:` line still holds a placeholder or a _(verify)_ mark: it would fail for ever."""
+    warns = []
+    for f in sorted((ws / 'runbooks' / 'systems').glob('*.md')) if (ws / 'runbooks' / 'systems').is_dir() else []:
+        for title, entry in checks.watch_parts(f.read_text(encoding='utf-8', errors='replace')):
+            run = entry.get('run', '')
+            if run and ('_(verify)_' in run or checks.PLACEHOLDER.search(run)):
+                warns.append(f'runbooks/systems/{f.name}: the check {title!r} still has a placeholder in its run line, so it fails '
+                             'for ever and a release watch would call it a failure: finish the command or remove the entry')
+    return warns
+
+
 # The totals line of `event.py stats`, as a review file quotes it. It names its own window, so it is counted again
 STATS_LINE = re.compile(r'stats (?:all dates|since (\d{4}-\d{2}-\d{2})), as of (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z): '
                         r'[^\n`]*?counted by session')
@@ -463,6 +475,7 @@ def check(ws, rebuild=False):
             pass
     fails += check_incidents(ws)
     fails += check_runbook_watch(ws)
+    warns += check_runbook_runs(ws)
     fails += check_reviews(ws, events, files)
     fails += check_improvements(ws, files)
     import run

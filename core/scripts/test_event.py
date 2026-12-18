@@ -353,10 +353,11 @@ class Round3Holes(IncidentClose):
             readme = Path(self.ws) / 'incidents' / self.SUBJECT / 'README.md'
             readme.write_text(readme.read_text().replace('status: closed', f'status: {status}'))
             self.assertTrue([f for f in doctor.check(self.ws)[0] if self.SUBJECT in f and 'check' in f], status)
+            self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
 
     def test_a_reason_of_fewer_than_three_words_is_no_reason(self):
-        for check in ('none: .', 'none: n', 'none: later', 'none: not needed'):
-            self.SUBJECT = f'2027-06-{10 + len(check) % 17}-double-charge'
+        for n, check in enumerate(('none: .', 'none: n', 'none: later', 'none: not needed')):
+            self.SUBJECT = f'2027-06-0{n + 1}-double-charge'
             with self.subTest(check):
                 self.refused(check)
                 self.run_cmd('close', '--session', 'c1', '--outcome', 'abandoned')
