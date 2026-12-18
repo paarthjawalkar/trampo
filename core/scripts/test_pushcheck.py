@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A push of card code with no passing check, or one that adds stubs, is written to the card's record and never stopped."""
+"""A push of card code with no passing check, or one that adds stubs, is written to the card's record. Only `push-proof: block`
+and `card-check: block` stop one."""
 import contextlib
 import io
 import json
@@ -283,9 +284,6 @@ class Unread(Case):
         self.assertTrue(any(r.get('hook') == 'push-check' for r in rows))
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class CardCheck(Case):
     SHORT = ['| 1 | Export | R1; R2 | ok; logs | 120 | 1 | | | |']
@@ -313,7 +311,7 @@ class CardCheck(Case):
         self.ready(**{'card-check': 'log'})
         self.record(record(goal=self.SHORT))
         self.assertIsNone(self.push())
-        self.assertIn('Pushed feature at', self.log())
+        self.assertIn('Pushed feature.', self.log())
         self.assertIn('card check', self.log())
         self.assertIn('Goal list, row 1', self.log())
 
@@ -349,3 +347,64 @@ class CardCheck(Case):
         self.record(record(goal=self.SHORT))
         self.assertIsNone(self.push())
         self.assertEqual('', self.log())
+
+    UNREAD = ('git push --all', 'git push --tags', 'git push --mirror', 'git push origin $B', 'git push origin feature:refs/heads/x*')
+
+    def test_block_refuses_a_push_the_check_reads_only_partly(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        for cmd in self.UNREAD:
+            why = self.push(cmd)
+            self.assertIn('card check', why or '', cmd)
+            self.assertIn('Goal list, row 1', why, cmd)
+
+    def test_block_lets_a_partly_read_push_through_when_the_card_check_passes(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record())
+        for cmd in self.UNREAD:
+            self.assertIsNone(self.push(cmd), cmd)
+
+    def test_log_and_off_let_a_partly_read_push_through(self):
+        self.ready(**{'card-check': 'log'})
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push('git push --all'))
+
+    def test_a_push_that_raises_inside_the_review_is_refused_under_block(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        orig = pushcheck.resolve
+        pushcheck.resolve = lambda *a: 1 / 0
+        try:
+            why = self.push()
+        finally:
+            pushcheck.resolve = orig
+        self.assertIn('card check', why or '')
+
+    def test_the_workspace_own_repository_stays_exempt_under_block(self):
+        self.ready(**{'card-check': 'block'})
+        self.record(record(goal=self.SHORT))
+        self.assertIsNone(self.push('git push', cwd=self.ws))
+
+    def test_an_unreadable_record_is_worded_as_unread_in_the_log(self):
+        self.ready(**{'card-check': 'log'})
+        self.record('# nothing\n')
+        self.assertIsNone(self.push())
+        self.assertIn('could not read the record', self.log())
+        self.assertNotIn('not PASS', self.log())
+
+    def test_a_line_is_written_once_per_card_log(self):
+        self.ready(**{'card-check': 'log'})
+        self.record(record(goal=self.SHORT))
+        self.push()
+        self.commit('app/b.py', 'z = 3\n')
+        self.push()
+        self.assertEqual(1, self.log().count('Goal list, row 1'))
+        self.record('# nothing\n')
+        self.push()
+        self.commit('app/c.py', 'w = 4\n')
+        self.push()
+        self.assertEqual(1, self.log().count('could not read the record'))
+
+
+if __name__ == '__main__':
+    unittest.main()

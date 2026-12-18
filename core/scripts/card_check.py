@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The card check: reads a card's record, `sessions/<card>/session.md`, and returns PASS or at most three gaps, ranked by
-how surely each would stop the build. It reads the tables and one field only, never the prose, and text in a cell is shown
-as data. Exit 0 on PASS, 1 on gaps, 2 on a record it cannot read."""
+how surely each would stop the build. It reads the first table under three headings and the `Touches` rows of the header
+table, never the prose, and text in a cell is shown as data. Fenced code and HTML comments are not read. Exit 0 on PASS,
+1 on gaps, 2 on a record it cannot read, which includes two headings of a table it reads."""
 import argparse
 import json
 import re
@@ -9,17 +10,23 @@ import sys
 from pathlib import Path
 
 import common
-from untrusted import shown
+from untrusted import DATA, shown
 
 MAX_GAPS = 3
 MIN_CRITERIA, MAX_CRITERIA, MAX_SIZE = 3, 5, 200
 SURFACES = ('gate', 'approval', 'sandbox', 'path-check', 'untrusted-input')
 CARD = re.compile(r'[\w#][\w.#:-]*')
 CELL = re.compile(r'(?<!\\)\|')
+COMMENT = re.compile(r'<!--.*?(?:-->|\Z)', re.S)
+FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+SEPARATOR = re.compile(r':?-+:?')
+SIZE = re.compile(r'(\d{1,3}(?:,\d{3})+|\d+)(?:\s*lines?)?', re.I)
 PLACEHOLDER = re.compile(r'<.*>')
-RANK = ('no-slice', 'no-test', 'misuse', 'oversize', 'criteria-count', 'no-size', 'touches-unknown')
-WHO = {'no-slice': 'implementer', 'no-test': 'implementer', 'misuse': 'card author', 'oversize': 'approver',
-       'criteria-count': 'implementer', 'no-size': 'implementer', 'touches-unknown': 'implementer'}
+EMPTY_WORDS = {'-', 'n/a', 'na', 'tbd', 'todo', 'none', '?'}
+READ = {'goal list': 'Goal list', 'requirement-to-test map': 'Requirement-to-test map', 'misuse table': 'Misuse table'}
+RANK = ('no-slice', 'no-requirement', 'no-test', 'misuse', 'oversize', 'criteria-count', 'no-size', 'touches-unknown')
+WHO = {'no-slice': 'implementer', 'no-requirement': 'implementer', 'no-test': 'implementer', 'misuse': 'card author',
+       'oversize': 'approver', 'criteria-count': 'implementer', 'no-size': 'implementer', 'touches-unknown': 'implementer'}
 
 
 class Unreadable(Exception):
@@ -44,32 +51,53 @@ class Result:
 
 
 def cell(text):
+    """A table cell's text, or '' when it is empty, a <placeholder> or a word that stands for nothing."""
     text = text.strip()
-    return '' if PLACEHOLDER.fullmatch(text) else text
+    return '' if PLACEHOLDER.fullmatch(text) or text.lower() in EMPTY_WORDS else text
+
+
+def q(text, limit=80):
+    """Record text as one short line that cannot close the quotes it is placed in."""
+    return shown(text, limit).replace('"', "'")
+
+
+def row_cells(line):
+    line = line.strip()
+    return [c.strip() for c in CELL.split(line[1:-1] if len(line) > 1 and line.endswith('|') else line[1:])]
 
 
 def sections(text):
-    """{heading in lower case: its table rows as lists of cells, header first, separator dropped}, and the rows before the
-    first heading under ''. Fenced code is skipped."""
-    out, name, fenced = {'': []}, '', False
-    for line in text.splitlines():
-        if line.lstrip().startswith('```'):
-            fenced = not fenced
-        elif fenced:
+    """({heading in lower case: rows of the first table under it, header first, separator dropped}, headings seen twice).
+    The key '' holds the table before the first heading. A table ends at the first line that is not a table row; fenced
+    code and HTML comments are skipped."""
+    out, twice, name, fence, state = {'': []}, set(), '', None, 'before'
+    for line in COMMENT.sub('', text).splitlines():
+        fenced = FENCE.match(line)
+        if fence:
+            if fenced and fenced.group(1)[0] == fence[0] and len(fenced.group(1)) >= fence[1] and not line.strip().strip(fence[0]):
+                fence = None
             continue
+        if fenced:
+            fence, state = (fenced.group(1)[0], len(fenced.group(1))), ('done' if state == 'in' else state)
         elif line.startswith('## '):
-            name = line[3:].strip().lower()
+            name, state = line[3:].strip().lower(), 'before'
+            if name in out:
+                twice.add(name)
             out.setdefault(name, [])
         elif line.startswith('|'):
-            cells = [c.strip() for c in CELL.split(line.strip().strip('|'))] if line.rstrip().endswith('|') else \
-                [c.strip() for c in CELL.split(line.strip()[1:])]
-            if not all(re.fullmatch(r':?-{2,}:?', c) for c in cells):
-                out[name].append(cells)
-    return out
+            if state != 'done':
+                state = 'in'
+                out[name].append(row_cells(line))
+        elif state == 'in':
+            state = 'done'
+    for key, rows in out.items():
+        if rows:
+            out[key] = rows[:1] + rows[2:] if len(rows) > 1 and all(SEPARATOR.fullmatch(c) for c in rows[1]) else []
+    return out, twice
 
 
 def table(rows, heading, columns):
-    """[{column: cell}] of the first table under the heading, or raises Unreadable when it lacks a heading or a column."""
+    """[{column: cell}] of a table, or raises Unreadable when it lacks a heading, a table or a column."""
     if rows is None:
         raise Unreadable(f'no "## {heading}" heading')
     if not rows:
@@ -81,29 +109,28 @@ def table(rows, heading, columns):
     return [{c: cell(r[head.index(c.lower())]) if head.index(c.lower()) < len(r) else '' for c in columns} for r in rows[1:]]
 
 
-def find(secs, start):
-    return next((v for k, v in secs.items() if k.startswith(start)), None)
-
-
 def touches(secs):
-    """True, False, or None when the Touches field is absent or reads as nothing known."""
+    """True when any Touches row names a surface, False when they all say none, None when there is none or a word is unknown."""
+    words, seen = [], False
     for row in secs[''][1:]:
         if row and row[0].lower() == 'touches':
-            words = re.split(r'[\s,;]+', ' '.join(row[1:]).strip().lower())
-            words = [w for w in words if w]
-            if words and all(w in SURFACES or w == 'none' for w in words):
-                return any(w in SURFACES for w in words)
-            return None
-    return None
+            seen = True
+            words += [w for w in re.split(r'[\s,;]+', ' '.join(row[1:]).strip().lower()) if w] or ['?']
+    if not seen or any(w not in SURFACES and w != 'none' for w in words):
+        return None
+    return any(w in SURFACES for w in words)
 
 
 def gaps_of(text):
-    secs = sections(text)
-    if find(secs, 'goal list') is None:
+    secs, twice = sections(text)
+    for key, title in READ.items():
+        if key in twice:
+            raise Unreadable(f'two "## {title}" headings: keep one')
+    if 'goal list' not in secs:
         raise Unreadable('no "## Goal list" heading')
-    goal = table(find(secs, 'goal list'), 'Goal list', ['Slice', 'Requirement', 'Criteria', 'Expected size'])
+    goal = table(secs['goal list'], 'Goal list', ['Slice', 'Requirement', 'Criteria', 'Expected size'])
     goal = [r for r in goal if any(r.values())]
-    tests = find(secs, 'requirement-to-test map')
+    tests = secs.get('requirement-to-test map')
     tests = table(tests, 'Requirement-to-test map', ['Requirement', 'Test']) if tests else []
     found = []
 
@@ -114,29 +141,33 @@ def gaps_of(text):
         gap('no-slice', 'Goal list', 'Which vertical slices does the card cut into? The goal list has none.')
     wanted = []
     for n, row in enumerate(goal, 1):
-        name, where = shown(row['Slice'], 80), f'Goal list, row {n}'
+        name, where = q(row['Slice']), f'Goal list, row {n}'
         count = len([c for c in row['Criteria'].split(';') if c.strip()])
         if not MIN_CRITERIA <= count <= MAX_CRITERIA:
             gap('criteria-count', where, f'Slice "{name}" lists {count} criteria: which {MIN_CRITERIA} to {MAX_CRITERIA} criteria '
                                          'define it, separated by semicolons?')
-        size = re.search(r'\d+', row['Expected size'])
-        if not size:
-            gap('no-size', where, f'What is the expected size of slice "{name}" in changed lines outside tests?')
-        elif int(size.group()) > MAX_SIZE:
-            gap('oversize', where, f'Slice "{name}" is expected at {size.group()} changed lines outside tests, over {MAX_SIZE}: '
+        size = SIZE.fullmatch(row['Expected size'])
+        size = int(size.group(1).replace(',', '')) if size else 0
+        if size < 1:
+            gap('no-size', where, f'What is the expected size of slice "{name}" in changed lines outside tests, as one number?')
+        elif size > MAX_SIZE:
+            gap('oversize', where, f'Slice "{name}" is expected at {size} changed lines outside tests, over {MAX_SIZE}: '
                                    'how is it split before slice one?')
-        wanted += [r.strip() for r in row['Requirement'].split(';') if r.strip()]
+        reqs = [r.strip() for r in row['Requirement'].split(';') if cell(r)]
+        if not reqs:
+            gap('no-requirement', where, f'Which requirement of the card does slice "{name}" deliver?')
+        wanted += reqs
     wanted += [r['Requirement'] for r in tests if r['Requirement']]
     proved = {re.sub(r'\s+', ' ', r['Requirement'].lower()) for r in tests if r['Test']}
     for req in dict.fromkeys(wanted):
         if re.sub(r'\s+', ' ', req.lower()) not in proved:
-            gap('no-test', f'Requirement-to-test map, requirement {shown(req, 40)}', f'Which test proves requirement "{shown(req, 80)}"?')
+            gap('no-test', f'Requirement-to-test map, requirement {q(req, 40)}', f'Which test proves requirement "{q(req)}"?')
     needs = touches(secs)
     if needs is None:
         gap('touches-unknown', 'Field table, row Touches', 'Does the item touch a gate, approval, sandbox, path check or untrusted '
             f'input? Set the Touches field to none, or to those it touches ({", ".join(SURFACES)}).')
     elif needs:
-        misuse = find(secs, 'misuse table')
+        misuse = secs.get('misuse table')
         rows = table(misuse, 'Misuse table', ['Who', 'Input they control', 'What the code must refuse', 'Test']) if misuse else []
         if not rows:
             gap('misuse', 'Misuse table', 'List who could misuse the rule, the input they control and what the code must refuse, '
@@ -175,13 +206,15 @@ def check(ws, card):
 
 
 def refusal(ws, card):
-    """Why the card check is not PASS, in one line naming each gap, or None when it passes."""
+    """Why the card check is not PASS, in one line naming each gap, or None when it passes. The record's own words in it are
+    marked as data."""
     r = check(ws, card)
     if r.code == 0:
         return None
     if r.code == 2:
         return f'The card check could not read the record: {r.reason}. A card check that cannot read is not a pass.'
-    return 'The card check is not PASS: ' + '; '.join(f'{g["anchor"]} ({g["who"]}): {g["question"]}' for g in r.gaps)
+    return f'The card check is not PASS (words in quotes are {DATA}): ' + \
+        '; '.join(f'{g["anchor"]} ({g["who"]}): {g["question"]}' for g in r.gaps)
 
 
 def main(argv=None):

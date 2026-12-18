@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402,F401
 import card_check  # noqa: E402
+import untrusted  # noqa: E402
 
 GOAL = '| # | Slice | Requirement | Criteria | Expected size | Estimate | Actual | Done by | QA verdict |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n'
 MAP = '| Requirement | Test | First failure |\n| --- | --- | --- |\n'
@@ -194,6 +195,96 @@ class Data(Case):
         text = record(goal=['| 1 | Export\\|x | R1; R2 | a; b | 120 | 1 | | | |'])
         self.put(text)
         self.assertEqual(1, self.cli('X-1')[0])
+
+
+class Round2(Case):
+    def gaps(self, text):
+        return self.kinds(text)
+
+    def test_an_empty_or_placeholder_requirement_on_a_slice_is_a_gap(self):
+        for cellv in ('', '<the requirement>', 'TBD'):
+            text = record(goal=[f'| 1 | Export | {cellv} | a; b; c | 120 | 1 | | | |'], tests=[])
+            self.assertIn('no-requirement', self.gaps(text), cellv)
+        g = [g for g in self.run_check(record(goal=['| 1 | Export |  | a; b; c | 120 | 1 | | | |'], tests=[])).gaps if g['kind'] == 'no-requirement'][0]
+        self.assertEqual('Goal list, row 1', g['anchor'])
+
+    def test_placeholder_words_are_not_a_test(self):
+        for word in ('-', 'n/a', 'NA', 'tbd', 'TODO', 'None', '?', ' Tbd '):
+            self.assertEqual(['no-test'], self.gaps(record(tests=[TESTS[0], f'| R2 | {word} | |'])), word)
+
+    def test_placeholder_words_are_not_a_misuse_row(self):
+        self.assertEqual(['misuse'], self.gaps(record('gate', misuse=['| n/a | n/a | n/a | n/a |'])))
+        self.assertEqual(['misuse'], self.gaps(record('gate', misuse=['| a stranger | a path | refuse it | TBD |'])))
+
+    def test_the_touches_field_keeps_none_as_its_value(self):
+        self.assertEqual([], self.gaps(record('none')))
+
+    def test_an_expected_size_is_one_plain_integer_of_at_least_one(self):
+        for size, kinds in (('120', []), ('120 lines', []), ('1 line', []), ('200', []), ('1,200', ['oversize']), ('1,200 lines', ['oversize']),
+                            ('1.5k', ['no-size']), ('10 (maybe 900)', ['no-size']), ('0', ['no-size']), ('1,20', ['no-size']),
+                            ('12 to 20', ['no-size']), ('-5', ['no-size'])):
+            self.assertEqual(kinds, self.gaps(record(goal=[f'| 1 | Export | R1; R2 | a; b; c | {size} | 1 | | | |'])), size)
+
+    def test_every_touches_row_counts(self):
+        both = record('none').replace('| Touches | none |', '| Touches | none |\n| Touches | gate |')
+        self.assertEqual(['misuse'], self.gaps(both))
+        flipped = record('none').replace('| Touches | none |', '| Touches | gate |\n| Touches | none |')
+        self.assertEqual(['misuse'], self.gaps(flipped))
+        odd = record('none').replace('| Touches | none |', '| Touches | none |\n| Touches | maybe |')
+        self.assertEqual(['touches-unknown'], self.gaps(odd))
+        ok = record('gate', misuse=[REFUSAL]).replace('| Touches | gate |', '| Touches | gate |\n| Touches | sandbox |')
+        self.assertEqual([], self.gaps(ok))
+
+    FAKE = '## Misuse table\n\n' + MISUSE + REFUSAL + '\n'
+
+    def test_a_tilde_fence_hides_what_it_holds(self):
+        text = record('gate').replace('## Gate log', '~~~\n' + self.FAKE + '~~~\n\n## Gate log')
+        self.assertEqual(['misuse'], self.gaps(text))
+
+    def test_a_longer_fence_around_a_shorter_one_holds_until_its_own_close(self):
+        text = record('gate').replace('## Gate log', '````md\n```\n' + self.FAKE + '```\n````\n\n## Gate log')
+        self.assertEqual(['misuse'], self.gaps(text))
+
+    def test_a_fence_closes_only_on_the_same_character(self):
+        text = record('gate').replace('## Gate log', '~~~\n```\n' + self.FAKE + '~~~\n\n## Gate log')
+        self.assertEqual(['misuse'], self.gaps(text))
+
+    def test_an_html_comment_hides_what_it_holds(self):
+        text = record('gate').replace('## Gate log', '<!--\n' + self.FAKE + '-->\n\n## Gate log')
+        self.assertEqual(['misuse'], self.gaps(text))
+        self.assertEqual(['misuse'], self.gaps(record('gate').replace('## Gate log', '<!-- unterminated\n' + self.FAKE)))
+
+    def test_a_separator_of_single_dashes_is_a_separator(self):
+        text = record().replace('| --- | --- | --- | --- | --- | --- | --- | --- | --- |', '|-|-|-|-|-|-|-|-|-|')
+        self.assertEqual([], self.gaps(text))
+
+    def test_only_the_first_table_under_a_heading_is_read(self):
+        text = record('gate', misuse=[REFUSAL]) + '\nA note.\n\n| Other | Table |\n| --- | --- |\n| x | y |\n'
+        self.assertEqual([], self.gaps(text))
+        second = record('gate', misuse=[REFUSAL]).replace(REFUSAL, REFUSAL + '\n\n| Other | Table |\n| --- | --- |\n| x | y |')
+        self.assertEqual([], self.gaps(second))
+
+    def test_a_heading_matches_by_its_whole_name(self):
+        text = record('gate').replace('## Gate log', '## Misuse table notes\n\n' + MISUSE + REFUSAL + '\n\n## Gate log')
+        self.assertEqual(['misuse'], self.gaps(text))
+        self.assertEqual([], self.gaps(record('gate', misuse=[REFUSAL]).replace('## Misuse table', '## MISUSE TABLE')))
+
+    def test_two_headings_of_a_table_the_check_reads_make_the_record_unreadable(self):
+        for name in ('Goal list', 'Requirement-to-test map', 'Misuse table'):
+            text = record('gate', misuse=[REFUSAL]) + f'\n## {name}\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n'
+            result = self.run_check(text)
+            self.assertEqual(2, result.code, name)
+            self.assertIn(name, result.reason)
+
+    def test_a_slice_name_cannot_close_the_quotes_it_sits_in(self):
+        name = 'x" and "y'
+        gap = self.run_check(record(goal=[f'| 1 | {name} | R1; R2 | a; b | 120 | 1 | | | |'])).gaps[0]
+        self.assertNotIn(name, gap['question'])
+        self.assertEqual(2, gap['question'].count('"'))
+
+    def test_the_refusal_says_the_record_text_is_data(self):
+        self.put(record(goal=['| 1 | Export | R1; R2 | a; b | 120 | 1 | | | |']))
+        self.assertIn(untrusted.DATA, card_check.refusal(self.ws, 'X-1'))
 
 
 class Unreadable(Case):

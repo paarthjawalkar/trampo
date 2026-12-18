@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The push proof: a card's push of code with no passing check for its head, or one that adds stubs, is written to the
 card's `sessions/<card>/push-log.md` for a person to read before signing. It reads the typed `git push`, asks git what
-the push carries, and writes a line or nothing. Only `push-proof: block` and `card-check: block` refuse, and only a push it read in full."""
+the push carries, and writes a line or nothing. `push-proof: block` refuses only a push it read in full. `card-check: block` also refuses a
+push it read only partly (`--all`, `--tags`, `--mirror`, a target built at run time), since the card check does not depend
+on the branch or the head; a push of the workspace's own repository stays with the pre-push hook."""
 import fnmatch
 import os
 import re
@@ -106,9 +108,14 @@ def resolve(deadline, repo, specs):
     return out
 
 
+def once(line):
+    """A card check line says the same thing on every push of a card, so the push log keeps it once."""
+    return line.startswith('Pushed ') and ' The card check ' in line
+
+
 def run(ws, subject, cmd, cwd, deadline=None, mode='log'):
     """Write what each push in `cmd` earns to the card's push log. Returns the refusals, which are empty unless `mode` is
-    block. Nothing in it raises."""
+    block (`push-proof`) or `card-check` is block and the card check is not PASS. Nothing in it raises."""
     rel = f'sessions/{subject}/push-log.md'
     deadline = time.monotonic() + BUDGET if deadline is None else deadline
     refused = []
@@ -120,18 +127,27 @@ def run(ws, subject, cmd, cwd, deadline=None, mode='log'):
         found = [Unread(str(e))]
     except Exception as e:
         found = [Unread(type(e).__name__)]
+    card = common.hook_mode(ws, 'card-check', 'log')
+    problem = card_check.refusal(ws, subject) if card != 'off' and found else None
     for item in found:
         try:
             if isinstance(item, Unread):
                 raise item
-            text = review(deadline, ws, subject, *item, mode=mode, refused=refused)
-        except Unread as e:
-            text = [f'Pushed with no check read: {e}.']
+            text = review(deadline, ws, subject, *item, mode=mode, refused=refused, card=(card, problem))
         except Exception as e:
-            common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__, 'subject': subject})
-            text = [f'Pushed with no check read: {type(e).__name__}.']
+            if not isinstance(e, Unread):
+                common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__, 'subject': subject})
+            why = str(e) if isinstance(e, Unread) else type(e).__name__
+            if problem and card == 'block':
+                if problem not in refused:
+                    refused.append(problem)
+                text = [f'Refused a push read only partly ({why}): {problem}']
+            else:
+                text = [f'Pushed with no check read: {why}.']
         for t in text:
             f = Path(ws) / rel
+            if once(t) and f.is_file() and t in f.read_text(encoding='utf-8').splitlines():
+                continue
             f.parent.mkdir(parents=True, exist_ok=True)
             with f.open('a', encoding='utf-8') as fh:
                 fh.write(t + '\n')
@@ -150,7 +166,7 @@ def proof(ws, subject, sha):
     return 'none', head
 
 
-def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None):
+def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None, card=('off', None)):
     ok, top = git(deadline, repo, 'rev-parse', '--show-toplevel')
     if not ok:
         raise Unread('the push is not from a repository')
@@ -173,15 +189,13 @@ def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None)
             refused.append(f'No passing check on record for {short}. Run QA on this head, or record a skip and get an approver\'s yes.')
             out.append(f'Refused {branch} at {short}: no passing check for this head.')
             continue
-        card = common.hook_mode(ws, 'card-check', 'log')
-        if card != 'off':
-            problem = card_check.refusal(ws, subject)
-            if problem and card == 'block':
-                refused.append(problem)
-                out.append(f'Refused {branch} at {short}: {problem}')
-                continue
-            if problem and (Path(ws) / 'sessions' / subject / 'session.md').is_file():
-                out.append(f'Pushed {branch} at {short} with the card check not PASS. {problem}')
+        card_mode, problem = card
+        if problem and card_mode == 'block':
+            refused.append(problem)
+            out.append(f'Refused {branch} at {short}: {problem}')
+            continue
+        if problem and card_mode == 'log' and (Path(ws) / 'sessions' / subject / 'session.md').is_file():
+            out.append(f'Pushed {branch}. {problem}')
         if state == 'skip':
             out.append(f'Pushed {branch} at {short} on an approved skip: {seen}.')
         elif state == 'none':

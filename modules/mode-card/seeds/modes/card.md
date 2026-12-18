@@ -57,7 +57,9 @@ Verify every claim the card makes against the code and the data, then write into
   card to a slice, and label anything you added as *not in the card*.
 - **Requirement-to-test map**, before the first failing test: every scenario and stated rule, the test that proves it,
   and the line where that test failed first. A requirement with no row does not reach QA. Each criterion names its
-  test through its requirement's row.
+  test through its requirement's row. The card check counts the `;` separated pieces of a slice's criteria, and looks for a
+  test row of each requirement of the slice; it does not match a criterion to a test one by one. A cell that is empty, a
+  `<placeholder>`, or one of `-`, `n/a`, `na`, `tbd`, `todo`, `none`, `?` counts as empty.
 - **Path table for the card's central rule:** state the rule in one sentence, then list every path that can break it
   (each caller, job, retry and error path; search for them), each with its test or the line that shows it cannot be
   reached.
@@ -76,7 +78,8 @@ Verify every claim the card makes against the code and the data, then write into
   Write its verdict line under `Card check:` in the Readiness block, and add each gap's question to the open
   questions so readiness asks them in one ask. `hooks: card-check` in `workspace.yaml` sets what a gap stops: `log`
   (the default) writes a line to the card's push log when a push goes out with the check not PASS, `block` refuses
-  that push and `run.py dispatch` refuses the item, naming the gaps, and `off` skips the check. The push check and
+  that push, including a push the check reads only partly (`--all`, `--tags`, `--mirror`, a target built at run time),
+  and `run.py dispatch` refuses the item, naming the gaps, and `off` skips the check. The push check and
   dispatch read the record again, so an edited verdict line passes nothing.
 - **Readiness**, through the core `readiness` skill on this card alone: its capability checks, each of which reads
   and never writes, and a walk of the card's steps to done, past the review request to release. Its checks and its
