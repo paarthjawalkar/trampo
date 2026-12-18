@@ -338,7 +338,8 @@ class Seeds(Case):
     def test_the_comment_rule_flags_a_system_fact_and_names_no_route(self):
         text = self.flat('seeds/memory/review/standards.md')
         for words in ('a partner\'s documented behaviour', 'measured fact about the running system',
-                      'is not a why', 'may name where the fact is recorded'):
+                      'is not a why', 'may name where the fact is recorded',
+                      'in the work\'s own record when the mode has no other place for it'):
             self.assertIn(words, text)
         for words in ('what a dependency does', 'the reason a limit has its value', 'whatever route', 'runbooks/',
                       'modes/'):
@@ -351,6 +352,8 @@ class Seeds(Case):
         brief = ' '.join((root / 'modules/mode-run/templates/brief.md').read_text().split())
         self.assertNotIn('std-01', brief)
         self.assertIn('a measured limit, a timing, a size or how local differs from deployed', brief)
+        for words in ('one line of why', 'change narration', 'restates a condition', 'falsifies'):
+            self.assertIn(words, brief)
         for steps in (card, brief):
             self.assertIn('close-out item 6', steps)
             self.assertIn('deleted or cut to one line of why', steps)

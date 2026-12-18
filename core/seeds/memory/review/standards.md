@@ -16,7 +16,7 @@ agrees to it, often from an accepted candidate in `memory/review/lessons.md`.
 **Evidence:** none yet; the team records how often findings under it are raised and kept.
 **Applies to:** every changed or added comment.
 **Severity:** the rubric's.
-**How to apply:** default to no comment; keep one only for why: a constraint, a partner's documented behaviour or a race being defended, in one line. A measured fact about the running system (a limit, a timing, a size, how local differs from deployed) is not a why: flag a comment that carries one, and the kept line may name where the fact is recorded. Flag change narration and any comment that restates a condition. When an edit falsifies a comment, fix or delete it in the same edit. API documentation a generator or a public interface reads stays where its tools read it.
+**How to apply:** default to no comment; keep one only for why: a constraint, a partner's documented behaviour or a race being defended, in one line. A measured fact about the running system (a limit, a timing, a size, how local differs from deployed) is not a why: flag a comment that carries one. The fact is recorded where the mode records system facts, or in the work's own record when the mode has no other place for it, and the kept line may name where the fact is recorded. Flag change narration and any comment that restates a condition. When an edit falsifies a comment, fix or delete it in the same edit. API documentation a generator or a public interface reads stays where its tools read it.
 
 ## std-02 A secret never enters the diff, a log or a message (seed)
 **Why:** a secret committed or logged is exposed to everyone who can read the history, and rotating it is the only repair.
