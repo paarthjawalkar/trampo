@@ -5,6 +5,7 @@ table, never the prose, and text in a cell is shown as data. Fenced code and HTM
 1 on gaps, 2 on a record it cannot read, which includes two headings of a table it reads."""
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -196,10 +197,18 @@ def snapshot_of(ws, item):
     return got if isinstance(got, dict) else None
 
 
+def trusted():
+    """Whether this process is neither a worker nor an agent: only a trusted path takes a snapshot, since a worker could
+    take one of an item it does not work on, with a record it has written."""
+    import telemetry
+    return not (telemetry.in_worker() or os.environ.get('TRAMPO_WORKER') or os.environ.get('TRAMPO_AGENT'))
+
+
 def snapshot(ws, item):
     """Take the snapshot of the item's card check where work on it starts, and keep the first one: the record is a file the
     worker writes, and lowering Touches or Kind later must not lift a proof. It lives in hook-owned state, which the
-    session cannot write. A record that cannot be read is returned and not kept. Never raises."""
+    session cannot write. A record that cannot be read, or a call made inside a worker or an agent, returns the
+    snapshot and keeps nothing. Never raises."""
     kept = snapshot_of(ws, item)
     if kept:
         return kept
@@ -208,7 +217,7 @@ def snapshot(ws, item):
     snap = {'code': r.code, 'reasons': [g['kind'] for g in r.gaps] or ([r.reason] if r.reason else []),
             'touches': got[0] if got else None, 'kind': got[1] if got else None,
             'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
-    if r.code != 2:
+    if r.code != 2 and trusted():
         try:
             f = snapshot_path(ws, item)
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -219,10 +228,10 @@ def snapshot(ws, item):
 
 
 def mutation_reason(ws, card):
-    """Why a PASS on this card needs a mutation proof, or None. The reason in the snapshot of the card check holds once
-    it is firm (a Touches word of money, personal-data or a security surface, or a bug Kind); a reason that is only an
-    unknown word or an unset Kind is read from the record as it is now, so fixing the record lifts it. With no readable
-    snapshot the record is read as it is."""
+    """Why a PASS on this card needs a mutation proof, or None. A firm reason (a Touches word of money, personal-data or
+    a security surface, or a bug Kind) in the snapshot of the card check holds. Otherwise the record is read as it is now,
+    so a firm reason added later counts, and an unknown word or an unset Kind lifts when the record is fixed. The
+    snapshot ratchets only upward."""
     snap = snapshot(ws, card)
     kept = reason_of(snap.get('touches'), snap.get('kind'))
     if kept and FIRM.fullmatch(kept):

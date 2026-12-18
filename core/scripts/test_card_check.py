@@ -319,6 +319,26 @@ class Round2(Case):
         self.put(record('none'))
         self.assertEqual('Touches: personal-data', card_check.mutation_reason(self.ws, 'X-1'))
 
+    def test_a_firm_reason_added_after_a_snapshot_with_none_still_counts(self):
+        self.put(record('none'))
+        card_check.snapshot(self.ws, 'X-1')
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+        self.put(record('money'))
+        self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+        self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | bug |'))
+        self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_nothing_is_kept_inside_a_worker_or_an_agent(self):
+        from unittest import mock
+        self.put(record('money'))
+        for env in ('TRAMPO_WORKER', 'TRAMPO_AGENT'):
+            with mock.patch.dict('os.environ', {env: '1'}):
+                self.assertEqual(['money'], card_check.snapshot(self.ws, 'X-1')['touches'])
+            self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'), env)
+        with mock.patch('telemetry.in_worker', return_value=True):
+            card_check.snapshot(self.ws, 'X-1')
+        self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'))
+
     def test_an_unknown_word_is_not_recorded(self):
         self.assertEqual('Touches: pii is not a known word', self.reason('pii'))
         self.assertIsNone(self.reason('none'))

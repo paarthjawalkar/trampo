@@ -685,6 +685,21 @@ class MutationProof(Case):
         self.assertIn('Touches: pii is not a known word', self.close('pii'))
         self.assertIsNone(self.close('none'))
 
+    def test_a_firm_reason_added_after_a_clean_first_check_is_refused(self):
+        from test_card_check import record
+        self.assertIsNone(self.close('none', mutation=None))
+        (Path(self.ws) / 'sessions/item-12/session.md').write_text(record('money'))
+        self.assertIn('Touches: money', event.qa_problem(self.ws, 'item-12'))
+
+    def test_a_worker_starting_a_card_session_takes_no_snapshot(self):
+        from test_card_check import record
+        from unittest import mock
+        (Path(self.ws) / 'sessions/item-12').mkdir(parents=True)
+        (Path(self.ws) / 'sessions/item-12/session.md').write_text(record('money'))
+        with mock.patch.dict('os.environ', {'TRAMPO_WORKER': '1'}):
+            self.open('item-12', 'card')
+        self.assertIsNone(event.card_check.snapshot_of(self.ws, 'item-12'))
+
     def test_a_card_session_start_takes_the_snapshot(self):
         from test_card_check import record
         (Path(self.ws) / 'sessions/item-12').mkdir(parents=True)
