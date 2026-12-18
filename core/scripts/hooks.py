@@ -1173,8 +1173,8 @@ def gate(data):
 
 
 def push_check(ws, data, cmd, cwd):
-    """Writes a card session's pushes to its log through pushcheck and returns why one is refused, only in `push-proof:
-    block`. It never raises."""
+    """Writes a card session's pushes to its log through pushcheck and returns why one is refused, only under `push-proof:
+    block` or `card-check: block`. It never raises."""
     try:
         here = common.active(ws, data.get('session_id'))
         subject = here and here[1] in (None, 'card') and subject_of(ws, here[0])
