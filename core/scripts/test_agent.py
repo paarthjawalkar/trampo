@@ -2154,18 +2154,44 @@ class ReviewEvidence(ReviewAgentWorld):
         self.assertEqual(len(self.gaps(texts)), 1)
         self.assertIn('sessions/W-7/qa-report.md', self.gaps(texts)[0])
 
-    def test_two_items_naming_the_review_are_named_and_no_gap_is_raised_on_a_guess(self):
+    def test_two_items_naming_the_review_must_each_prove_it_and_the_gap_names_them_all(self):
         (agent.kept(self.bot)).mkdir(parents=True, exist_ok=True)
         (agent.kept(self.bot) / 'outward.json').write_text(json.dumps(
             {'W-8': {'review': self.ref}, 'W-9': {'review': self.ref}}))
         self.run_ledger('run-1', 'W-6', self.ref)
         self.ready()
         brief, texts = self.review()
-        self.assertEqual(self.gaps(texts), [])
-        for said in (brief, texts[0]):
+        self.assertEqual(len(self.gaps(texts)), 1)
+        for said in (brief, texts[0], self.gaps(texts)[0]):
             for item in ('W-6', 'W-8', 'W-9'):
                 self.assertIn(item, said)
-            self.assertIn('no single item', said)
+        self.assertIn('each must prove it', brief)
+
+    def test_with_two_genuine_items_the_gap_names_only_the_one_without_proof(self):
+        (agent.kept(self.bot)).mkdir(parents=True, exist_ok=True)
+        (agent.kept(self.bot) / 'outward.json').write_text(json.dumps(
+            {'W-8': {'review': self.ref}, 'W-9': {'review': self.ref}}))
+        self.qa(self.pass_at(self.head), item='W-8')
+        self.ready()
+        _, texts = self.review()
+        gap = self.gaps(texts)[0]
+        self.assertIn('sessions/W-9/qa-report.md', gap)
+        self.assertNotIn('W-8', gap)
+
+    def test_a_planted_ledger_that_adds_a_second_claimant_adds_a_finding_and_a_told_conflict(self):
+        real = self.bot / 'sessions' / 'run-1' / 'run-ledger.md'
+        self.run_ledger('run-1', 'W-7', self.ref)
+        real.write_text(real.read_text() + '| W-9 | t |  | w | b | R-x | n |\n')
+        self.run_ledger('W-9', 'run-1', 'R-y')
+        planted = self.bot / 'sessions' / 'W-9' / 'run-ledger.md'
+        planted.write_text(planted.read_text() + f'| ZZ-1 | t |  | w | b | {self.ref} | n |\n')
+        self.qa(self.pass_at(self.head), item='W-7')
+        self.ready()
+        brief, texts = self.review()
+        gap = self.gaps(texts)
+        self.assertEqual(len(gap), 1)
+        self.assertIn('sessions/ZZ-1/qa-report.md', gap[0])
+        self.assertIn('may have been written by a worker', brief)
 
     def test_a_record_that_names_another_review_does_not_join_this_one(self):
         (agent.kept(self.bot)).mkdir(parents=True, exist_ok=True)

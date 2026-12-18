@@ -724,14 +724,18 @@ def measured(e):
 
 
 def item_moves(ws):
-    """{item: [(at, to)]} from every run's phase log, in time order. A worker may write sessions/<item>/, so which folders are
-    runs is decided by run.trusted_runs, which no ledger a worker wrote can steer."""
+    """({item: [(at, to)]} from every run's phase log in time order, the folders left out). A worker may write
+    sessions/<item>/, so run.trusted_runs decides which folders are runs and which are in conflict; a folder in conflict is
+    left out and counted."""
     import run
     got = {}
-    for r in run.trusted_runs(ws)[0]:
+    trusted, conflicts = run.trusted_runs(ws)
+    for r in trusted:
+        if r.name in conflicts:
+            continue
         for at, item, _, to, _ in r.moves():
             got.setdefault(item, []).append((at, to))
-    return {i: sorted(m, key=lambda m: m[0]) for i, m in got.items()}
+    return {i: sorted(m, key=lambda m: m[0]) for i, m in got.items()}, len(conflicts)
 
 
 def pushes(moves):
@@ -774,19 +778,21 @@ def escapes(ws, items):
 def review_line(ws, since=None, until=None):
     """The review measure, per item that reached Ready for release in the window, counted once at its last such move there:
     the rounds after its first push up to that move, across every run that holds it, and its important escapes."""
-    rounds = {}
-    for item, moves in item_moves(ws).items():
+    rounds, (all_moves, out) = {}, item_moves(ws)
+    left = (f'; {out} phase logs left out: each folder holds a run ledger and is also named as an item, so a worker may have '
+            'written it') if out else ''
+    for item, moves in all_moves.items():
         reached = [at for at, to in moves if to == 'Ready for release' and in_window({'ts': at}, since, until)]
         if reached:
             rounds[item] = max(pushes([m for m in moves if m[0] <= reached[-1]]) - 1, 0)
     if not rounds:
-        return 'review: none in this window'
+        return 'review: none in this window' + left
     got, unknown = escapes(ws, rounds)
     by_class = ', '.join(f'{c} {n}' for c, n in sorted(got.items()))
     note = f'; {unknown} with no known severity, counted as important' if unknown else ''
     return (f'review: items {len(rounds)}, rounds after the first push median {statistics.median(rounds.values()):g}, '
             f'most {max(rounds.values())}, important findings past the self review {sum(got.values())}'
-            + (f' ({by_class}{note})' if got else ''))
+            + (f' ({by_class}{note})' if got else '') + left)
 
 
 PRECISE = ('fixed', 'accepted', 'accepted-risk')
