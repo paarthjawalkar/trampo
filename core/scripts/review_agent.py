@@ -192,7 +192,10 @@ def fixed_by_later_head(rec, text):
 
 def lesson(ws, rec, finding, why, now):
     """A candidate only. The heading quotes nothing, because the health check reads a heading as a claim, and the entry
-    names no account: the change on the code host says who."""
+    names no account: the change on the code host says who. None for a held-out change, which never tunes the reviewer."""
+    import review_judge
+    if rec['subject'] in review_judge.subjects(ws):
+        return None
     spot = SPOT.search(str(finding.get('text') or ''))
     entry = (f"\n## candidate: finding {shown(finding.get('id'), 20)} on {rec['subject']} overruled ({stamp(now)[:10]}, {rec['sid']})\n"
              'Status: candidate\n'
@@ -231,10 +234,11 @@ def promote(ws, name, now):
     done = mark(ws, name, 'promoted')
     if done.is_file() and done.read_text(encoding='utf-8') == day:
         return []
-    events = load_events(ws)[0]
+    import review_judge
+    events, out = load_events(ws)[0], review_judge.subjects(ws)
     by = {}
     for e in events:
-        if e.get('ev') == 'finding' and e.get('verdict') in LABELLED and e.get('category'):
+        if e.get('ev') == 'finding' and e.get('verdict') in LABELLED and e.get('category') and e.get('subject') not in out:
             by.setdefault(e['category'], Counter())[e['verdict']] += 1
     text = memory_text(ws, LESSONS, SEEDS / LESSONS)
     held = {}
@@ -292,7 +296,7 @@ def outcomes(ws, name, cfg, rec, now):
             spot = SPOT.search(text)
             cats[i] = event.category_of(posted.get(spot[0].strip('() ') if spot else '', {}).get('category')
                                         or (KIND_OF_TEXT.match(text) or [None, None])[1])
-            touched.append(label(i, 'posted', rank=severity.RANKS[rank(mine[i])]))
+            touched.append(label(i, 'posted', rank=severity.RANKS[rank(mine[i])], review=rec['ref'], head=rec.get('head') or None))
             earlier = posted.get(spot[0].strip('() ') if spot else '', {}).get('missed')
             if earlier:
                 touched.append(label(i, 'missed', note=earlier))
@@ -312,7 +316,7 @@ def outcomes(ws, name, cfg, rec, now):
             spot = SPOT.search(str(mine[i].get('text') or ''))
             if spot and spot[0].strip('() ') in posted:
                 posted[spot[0].strip('() ')]['refuted'] = True
-            touched.append(lesson(ws, rec, mine[i], reason or 'no reason given', now))
+            touched += filter(None, [lesson(ws, rec, mine[i], reason or 'no reason given', now)])
             if severity.RANKS[rank(mine[i])] == 'critical':
                 label = shown(str(mine[i].get('severity')).upper(), 20)
                 tell(ws, name, [f'refuted-blocker:{rec["ref"]}:{i}'], f'a person rejected its {label} {shown(i, 20)} on {rec["ref"]}, '
