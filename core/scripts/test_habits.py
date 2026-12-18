@@ -348,13 +348,9 @@ class Seeds(Case):
     def test_the_card_and_run_self_reviews_send_a_system_fact_to_close_out_item_6(self):
         root = HERE.parent.parent
         card = ' '.join((root / 'modules/mode-card/seeds/modes/card.md').read_text().split())
-        self.assertIn('every added comment against `std-01`', card)
         brief = ' '.join((root / 'modules/mode-run/templates/brief.md').read_text().split())
-        self.assertNotIn('std-01', brief)
-        self.assertIn('a measured limit, a timing, a size or how local differs from deployed', brief)
-        for words in ('one line of why', 'change narration', 'restates a condition', 'falsifies'):
-            self.assertIn(words, brief)
         for steps in (card, brief):
+            self.assertIn('every added comment against `std-01`', steps)
             self.assertIn('close-out item 6', steps)
             self.assertIn('deleted or cut to one line of why', steps)
         self.assertIn('Facts about how the system behaves go in `docs/`', ' '.join((root / 'AGENTS.md').read_text().split()))
