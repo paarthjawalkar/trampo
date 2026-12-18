@@ -459,7 +459,8 @@ def qa_after(ws, call, agent, session):
 
 def qa_independence(ws, card):
     """Who wrote the QA report now on disk: the `by` of the latest recorded change when the report still has the hash that
-    change left, 'helper' or 'self'. 'unchecked' when none was recorded, the report changed since, or the runtime cannot say."""
+    change left, 'helper' or 'self'. 'unchecked' when none was recorded, the report changed since, the runtime cannot say,
+    or the report has no hash to compare: a link or an oversized file can change without its hash changing."""
     rows = []
     for line in (common.read_record(qa_writes(ws, card)) or '').splitlines():
         try:
@@ -467,7 +468,9 @@ def qa_independence(ws, card):
         except ValueError:
             pass
     last = rows[-1] if rows and isinstance(rows[-1], dict) else {}
-    return last['by'] if last.get('by') in ('self', 'helper') and last.get('sha256') == report_hash(ws, card) else 'unchecked'
+    now = report_hash(ws, card)
+    return last['by'] if last.get('by') in ('self', 'helper') and now not in ('none', 'unreadable') and last.get('sha256') == now \
+        else 'unchecked'
 
 
 def qa_flag(ws, card):

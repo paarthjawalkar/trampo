@@ -471,6 +471,15 @@ class Independence(Case):
         self.ran('true', agent_id='agent-7')
         self.assertEqual('unchecked', event.qa_independence(self.ws, 'refund-letter'))
 
+    def test_a_linked_or_oversized_report_is_never_credited_to_the_helper(self):
+        outside = self.ws / 'elsewhere.md'
+        outside.write_text('Verdict: PASS\n')
+        self.ran(f'ln -s {outside} {self.R}', agent_id='agent-7')
+        self.assertEqual('unchecked', event.qa_independence(self.ws, 'refund-letter'))
+        (self.ws / self.R).unlink()
+        self.ran(f"python3 -c \"open('{self.R}', 'w').write('x' * (4 * 1024 * 1024 + 1))\"", agent_id='agent-7')
+        self.assertEqual('unchecked', event.qa_independence(self.ws, 'refund-letter'))
+
     def test_a_call_that_does_not_change_the_report_records_nothing(self):
         self.ran(f'cat {self.R}; grep x {self.R}; sed -n 1,2p {self.R}')
         self.assertFalse(event.qa_writes(self.ws, 'refund-letter').exists())
