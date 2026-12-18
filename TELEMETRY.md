@@ -106,7 +106,7 @@ off it writes nothing. It reads the last 28 days.
 | `label_agreement_band` | the share of inferred labels a person confirmed in the label check, as a band, `too-few` under 10 checked, or `none` | whether the inferred outcomes can be trusted |
 | `qa_verdicts` | QA reports with a pass dated in the window, counted by `PASS`, `FAIL`, `CANNOT-VERIFY` and `SKIPPED` | how often QA proves a change |
 | `gate_refusals` | checks that refused or would have refused, counted by the check's name from a fixed list (`gate`, `sync-gate`, `needs-you`, `session-sync`, `prepush`, `worker-guard`, `secret-read`, `agent-launch`, `push-check`, else `other`) | which checks do the work |
-| `escapes` | released changes watched in the window, and how many of them escaped `review` and `qa` (a failed release watch, or a fix within 14 days on lines the release changed) | whether review and QA let faults through |
+| `escapes` | for each of `review` and `qa`, the share of the window's released changes that escaped that stage (a failed release watch, or a fix within 14 days on lines the release changed, counted against a stage only when it passed the change), as a band of 10 points whose top band is `90-100`, or `too-few` under 5 released changes. The number of released changes is not in the export | whether review and QA let faults through |
 | `review_rounds` | the median and the most rounds after the first push, of items that reached Ready for release | how much rework review causes |
 | `review_minutes_median` | the median minutes of a review worker's session, to the nearest 5 | what a review costs in time |
 | `review_cost_median` | the median cost of a review worker's session, to the nearest 0.10 of the team's currency, when prices are set | what a review costs in money |

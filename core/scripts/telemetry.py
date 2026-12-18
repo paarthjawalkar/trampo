@@ -13,6 +13,7 @@ Only counts keyed by the fixed lists below leave the machine: no subject, note, 
 at the root says what each field is and why.
 """
 import json
+import math
 import os
 import re
 import secrets
@@ -63,7 +64,7 @@ FAULT_CLASSES = (
     ('agent', r'^agent kind'),
     ('part', r'\bpart\b'),
 )
-SHARE_DAYS, SHARE_MIN, CHECK_MIN = 28, event.KNOWN_MIN, 10
+SHARE_DAYS, SHARE_MIN, CHECK_MIN, ESCAPE_MIN = 28, event.KNOWN_MIN, 10, 5
 SHARE_FIELDS = ('trampo_version', 'window_days', 'precision_band', 'ignored_share_band', 'label_agreement_band', 'qa_verdicts',
                 'gate_refusals', 'escapes', 'review_rounds', 'review_minutes_median', 'review_cost_median')
 SHARE_HOOKS = ('gate', 'sync-gate', 'needs-you', 'session-sync', 'prepush', 'worker-guard', 'secret-read', 'agent-launch',
@@ -365,14 +366,15 @@ def share_doc(ws, now):
     rounds = event.review_rounds(ws, since, until)[0]
     usage = [e['usage'] for e in events if e.get('ev') == 'usage' and e.get('kind') == 'review' and isinstance(e.get('usage'), dict)
              and event.in_window(e, since, until)]
-    numbers = lambda key: [u[key] for u in usage if isinstance(u.get(key), (int, float)) and not isinstance(u.get(key), bool)]
+    numbers = lambda key: [u[key] for u in usage if isinstance(u.get(key), (int, float)) and not isinstance(u.get(key), bool)
+                           and math.isfinite(u[key])]
     return {'trampo_version': common.core_version(), 'window_days': SHARE_DAYS,
             'precision_band': band(good, known, SHARE_MIN),
             'ignored_share_band': band(got['ignored'], sum(got.values()), SHARE_MIN),
             'label_agreement_band': band(sum(e.get('outcome') == 'matched' for e in checks), len(checks), CHECK_MIN) if checks else 'none',
             'qa_verdicts': qa_verdicts(ws, since, until), 'gate_refusals': refusals(ws, since, until),
-            'escapes': {'released': len(released), **{s: len({e['subject'] for e in escaped if s in (e.get('refs') or [])})
-                                                       for s in event.ESCAPE_STAGES}},
+            'escapes': {s: band(len({e['subject'] for e in escaped if s in (e.get('refs') or [])}), len(released), ESCAPE_MIN)
+                        for s in event.ESCAPE_STAGES},
             'review_rounds': {'median': statistics.median(rounds.values()), 'most': max(rounds.values())} if rounds else None,
             'review_minutes_median': median_of(numbers('minutes'), 5), 'review_cost_median': median_of(numbers('cost'), 0.1)}
 

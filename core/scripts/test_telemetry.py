@@ -389,10 +389,16 @@ class Share(Case):
         for n, answer in enumerate(('matched',) * 9 + ('corrected',)):
             common.append(self.ws, 'chk', {'kind': 'review', 'ev': 'labelcheck', 'subject': NAMES[8], 'refs': [f'{NAMES[8]}:{n}'],
                                            'verdict': 'fixed', 'outcome': answer, 'note': NAMES[5]}, ts='2026-12-06T10:00:00Z')
-        for item in ('a', 'b', 'c', 'd'):
+        for item in ('a', 'b', 'c', 'd', 'e', 'f'):
             common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'usage', 'refs': [NAMES[9] + item],
                                            'usage': {'check': 'release', 'verdict': 'WATCHING'}}, ts='2026-12-04T10:00:00Z')
         common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'escape', 'subject': NAMES[9] + 'a', 'note': 'watch-failed',
+                                       'refs': ['review', 'qa']}, ts='2026-12-05T10:00:00Z')
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'escape', 'subject': NAMES[9] + 'b', 'note': 'watch-failed',
+                                       'refs': ['qa']}, ts='2026-12-05T10:00:00Z')
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'usage', 'refs': [NAMES[9] + 'old'],
+                                       'usage': {'check': 'release', 'verdict': 'WATCHING'}}, ts='2026-09-04T10:00:00Z')
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'escape', 'subject': NAMES[9] + 'old', 'note': 'watch-failed',
                                        'refs': ['review', 'qa']}, ts='2026-12-05T10:00:00Z')
         for n, minutes in enumerate((10, 20, 30)):
             common.append(self.ws, 'rev', {'kind': 'review', 'ev': 'usage', 'refs': [f'{NAMES[8]}:r{n}'],
@@ -439,9 +445,85 @@ class Share(Case):
         self.assertEqual(doc['label_agreement_band'], '90-100')
         self.assertEqual(doc['qa_verdicts'], {'PASS': 2, 'FAIL': 1, 'CANNOT-VERIFY': 0, 'SKIPPED': 0})
         self.assertEqual(doc['gate_refusals'], {'gate': 2, 'other': 1})
-        self.assertEqual(doc['escapes'], {'released': 4, 'review': 1, 'qa': 1})
+        self.assertEqual(doc['escapes'], {'review': '10-19', 'qa': '30-39'})
         self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (20, 1.5))
         self.assertNotIn('14', json.dumps({k: v for k, v in doc.items() if k.startswith('precision')}))
+
+    def usage(self, kind='review', n=0, **fields):
+        common.append(self.ws, 'x', {'kind': kind, 'ev': 'usage', 'refs': [f'{NAMES[8]}:u{n}'], 'usage': fields}, ts='2026-12-05T10:00:00Z')
+
+    def qa(self, name, when, verdict='PASS'):
+        d = self.ws / 'sessions' / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'qa-report.md').write_text(f'## Pass 1, {when} 10:00 UTC, base aaaaaaa head bbbbbbb\n\nVerdict: {verdict}\n')
+
+    def doc(self):
+        self.share()
+        return self.exported()[1][-1]
+
+    def test_the_escapes_are_a_band_per_stage_and_too_few_under_5_released_changes(self):
+        for item in ('a', 'b', 'c', 'd'):
+            common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'usage', 'refs': [item], 'usage': {'check': 'release', 'verdict': 'FAIL'}},
+                          ts='2026-12-04T10:00:00Z')
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'escape', 'subject': 'a', 'note': 'watch-failed', 'refs': ['qa']},
+                      ts='2026-12-05T10:00:00Z')
+        self.assertEqual(self.doc()['escapes'], {'review': 'too-few', 'qa': 'too-few'})
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'usage', 'refs': ['e'], 'usage': {'check': 'release', 'verdict': 'FAIL'}},
+                      ts='2026-12-04T10:00:00Z')
+        self.assertEqual(self.doc()['escapes'], {'review': '0-9', 'qa': '20-29'})
+
+    def test_an_escape_against_qa_alone_counts_for_qa_alone_and_one_of_a_change_released_before_the_window_for_neither(self):
+        doc = self.fill_doc()
+        self.assertEqual((doc['escapes']['review'], doc['escapes']['qa']), ('10-19', '30-39'))
+
+    def fill_doc(self):
+        self.fill()
+        return self.doc()
+
+    def test_a_qa_pass_dated_before_the_window_is_not_counted(self):
+        self.qa('early', '2026-10-01')
+        self.qa('inside', '2026-12-05')
+        self.assertEqual(self.doc()['qa_verdicts']['PASS'], 1)
+
+    def test_the_medians_are_rounded_to_their_step(self):
+        for n, (minutes, cost) in enumerate(((7, 0.35), (9, 0.39), (8, 0.37))):
+            self.usage(n=n, minutes=minutes, cost=cost)
+        doc = self.doc()
+        self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (10, 0.4))
+
+    def test_a_qa_report_that_is_a_link_is_not_read(self):
+        real = self.ws / 'real.md'
+        real.write_text('## Pass 1, 2026-12-05 10:00 UTC, base aaaaaaa head bbbbbbb\n\nVerdict: PASS\n')
+        d = self.ws / 'sessions' / 'linked'
+        d.mkdir(parents=True)
+        (d / 'qa-report.md').symlink_to(real)
+        self.assertEqual(self.doc()['qa_verdicts']['PASS'], 0)
+
+    def test_three_label_checks_are_too_few_to_band(self):
+        for n in range(3):
+            common.append(self.ws, 'chk', {'kind': 'review', 'ev': 'labelcheck', 'subject': 's', 'refs': [f's:{n}'], 'verdict': 'fixed',
+                                           'outcome': 'matched'}, ts='2026-12-06T10:00:00Z')
+        self.assertEqual(self.doc()['label_agreement_band'], 'too-few')
+
+    def test_a_boolean_is_not_a_number_of_minutes_or_cost(self):
+        self.usage(n=1, minutes=True, cost=True)
+        doc = self.doc()
+        self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (None, None))
+
+    def test_a_value_that_is_not_finite_is_dropped_before_the_median(self):
+        for n, minutes in enumerate((float('nan'), float('inf'), 10)):
+            self.usage(n=n, minutes=minutes, cost=float('nan'))
+        code, _ = self.share()
+        self.assertEqual(code, 0)
+        doc = self.exported()[1][-1]
+        self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (10, None))
+
+    def test_only_review_usage_moves_the_review_medians(self):
+        self.usage(kind='qa', n=1, minutes=50, cost=9)
+        self.usage(kind='agent', n=2, minutes=50, cost=9)
+        self.usage(kind='review', n=3, minutes=10, cost=1)
+        doc = self.doc()
+        self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (10, 1))
 
     def test_no_subject_path_name_or_free_text_leaves_even_when_the_events_carry_them(self):
         self.fill()
