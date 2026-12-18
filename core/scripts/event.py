@@ -178,7 +178,7 @@ def category_of(value):
     return word if CATEGORY.fullmatch(word) else None
 
 
-def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=None, category=None):
+def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=None, category=None, review=None, head=None):
     """The one place a finding line is written, as OWN_WRITER says. A verdict, rank or note the scales do not hold is refused
     with ValueError, the way the command line would have refused it."""
     if verdict not in FINDING_VERDICTS:
@@ -190,7 +190,7 @@ def write_finding(ws, sid, verdict, subject=None, refs=None, rank=None, note=Non
     if category is not None and category_of(category) != category:
         raise ValueError(f'a finding category is a lower-case word of at most 40 characters, got {category!r}')
     return append(ws, sid, {'kind': 'review', 'ev': 'finding', 'subject': subject, 'verdict': verdict, 'refs': refs, 'rank': rank,
-                            'note': note, 'category': category, 'who': identity(ws) or None})
+                            'note': note, 'category': category, 'review': review, 'head': head, 'who': identity(ws) or None})
 
 
 def write_promoted(ws, sid, category, form):

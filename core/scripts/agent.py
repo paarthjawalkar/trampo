@@ -326,6 +326,7 @@ def launch(ws, cfg, item, ports=(), brief=None, extra=None):
 
 AGENT_ENV = 'TRAMPO_AGENT'
 STARTS = ('run', 'tick', 'monitor', 'release', 'review', 'pause', 'resume', 'recover')
+JUDGING = ('freeze', 'replay', 'judge')
 QUIET_VERBS = ('new', 'reviewed', 'not-reviewed', 'wait', 'handover', 'last')
 
 
@@ -366,7 +367,10 @@ def not_the_monitor(ws, clone=False):
     return f'the agent {who}'
 
 
-def launch_refusal(who):
+def launch_refusal(who, judging=False):
+    if judging:
+        return (f'freezing the held-out set, replaying it and judging a reviewer change spend a person\'s money and decide what the '
+                f'reviewer becomes, so they are for a person, and this session is {who}')
     return (f'starting, stopping, pausing or scheduling an agent is for the agents monitor or a person, and this session is '
             f'{who}: leave it to them and say in your report what you would change')
 
@@ -2003,19 +2007,22 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog='agent.py')
     p.add_argument('--ws', default='.')
     p.add_argument('verb', choices=('run', 'new', 'tick', 'monitor', 'release', 'review', 'reviewed', 'not-reviewed', 'wait',
-                                    'handover', 'pause', 'resume', 'last', 'questions', 'recover'))
+                                    'handover', 'pause', 'resume', 'last', 'questions', 'recover', *JUDGING))
     p.add_argument('name')
     p.add_argument('rest', nargs='*', help='new: KIND; wait: ITEM KEY; handover: ITEM; reviewed: REVIEW; not-reviewed: REVIEW WHY')
     for flag in ('--findings', '--diff'):
         p.add_argument(flag, help='reviewed: what the review worker wrote, in its worktree or sessions/REVIEW/')
+    p.add_argument('--current', action='store_true', help='replay: a run of the reviewer as it stands, kept as one of the two the change is judged against')
     p.add_argument('--controller', help='recover: the id of this controller start; recovery runs once for each id')
     p.add_argument('--worktree', help='reviewed: ignored; the evidence is checked in the worktree the launch program named')
     p.add_argument('--dry-run', action='store_true', help='monitor, release: a trial tick that posts, shares and remembers nothing')
     a = p.parse_args(argv)
     ws = Path(a.ws).resolve()
-    who = not_the_monitor(ws) if a.verb in STARTS else None
+    who = not_the_monitor(ws) if a.verb in STARTS + JUDGING else None
+    if a.verb in JUDGING and not who and os.environ.get(AGENT_ENV):
+        who = f'the agent {os.environ[AGENT_ENV]}'
     if who:
-        print(f'agent.py: {launch_refusal(who)}', file=sys.stderr)
+        print(f'agent.py: {launch_refusal(who, a.verb in JUDGING)}', file=sys.stderr)
         return 2
     if a.verb == 'wait':
         if len(a.rest) != 2:
@@ -2031,6 +2038,9 @@ def main(argv=None):
             p.error('recover takes --controller ID (or TRAMPO_CONTROLLER): the id of this controller start')
         word, notes = recover(ws, a.name, controller)
         print('\n'.join(notes) if notes else word)
+    elif a.verb in JUDGING:
+        import review_judge
+        print(getattr(review_judge, a.verb)(ws, a.name, time.time(), *([a.current] if a.verb == 'replay' else [])))
     elif a.verb == 'new':
         if len(a.rest) != 1:
             p.error('new takes NAME KIND')
