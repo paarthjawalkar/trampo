@@ -52,7 +52,7 @@ import approval
 import claims
 import common
 import outward
-from untrusted import shown, walked
+from untrusted import held_text, shown, walked
 
 LADDER = ('Intake', 'Coding', 'Local checks', 'Review request', 'Waiting build', 'Reading build', 'Waiting review',
           'Triaging findings', 'Deploy to test', 'Waiting test deploy', 'Test checks', 'Evidence on item', 'Ready',
@@ -110,34 +110,43 @@ def ledger_of(text):
 
 
 def trusted_runs(ws, hand=None, read=None):
-    """(the runs whose ledgers and phase logs may be believed, the folders in conflict). A worker may write anything in sessions/<item>/, run-ledger.md included, so no
-    ledger vouches for itself. What no worker can write is the hand-over record `hand` (outward.json): a folder it names as
-    an item is never a run. A ledger whose own folder no other ledger or the record names is clean, and a folder a clean
-    ledger names as an item is not a run either. A folder that holds a ledger and is named as an item, by the record or by
-    another ledger, is in conflict: it is said, never silently dropped, and a caller that decides a link from the ledgers
-    reads every folder the record does not name when there is a conflict. `read(name)` gives a ledger's text; the default
-    follows links, so a caller that reads worker-writable folders passes its own."""
+    """(the runs whose ledgers may be read, the folders in conflict, the agents whose holds could not be read). A worker
+    may write anything in sessions/<item>/, run-ledger.md included, so a ledger decides nothing about any folder but its own
+    rows. Only records no worker can write say that a folder is an item and not a run: the hand-over record `hand`
+    (outward.json) and every agent's holds (agent.holds); a folder they name is never read as a run. A folder that holds a
+    ledger and is named as an item by any ledger or by those records is in conflict: it is told, and a caller that links
+    from ledgers still reads it (so a conflict can only add items), while one that counts moves leaves it out. An agent whose
+    state cannot be read bars nothing and is listed. `read(name)` gives a ledger's text, without following a link."""
+    import agent
     if hand is None:
         import outward
         try:
             hand = outward.progress(ws)[1]
         except outward.Unread:
             hand = {}
+    recorded, damaged = {str(i).casefold() for i in hand}, []
+    for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
+        try:
+            recorded |= {str(u).casefold() for u in agent.holds(ws, f.stem)}
+        except agent.Damaged:
+            damaged.append(f.stem)
     runs = []
     for f in sorted((Path(ws) / 'sessions').glob('*/run-ledger.md')):
         try:
             runs.append(Run(ws, f.parent.name))
         except Refused:
             continue
-    text = read or (lambda name: Run(ws, name).text('run-ledger'))
+    text = read or (lambda name: held_text(ws, ('sessions', name, 'run-ledger.md'))[0] or '')
     named = {r.name: {i.casefold() for i in ledger_of(text(r.name))} for r in runs}
-    recorded = {str(i).casefold() for i in hand}
-    open_ = [r for r in runs if r.name.casefold() not in recorded]
     by_ledger = lambda r: any(r.name.casefold() in named[o.name] for o in runs if o is not r)
-    clean = [r for r in open_ if not by_ledger(r)]
-    barred = recorded | {i for r in clean for i in named[r.name]}
     conflicts = sorted(r.name for r in runs if r.name.casefold() in recorded or by_ledger(r))
-    return [r for r in runs if r.name.casefold() not in barred], conflicts
+    return [r for r in runs if r.name.casefold() not in recorded], conflicts, damaged
+
+
+def held_moves(ws, name):
+    """[(at, item, from, to, note)] of the phase log of run `name`, read without following a link."""
+    text = held_text(ws, ('sessions', name, 'phase-log.md'))[0] or ''
+    return [m.groups() for m in map(MOVE.match, text.splitlines()) if m]
 
 
 class Run:

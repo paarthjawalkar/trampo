@@ -140,6 +140,16 @@ class Line(unittest.TestCase):
         self.assertIn('review: items 1,', self.line())
         self.assertIn('1 phase logs left out', self.line())
 
+    def test_a_phase_log_or_ledger_that_is_a_link_is_not_read(self):
+        self.moves('alpha', TO_RELEASE, run='sprint')
+        outside = Path(self.tmp.name) / 'outside.md'
+        for name in ('phase-log.md', 'run-ledger.md'):
+            real = self.ws / 'sessions' / 'sprint' / name
+            outside.write_text(real.read_text())
+            real.unlink()
+            real.symlink_to(outside)
+        self.assertEqual(self.line(), 'review: none in this window')
+
     def test_the_seed_names_the_columns_the_measure_reads(self):
         header = next(l for l in SEED.read_text().splitlines() if l.startswith('| ') and 'Class' in l)
         for column in ('Item', 'Class', 'Severity', 'Caught by the self review', 'Source'):

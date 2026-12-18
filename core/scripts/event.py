@@ -305,7 +305,7 @@ def qa_verdict(ws, subject):
 
 
 PASS_HEADING = re.compile(r'(?m)^## Pass\b.*$')
-PASS_HEAD = re.compile(r'(?m)^## Pass\b.*\bhead +`?([0-9a-fA-F]{7,64})\b')
+PASS_HEAD = re.compile(r'(?m)^## Pass\b.*?\bhead +`?([0-9a-fA-F]{7,64})\b')
 
 
 def qa_last_pass(text):
@@ -729,11 +729,11 @@ def item_moves(ws):
     left out and counted."""
     import run
     got = {}
-    trusted, conflicts = run.trusted_runs(ws)
+    trusted, conflicts, _ = run.trusted_runs(ws)
     for r in trusted:
         if r.name in conflicts:
             continue
-        for at, item, _, to, _ in r.moves():
+        for at, item, _, to, _ in run.held_moves(ws, r.name):
             got.setdefault(item, []).append((at, to))
     return {i: sorted(m, key=lambda m: m[0]) for i, m in got.items()}, len(conflicts)
 

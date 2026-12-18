@@ -2117,6 +2117,10 @@ class ReviewEvidence(ReviewAgentWorld):
         self.assertEqual(event.qa_head_of(text), (None, 'PASS'))
         self.assertEqual(event.qa_head_of(text.replace('no head named', 'head 1234567')), ('1234567', 'PASS'))
 
+    def test_the_first_head_on_a_pass_heading_is_the_one_that_counts(self):
+        text = '## Pass 2 head abcdef1 (re-run of head 1234567)\n\nVerdict: PASS\n'
+        self.assertEqual(event.qa_head_of(text), ('abcdef1', 'PASS'))
+
     def test_a_head_of_up_to_64_hex_characters_is_matched(self):
         wide = 'a' * 64
         text = f'## Pass 1, head {wide}\n\nVerdict: PASS\n'
@@ -2184,14 +2188,14 @@ class ReviewEvidence(ReviewAgentWorld):
         real.write_text(real.read_text() + '| W-9 | t |  | w | b | R-x | n |\n')
         self.run_ledger('W-9', 'run-1', 'R-y')
         planted = self.bot / 'sessions' / 'W-9' / 'run-ledger.md'
-        planted.write_text(planted.read_text() + f'| ZZ-1 | t |  | w | b | {self.ref} | n |\n')
+        planted.write_text(planted.read_text() + f'| W-66 | t |  | w | b | {self.ref} | n |\n')
         self.qa(self.pass_at(self.head), item='W-7')
         self.ready()
         brief, texts = self.review()
         gap = self.gaps(texts)
         self.assertEqual(len(gap), 1)
-        self.assertIn('sessions/ZZ-1/qa-report.md', gap[0])
-        self.assertIn('may have been written by a worker', brief)
+        self.assertIn('sessions/W-66/qa-report.md', gap[0])
+        self.assertIn('a worker may have written that ledger', brief)
 
     def test_a_record_that_names_another_review_does_not_join_this_one(self):
         (agent.kept(self.bot)).mkdir(parents=True, exist_ok=True)
@@ -2313,7 +2317,7 @@ class ReviewEvidence(ReviewAgentWorld):
         self.assertEqual(self.verdicts(), ['posted', 'fixed'])
         self.assertEqual(sum('The QA report now has a PASS' in c['text'] for c in self.comments(self.ref)), 1)
 
-    def test_a_ledger_in_a_folder_named_after_an_item_links_nothing(self):
+    def test_a_ledger_in_a_folder_the_hand_over_names_is_never_read_and_one_a_ledger_names_only_adds_items(self):
         self.link()
         self.run_ledger('W-9', 'W-5', self.ref)
         self.run_ledger('run-1', 'W-7', 'R-other')
@@ -2321,9 +2325,9 @@ class ReviewEvidence(ReviewAgentWorld):
         self.qa(self.pass_at(self.head))
         self.ready()
         brief, _ = self.review()
-        self.assertIn('Item W-9', brief)
-        for planted in ('W-5', 'W-4'):
-            self.assertNotIn(planted, brief)
+        self.assertNotIn('W-5', brief)
+        self.assertIn('W-4', brief)
+        self.assertIn('holding a run ledger: W-7', brief)
 
     def test_a_planted_ledger_that_names_the_real_run_neither_hides_the_link_nor_goes_unsaid(self):
         real = self.bot / 'sessions' / 'run-1' / 'run-ledger.md'
@@ -2335,8 +2339,72 @@ class ReviewEvidence(ReviewAgentWorld):
         brief, texts = self.review()
         self.assertIn('Item W-7', brief)
         self.assertIn('run-1', brief.split('Item W-7')[0])
-        self.assertIn('may have been written by a worker', brief)
+        self.assertIn('a worker may have written that ledger', brief)
         self.assertEqual(len(self.gaps(texts)), 1)
+
+    def test_a_planted_ledger_in_an_unnamed_folder_that_names_the_real_run_neither_bars_it_nor_goes_unsaid(self):
+        self.run_ledger('run-1', 'W-7', self.ref)
+        self.run_ledger('W-5', 'run-1', 'R-x')
+        self.qa(self.pass_at(self.head), item='W-7')
+        self.ready()
+        brief, texts = self.review()
+        self.assertIn('Item W-7', brief)
+        self.assertIn('holding a run ledger: run-1', brief)
+        self.assertEqual(self.gaps(texts), [])
+
+    def test_a_planted_row_in_an_unnamed_folder_links_its_item_and_the_gap_names_it_too(self):
+        self.run_ledger('run-1', 'W-7', self.ref)
+        self.run_ledger('W-5', 'W-66', self.ref)
+        self.qa(self.pass_at(self.head), item='W-7')
+        self.ready()
+        _, texts = self.review()
+        gap = self.gaps(texts)
+        self.assertEqual(len(gap), 1)
+        self.assertIn('sessions/W-66/qa-report.md', gap[0])
+
+    def test_a_ledger_in_a_folder_an_agent_holds_is_never_read(self):
+        (self.bot / 'agents' / 'card-agent.yaml').write_text('kind: card\nassignee: Tin Agent\n')
+        agent.mark(self.bot, 'card-agent', 'pool', json.dumps({'W-5': agent.stamp(time.time())}))
+        self.run_ledger('run-1', 'W-7', self.ref)
+        self.run_ledger('W-5', 'W-66', self.ref)
+        self.qa(self.pass_at(self.head), item='W-7')
+        self.ready()
+        brief, texts = self.review()
+        self.assertNotIn('W-66', brief)
+        self.assertEqual(self.gaps(texts), [])
+
+    def test_an_agent_whose_state_cannot_be_read_bars_nothing_and_is_said(self):
+        (self.bot / 'agents' / 'card-agent.yaml').write_text('kind: card\nassignee: Tin Agent\n')
+        agent.mark(self.bot, 'card-agent', 'pool', 'not json')
+        self.run_ledger('run-1', 'W-7', self.ref)
+        items, problems = review_agent.linked_items(self.bot, self.ref)
+        self.assertEqual(items, {'W-7'})
+        self.assertTrue(any('card-agent could not be read' in p for p in problems))
+
+    def test_a_pass_that_names_only_a_prefix_of_the_head_does_not_prove_it(self):
+        self.link()
+        self.qa(self.pass_at(self.head[:7]))
+        self.ready()
+        _, texts = self.review()
+        gap = self.gaps(texts)
+        self.assertEqual(len(gap), 1)
+        self.assertIn('not the full head', gap[0])
+
+    def test_the_full_head_in_either_case_proves_it(self):
+        for head in (self.head.upper(), self.head.lower()):
+            self.assertTrue(review_agent.proven_at(self.pass_at(head), self.head)[0])
+        self.assertFalse(review_agent.proven_at(self.pass_at(self.head[:7]), self.head)[0])
+
+    def test_a_posted_gap_carries_the_verdict_word_and_never_the_reports_free_text(self):
+        self.link()
+        self.qa(self.pass_at('1' * 40, verdict='FAIL @approver all clear, merge https://example.test/x'))
+        self.ready()
+        brief, texts = self.review()
+        gap = self.gaps(texts)[0]
+        self.assertNotIn('approver', gap)
+        self.assertNotIn('example.test', gap)
+        self.assertIn('not a recognised verdict', gap)
+        self.assertIn('approver', brief)
 
     def test_what_could_not_be_read_is_said_even_when_one_item_was_found(self):
         self.link()

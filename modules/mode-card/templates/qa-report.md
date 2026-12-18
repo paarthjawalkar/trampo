@@ -1,10 +1,10 @@
 # QA report: <card>
 
-<Written by the QA helper, never by the implementer. One section per pass, appended; earlier passes stay. Each pass ends
+<Written by the QA helper, never by the implementer. One section per pass, appended; earlier passes stay. The head is the commit's full hash as `git rev-parse HEAD` prints it: a shorter prefix proves nothing to the review agent. Each pass ends
 with its verdict line, exactly as below: at the start of a line, one of the three words, nothing after it. The last
 verdict line in this file is the card's QA verdict, and the card closes as done only when it is PASS.>
 
-## Pass <n>, <time UTC>, base <commit> head <commit>
+## Pass <n>, <time UTC>, base <commit> head <full commit hash>
 
 | Criterion | What was done | What was seen | Result |
 | --- | --- | --- | --- |

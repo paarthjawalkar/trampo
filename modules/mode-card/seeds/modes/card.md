@@ -188,7 +188,7 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
   `qa-report.md`), and each pass ends with exactly one verdict line, at the start of a line and with nothing after
   the word: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. Tell the helper to write that line as its
   last line. The last verdict line in the file is the card's QA verdict.
-- A push needs a pass for its head: the pass heading names the commit it checked, and a push of any other commit has no proof (`hooks: push-proof` logs it, or refuses it when set to `block`).
+- A push needs a pass for its head: the pass heading names the commit it checked by its full hash (`git rev-parse HEAD`), and a push of any other commit has no proof (`hooks: push-proof` logs it, or refuses it when set to `block`).
 - Three verdicts: **PASS** with evidence; **FAIL**, which goes back to the implementer; **CANNOT-VERIFY**, which means
   the runbook was not enough: update the runbook, then run again. Never proceed past it.
 - **A card closes as done only on a last verdict of PASS.** The close command reads that one line and refuses a done

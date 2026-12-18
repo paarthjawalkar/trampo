@@ -185,3 +185,19 @@ def read_held(fd, entry, cap):
             return b'', 'has more than one name (a hard link)'
         raw = held.read(cap + 1)
     return (b'', f'is larger than {cap} bytes') if len(raw) > cap else (raw, None)
+
+
+def held_text(ws, parts, cap=8 * 1024 * 1024):
+    """(the text of the file under the workspace at `parts`, None), or (None, why it was not read). A worker can write
+    sessions/, so no link on the way is followed."""
+    if not os.path.lexists(Path(ws).joinpath(*parts)):
+        return None, 'not there'
+    try:
+        fd = walked(os.path.realpath(ws), parts[:-1])
+    except OSError:
+        return None, 'behind a link'
+    try:
+        raw, why = read_held(fd, parts[-1], cap)
+    finally:
+        os.close(fd)
+    return (None, why) if why else (raw.decode('utf-8', errors='replace'), None)

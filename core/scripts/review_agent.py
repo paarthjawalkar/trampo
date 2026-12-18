@@ -42,7 +42,7 @@ from agent import (DAY, NOT_A_PASS, answered, begin, candidate, day_ledger, find
 from common import load_events, same
 from run import slot_rows
 from slot import diff_text
-from untrusted import DATA, read_held, shown, state_note, walked
+from untrusted import DATA, held_text as untrusted_held_text, read_held, shown, state_note, walked
 
 KIND = 'review'
 FIELDS = '''assignee: {name}
@@ -146,10 +146,13 @@ def linked_items(ws, ref):
             read[name] = held_text(ws, ('sessions', name, 'run-ledger.md'))
         return read[name][0] or ''
 
-    trusted, conflicts = run.trusted_runs(ws, held, ledger)
+    trusted, conflicts, damaged = run.trusted_runs(ws, held, ledger)
+    if damaged:
+        problems.append(f"the state of {', '.join(shown(d, 60) for d in damaged)} could not be read, so the folders it holds "
+                        'are not set aside')
     if conflicts:
-        problems.append(f"{', '.join(shown(c, 60) for c in conflicts)} holds a run ledger and is also named as an item, so "
-                        'that ledger may have been written by a worker')
+        problems.append(f"named as an item and holding a run ledger: {', '.join(shown(c, 60) for c in conflicts)}; a worker may "
+                        'have written that ledger')
     for r in trusted:
         if read[r.name][0] is None:
             problems.append(f'the run ledger of {shown(r.name, 60)} could not be read ({read[r.name][1]})')
@@ -182,19 +185,7 @@ def unchecked_why(head):
 
 
 def held_text(ws, parts, cap=REPORT_MAX):
-    """(the text of the file under the workspace at `parts`, None), or (None, why it was not read). A worker can write
-    sessions/, so no link on the way is followed."""
-    if not os.path.lexists(Path(ws).joinpath(*parts)):
-        return None, 'not there'
-    try:
-        fd = walked(os.path.realpath(ws), parts[:-1])
-    except OSError:
-        return None, 'behind a link'
-    try:
-        raw, why = read_held(fd, parts[-1], cap)
-    finally:
-        os.close(fd)
-    return (None, why) if why else (raw.decode('utf-8', errors='replace'), None)
+    return untrusted_held_text(ws, parts, cap)
 
 
 def cut(text, limit):
@@ -211,7 +202,14 @@ def fenced(label, body):
 def proven_at(text, head):
     """(whether the last QA pass is a PASS whose heading names `head`, the head that pass names, its verdict line)."""
     seen, line = event.qa_head_of(text or '')
-    return bool(line == 'PASS' and seen and str(head).lower().startswith(seen)), seen, line
+    return bool(line == 'PASS' and seen and seen == str(head).lower()), seen, line
+
+
+def verdict_word(line):
+    """The verdict word a QA report's Verdict line carries, from the template's fixed list, else None: free text in the line
+    is never repeated in a comment."""
+    line = (line or '').strip()
+    return line if line in ('PASS', 'FAIL', 'CANNOT-VERIFY') else 'SKIPPED' if line.startswith('SKIPPED') else None
 
 
 def qa_section(ws, item, head):
@@ -300,9 +298,11 @@ def unproved(ws, items, head):
         text, why = held_text(ws, ('sessions', item, 'qa-report.md'))
         ok, seen, line = proven_at(text, head)
         if not ok:
+            said = 'not written' if line is None else verdict_word(line) or 'not a recognised verdict'
+            short = seen and len(seen) < len(head) and head.lower().startswith(seen)
             out.append((item, f'The report {rel} is {why}.' if text is None else
-                        f'The last QA pass in {rel} names {seen[:7] if seen else "no head"} and its verdict is '
-                        f'{shown(line, 80) if line else "not written"}.'))
+                        f'The last QA pass in {rel} names {seen[:7] if seen else "no head"}'
+                        f'{", which is not the full head" if short else ""} and its verdict line is {said}.'))
     return out
 
 
