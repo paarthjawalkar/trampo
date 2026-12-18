@@ -338,13 +338,15 @@ class Seeds(Case):
     def test_the_comment_rule_says_where_a_system_fact_goes_instead(self):
         text = self.flat('seeds/memory/review/standards.md')
         for words in ('runbooks/systems/<system>.md', 'sessions/<item>/runbooks/<system>.md', 'measured limit',
+                      'close-out item 6', 'with no `runbooks/` folder, kept under the close-out',
                       'the mode or the runbook flow', 'one line', 'may name the runbook section'):
             self.assertIn(words, text)
         root = HERE.parent.parent
         for rel in ('modules/mode-card/seeds/modes/card.md', 'modules/mode-run/templates/brief.md'):
             steps = ' '.join((root / rel).read_text().split())
             self.assertIn('every added comment against `std-01`', steps, rel)
-            self.assertIn('moves to the staged runbook', steps, rel)
+            self.assertIn('close-out item 6', steps, rel)
+            self.assertIn('deleted or cut to one line of why', steps, rel)
         self.assertIn('Facts about how the system behaves go in `docs/`', ' '.join((root / 'AGENTS.md').read_text().split()))
 
     def test_the_starter_standards_each_carry_an_id_and_a_severity_on_the_review_scale(self):
