@@ -52,8 +52,8 @@ class Guide(unittest.TestCase):
 
     def test_the_guide_has_no_em_or_en_dash(self):
         text = GUIDE.read_text(encoding='utf-8')
-        self.assertNotIn('—', text)
-        self.assertNotIn('–', text)
+        self.assertNotIn('\u2014', text)
+        self.assertNotIn('\u2013', text)
 
 
 class Roadmap(unittest.TestCase):
