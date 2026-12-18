@@ -176,7 +176,7 @@ def replay(ws, name, now, current=False):
             why = f'the cost of the replay of {shown(review, 40)} could not be priced, so it stopped rather than run uncapped'
             break
         spent = round(spent + cost, 4)
-    outcome = 'done' if len(ran) == sum(map(len, held.values())) else 'stopped'
+    outcome = 'done' if len(ran) == sum(map(len, held.values())) else 'parked'
     agent.mark(ws, name, f'replay-{run}', json.dumps({'run': run, 'held_out': str(Path(ws) / HELDOUT), 'replays': ran}, indent=1))
     event.write_replay(ws, agent.day_ledger(ws, name, 'review', now), run, 'current' if current else 'changed', fp,
                        [f"{r['review']}@{r['head']}" for r in ran], {'cost': spent, 'cap': cap}, outcome, why or 'every change replayed')

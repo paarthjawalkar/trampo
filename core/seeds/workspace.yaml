@@ -114,6 +114,11 @@ owner_validation: on
 # prices:
 #   model-name: 0 0 0 0 0
 
+# The most one replay of the review agent's held-out set may spend, in dollars at the prices above. A replay is how a change
+# to the reviewer is judged before it lands (docs/agents.md, the review agent). With no cap here, or no prices, a replay never
+# starts; no value is shipped.
+# replay_cost_cap: 0
+
 # Words that give a change the review agent's security pass, added to the shipped ones per area (sign-in and sessions,
 # access checks, money, personal data, input handling) or under an area of the team's own. A word marks a change where a
 # changed path or line holds it at a word's start; under dependency manifests an entry is a file name, globs allowed.

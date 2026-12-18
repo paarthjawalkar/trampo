@@ -108,7 +108,7 @@ class Replays(Judged):
         self.assertEqual(self.logged(), [f'{self.changes[0]} {self.heads[0]}', f'{self.changes[0]} {self.heads[2]}'])
         (rec,) = self.records()
         self.assertEqual(rec['refs'], [f'{self.changes[0]}@{self.heads[0]}', f'{self.changes[0]}@{self.heads[2]}'])
-        self.assertEqual((rec['usage']['cost'], rec['usage']['cap'], rec['outcome']), (2.0, 2.0, 'stopped'))
+        self.assertEqual((rec['usage']['cost'], rec['usage']['cap'], rec['outcome']), (2.0, 2.0, 'parked'))
         self.assertIn('cost cap', rec['note'])
 
     def test_a_replay_that_ran_every_change_is_recorded_as_done_with_its_spend(self):
@@ -134,7 +134,7 @@ class Replays(Judged):
         self.replay()
         self.assertEqual(len(self.logged()), 1)
         (rec,) = self.records()
-        self.assertEqual(rec['outcome'], 'stopped')
+        self.assertEqual(rec['outcome'], 'parked')
         self.assertIn('priced', rec['note'])
 
     def test_no_replay_event_is_written_by_hand(self):

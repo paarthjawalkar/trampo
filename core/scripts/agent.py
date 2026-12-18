@@ -7,6 +7,8 @@
                                   one tick of the card agent, agents monitor, release monitor or review agent NAME
   agent.py --ws W reviewed NAME REVIEW --findings FILE --diff FILE
   agent.py --ws W not-reviewed NAME REVIEW WHY   a review worker's last word (review_agent.py)
+  agent.py --ws W freeze|replay|judge NAME [--current]
+                                  judge a change to the reviewer before it lands (review_judge.py): a person's verbs, never a worker's
   agent.py --ws W monitor|release NAME --dry-run
                                   a trial tick: prints what it would tell; posts, shares and remembers nothing
   agent.py --ws W handover NAME ITEM  a card worker's last word: its commit, proof or question are files in sessions/ITEM/,
@@ -27,6 +29,7 @@ agents/NAME.yaml:
   interval: minutes between ticks (default 15)
   launch: a program in the workspace that starts one worker for a unit (args: UNIT), run by the tick
   review_minutes / intake_hours / max_comments: (review) see review_agent.py
+  replay / replay_minutes / judges / judge_minutes: (review) the programs that replay the held-out set and grade it, see review_judge.py
   watches: (monitor) one agent name per line
   stuck_hours / dirty_hours: (monitor) limits, default 8 and 1
   claim_hours: (monitor) a claim taken this many hours before its holder's last tick is told to a person once (default 8)
