@@ -219,6 +219,25 @@ class Round2(Case):
     def test_the_touches_field_keeps_none_as_its_value(self):
         self.assertEqual([], self.gaps(record('none')))
 
+    def test_money_and_personal_data_are_known_answers_that_need_no_misuse_table(self):
+        for word in ('money', 'personal-data', 'money, personal-data'):
+            self.assertEqual([], self.gaps(record(word)), word)
+
+    def test_a_security_surface_beside_money_still_needs_its_table(self):
+        self.assertEqual(['misuse'], self.gaps(record('money, gate')))
+
+    def test_the_proof_reason_names_the_touched_word_or_the_bug(self):
+        for word in ('money', 'personal-data', 'gate'):
+            self.put(record(word, misuse=[REFUSAL]))
+            self.assertEqual(f'Touches: {word}', card_check.mutation_reason(self.ws, 'X-1'), word)
+        self.put(record('none'))
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+        self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | Bug |'))
+        self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'))
+        self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | <bug, or task> |'))
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-9'))
+
     def test_an_expected_size_is_one_plain_integer_of_at_least_one(self):
         for size, kinds in (('120', []), ('120 lines', []), ('1 line', []), ('200', []), ('1,200', ['oversize']), ('1,200 lines', ['oversize']),
                             ('1.5k', ['no-size']), ('10 (maybe 900)', ['no-size']), ('0', ['no-size']), ('1,20', ['no-size']),
