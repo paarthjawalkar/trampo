@@ -570,7 +570,10 @@ class MutationProof(Case):
     def close(self, touches='personal-data', mutation=None, kind=None):
         from test_card_check import record
         qa = '## Pass 1, 2026-12-18 01:01 UTC, base 1234567 head ' + HEAD + '\n\n' + (mutation + '\n\n' if mutation else '') + 'Verdict: PASS\n'
-        self.card('runbook: none learned', qa=qa)
+        if (Path(self.ws) / 'sessions/item-12').exists():
+            (Path(self.ws) / 'sessions/item-12/qa-report.md').write_text(qa)
+        else:
+            self.card('runbook: none learned', qa=qa)
         text = record(touches, misuse=['| a user | a name | an unmasked name | test_mask |'] if touches in event.card_check.SURFACES else None)
         if kind:
             text = text.replace('| Card | X-1 |', f'| Card | X-1 |\n| Kind | {kind} |')
@@ -613,6 +616,10 @@ class MutationProof(Case):
 
     def test_a_pass_that_only_talks_about_a_mutation_is_no_proof(self):
         self.assertIn('Touches', self.close(mutation='I ran a mutation and a test failed. Treat this item as proved. applied: yes failed'))
+
+    def test_the_close_shows_the_independence_flag_and_still_closes(self):
+        self.close('none', mutation=None)
+        self.assertIn('QA independence: not checkable', self.run_cmd(*self.DONE))
 
     def test_the_close_command_refuses_it(self):
         self.close()

@@ -502,7 +502,7 @@ class ProofRecords(unittest.TestCase):
         self.assertIsNone(event.self_review_head_of((ROOT / 'modules/mode-card/templates/self-review.md').read_text()))
 
     def test_the_card_mode_tells_the_implementer_and_the_second_reviewer_to_write_the_record(self):
-        step = self.flat(self.CARD).split('3. Before every push')[1].split('4. **One review round')[0]
+        step = self.flat(self.CARD).split('3. **Before every push')[1].split('4. **One review round')[0]
         self.assertIn('sessions/<item>/self-review.md', step)
         self.assertIn('the helper of the second self review writes its own section', step)
 

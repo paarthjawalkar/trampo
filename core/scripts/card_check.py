@@ -16,6 +16,7 @@ from untrusted import DATA, shown
 MAX_GAPS = 3
 MIN_CRITERIA, MAX_CRITERIA, MAX_SIZE = 3, 5, 200
 SURFACES = ('gate', 'approval', 'sandbox', 'path-check', 'untrusted-input')
+PROVED = ('money', 'personal-data')
 CARD = re.compile(r'[\w#][\w.#:-]*')
 CELL = re.compile(r'(?<!\\)\|')
 CLOSED_COMMENT = re.compile(r'<!--.*?-->')
@@ -121,16 +122,40 @@ def table(rows, heading, columns):
     return [{c: cell(r[head.index(c.lower())]) if head.index(c.lower()) < len(r) else '' for c in columns} for r in rows[1:]]
 
 
-def touches(secs):
-    """True when any Touches row names a surface, False when they all say none, None when there is none or a word is unknown."""
+def touch_words(secs):
+    """Every word of the Touches rows, lower case, or None when there is no Touches row."""
     words, seen = [], False
     for row in secs[''][1:]:
         if row and row[0].lower() == 'touches':
             seen = True
             words += [w for w in re.split(r'[\s,;]+', ' '.join(row[1:]).strip().lower()) if w] or ['?']
-    if not seen or any(w not in SURFACES and w != 'none' for w in words):
+    return words if seen else None
+
+
+def touches(secs):
+    """True when any Touches row names a surface, False when they all say none, money or personal-data, None when there is none
+    or a word is unknown. Money and personal data need no misuse table."""
+    words = touch_words(secs)
+    if words is None or any(w not in SURFACES + PROVED and w != 'none' for w in words):
         return None
     return any(w in SURFACES for w in words)
+
+
+def mutation_reason(ws, card):
+    """`Touches: <word>` for the first Touches word that is money, personal-data or a security surface, `bug item` when a
+    `Kind` row says bug, else None, also when the record cannot be read."""
+    try:
+        rel = f'sessions/{card}/session.md'
+        if not CARD.fullmatch(str(card)) or common.path_problem(ws, rel):
+            return None
+        secs, _ = sections((Path(ws) / rel).read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError):
+        return None
+    for word in touch_words(secs) or []:
+        if word in SURFACES + PROVED:
+            return f'Touches: {word}'
+    kinds = [' '.join(row[1:]).strip().lower() for row in secs[''][1:] if row and row[0].lower() == 'kind']
+    return 'bug item' if 'bug' in kinds else None
 
 
 def gaps_of(text):
@@ -176,8 +201,8 @@ def gaps_of(text):
             gap('no-test', f'Requirement-to-test map, requirement "{q(req, 40)}"', f'Which test proves requirement "{q(req)}"?')
     needs = touches(secs)
     if needs is None:
-        gap('touches-unknown', 'Field table, row Touches', 'Does the item touch a gate, approval, sandbox, path check or untrusted '
-            f'input? Set the Touches field to none, or to those it touches ({", ".join(SURFACES)}).')
+        gap('touches-unknown', 'Field table, row Touches', 'Does the item touch a gate, approval, sandbox, path check, untrusted input, money or personal data? '
+            f'Set the Touches field to none, or to those it touches ({", ".join(SURFACES)}, {", ".join(PROVED)}).')
     elif needs:
         misuse = secs.get('misuse table')
         rows = table(misuse, 'Misuse table', ['Who', 'Input they control', 'What the code must refuse', 'Test']) if misuse else []

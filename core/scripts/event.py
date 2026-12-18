@@ -32,6 +32,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import card_check
 import common
 import severity
 from common import append, config, identity, load_events, path_problem, session_events, state_dir, stats_lines, storage_of
@@ -333,6 +334,98 @@ def qa_head(ws, subject):
     return qa_head_of(report.read_text(encoding='utf-8', errors='replace')) if report.is_file() else (None, None)
 
 
+HEAD_IN = re.compile(r'\bhead +`?([0-9a-fA-F]{7,64})\b')
+SELF_HEADING = re.compile(r'(?m)^## Self review\b.*$')
+SELF_STATUS = re.compile(r'(?m)^Self review: *(ran|not run\b.*)$')
+READ_LINE = re.compile(r'(?m)^Read:(.*)$')
+BULLET = re.compile(r'[ \t]*[-*] +(.*)$')
+MUTATION = re.compile(r'(?mi)^Mutation: *([^|\n]+?) *\| *([^|\n]+?) *\| *applied: *(yes|no) *\| *([^|\n]+?) *\| *(\w[\w-]*) *$')
+
+
+def read_files(section):
+    """The files a self review section names after `Read:`, on that line or as the bullets under it."""
+    found = READ_LINE.search(section)
+    if not found:
+        return []
+    items, rest = [found[1]], section[found.end():].split('\n')[1:]
+    for line in rest:
+        bullet = BULLET.fullmatch(line)
+        if not bullet:
+            break
+        items.append(bullet[1])
+    return [f for f in (card_check.cell(i) for i in re.split(r'[,;]|\n', ' , '.join(items))) if f]
+
+
+def self_review_head_of(text):
+    """The head of the last section of a self review record that ran: its last `Self review:` line says `ran` and its
+    `Read:` names at least one file. A section that read no file is not run whatever it says. Only line starts count."""
+    heads = list(SELF_HEADING.finditer(text))
+    out = None
+    for i, m in enumerate(heads):
+        body = text[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+        head, status = HEAD_IN.search(m.group(0)), SELF_STATUS.findall(body)
+        if head and status and status[-1] == 'ran' and read_files(body):
+            out = head[1].lower()
+    return out
+
+
+def self_review_head(ws, subject):
+    """self_review_head_of the subject's self review record, or None when it has none."""
+    f = Path(ws) / f'sessions/{subject}/self-review.md'
+    return self_review_head_of(f.read_text(encoding='utf-8', errors='replace')) if f.is_file() else None
+
+
+def qa_writes(ws, card):
+    return state_dir(ws) / ('qa-writes.' + re.sub(r'[^\w.-]', '', str(card)))
+
+
+def qa_write(ws, card, agent, session):
+    """Record one write of a card's QA report from the hook that saw it. A call made inside a helper carries an agent id
+    (`agent_id` in the runtime's hook input); the session's own call carries none. Pi gives no such field, so its writes
+    are `unknown`."""
+    by = 'helper' if agent else 'unknown' if os.environ.get('PI_SESSION_FILE') else 'self'
+    f = qa_writes(ws, card)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with f.open('a', encoding='utf-8') as fh:
+        fh.write(json.dumps({'by': by, 'agent': str(agent or '')[:80], 'session': str(session or '')[:80], 't': stamp()}) + '\n')
+
+
+def qa_independence(ws, card):
+    """'self' when any recorded write of the QA report was the implementer's own call, 'helper' when every one that was
+    seen came from a helper's, 'unchecked' when none was seen or the runtime cannot say."""
+    try:
+        rows = [json.loads(l) for l in qa_writes(ws, card).read_text(encoding='utf-8').splitlines() if l.strip()]
+    except (OSError, ValueError):
+        rows = []
+    by = {r.get('by') for r in rows if isinstance(r, dict)}
+    return 'self' if 'self' in by else 'helper' if 'helper' in by else 'unchecked'
+
+
+def qa_flag(ws, card):
+    """The line for the push log and the close when the QA report's independence is not shown, or None."""
+    if not (Path(ws) / f'sessions/{card}/qa-report.md').is_file():
+        return None
+    how = qa_independence(ws, card)
+    if how == 'self':
+        return 'QA independence: the QA report was written by the implementer\'s own calls, not a helper\'s. Independence is not shown.'
+    if how == 'unchecked':
+        return ('QA independence: not checkable. No write of the QA report by a helper was seen, so the pass\'s own '
+                '"Written by:" line is the only record of who wrote it.')
+    return None
+
+
+def mutation_gap(ws, card):
+    """The reason (`Touches: money`, `bug item`) when the card needs a mutation proof and the last QA pass has none, else None.
+    A proof is one `Mutation:` line of that pass with `applied: yes` and a result of `failed`."""
+    reason = card_check.mutation_reason(ws, card)
+    if not reason:
+        return None
+    report = Path(ws) / f'sessions/{card}/qa-report.md'
+    body = qa_last_pass(report.read_text(encoding='utf-8', errors='replace'))[0] if report.is_file() else None
+    proved = any(m[3].lower() == 'yes' and m[5].lower() == 'failed' for m in MUTATION.finditer(body or ''))
+    return None if proved else reason
+
+
 def approvals_of(ws, gate, key):
     """Every approver's yes to `gate` naming `key` on record, oldest first. Only the gate hook writes approve lines, so
     this is the same trust as any other approval."""
@@ -384,7 +477,13 @@ def qa_problem(ws, subject):
     if not there:
         return (f'{rel} is missing, and a card closes as done only on a QA verdict of PASS. Have an independent helper check '
                 f'the card against its criteria and append its pass to that file, ending with the line "Verdict: PASS". {park}')
-    if last == 'PASS' or (last == 'SKIPPED' and skip_approved(ws, subject)):
+    if last == 'PASS':
+        gap = mutation_gap(ws, subject)
+        return None if not gap else (
+            f'{subject} is a {gap} item, and a PASS on it counts only with a mutation line in its pass in {rel}: '
+            '"Mutation: <file> | <what was removed> | applied: yes | <test> | failed", a test that failed with the guarded '
+            'behaviour removed. A mutation that did not apply, or that no test failed on, is no proof')
+    if last == 'SKIPPED' and skip_approved(ws, subject):
         return None
     if last == 'SKIPPED':
         return (f'QA for {subject} was recorded as skipped ("Verdict: SKIPPED: <reason>") in {rel}, and no approver\'s yes to closing it that way is on '
@@ -601,7 +700,8 @@ def close_session(ws, a):
     emit(ws, emit_args(sid=sid, kind=kind, ev='end', outcome=a.outcome, goal_met=a.goal_met, fp=a.fp, prior=a.prior, note=a.note))
     active_file(ws, a.session).unlink(missing_ok=True)
     promoted, refused = promote_runbooks(ws, subject) if card_done else ([], [])
-    said = [f'promoted {p}' for p in promoted] + [f'not promoted: {r}' for r in refused] + ([warn] if warn else [])
+    flag = qa_flag(ws, subject) if card_done else None
+    said = [f'promoted {p}' for p in promoted] + [f'not promoted: {r}' for r in refused] + ([warn] if warn else []) + ([flag] if flag else [])
     return f'closed {sid} ({a.outcome}).{tags}' + ''.join(f'\n{s}' for s in said)
 
 

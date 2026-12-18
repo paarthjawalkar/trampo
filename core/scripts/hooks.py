@@ -20,6 +20,7 @@ from urllib.parse import unquote, urlsplit
 
 import approval
 import common
+import event
 import pushcheck
 import shellread
 import slot
@@ -1181,7 +1182,7 @@ def push_check(ws, data, cmd, cwd):
         if subject and re.search(r'(?<![\w-])push(?![\w-])', cmd or ''):
             mode = common.hook_mode(ws, 'push-proof', 'log')
             refused = pushcheck.run(ws, subject, cmd, cwd, mode=mode)
-            return refused[0] if refused else None
+            return ' '.join(refused) if refused else None
     except Exception as e:
         common.hook_log(ws, {'hook': 'push-check', 'error': type(e).__name__})
 
@@ -1214,6 +1215,10 @@ def gate_why(data):
         return worker_reach_why(None, data, path) or unreadable or runtime()
     filed(ws, data.get('session_id'))
     gated(ws, data.get('session_id'))
+    try:
+        qa_written(ws, data, tool, cmd, path)
+    except Exception as e:
+        common.hook_log(ws, {'hook': 'qa-write', 'error': type(e).__name__})
     reach = worker_reach_why(ws, data, path)
     if reach:
         return reach
@@ -1318,6 +1323,20 @@ def changed(ws, *paths):
     # the first record of a file changed but not staged opens with a space, and the output arrives stripped
     recs = [rec if rec[2:3] == ' ' else ' ' + rec for rec in out.split('\0') if rec]
     return [rec[3:] for rec in recs if len(rec) > 3 and not rec.startswith('R')]
+
+
+QA_REPORT = re.compile(r'sessions/([\w.#:-]+)/qa-report\.md')
+
+
+def qa_written(ws, data, tool, cmd, path):
+    """Record who writes a card's QA report: a call inside a helper carries `agent_id`, the session's own call does not."""
+    if path and tool in WRITERS:
+        found = QA_REPORT.fullmatch(_workspace_rel(path, ws, str(ws).rstrip('/') + '/') or '')
+    else:
+        found = cmd and QA_REPORT.search(cmd)
+        found = found if found and shellread.shell_write(cmd, [found.group(0)], by_target=True) else None
+    if found:
+        event.qa_write(ws, found.group(1), data.get('agent_id'), data.get('session_id'))
 
 
 def filed(ws, session):

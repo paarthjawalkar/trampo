@@ -187,6 +187,7 @@ class Proof(Case):
         self.commit('app/a.py', 'y = 2\n')
         self.passed(self.head())
         sha = self.commit('app/a.py', 'z = 3\n')
+        self.reviewed(self.head())
         why = self.push()
         self.assertIn(f'No passing check at {sha}. Run QA on this head, or record a skip and get an approver\'s yes.', why)
         self.assertIn(f'Refused feature at {sha}: no passing check at {sha}.', self.log())
@@ -212,11 +213,11 @@ class Proof(Case):
 
     def test_an_approved_skip_goes_ahead_and_is_logged(self):
         self.mode()
+        sha = self.commit('app/a.py', 'y = 2\n')
         self.report('## Pass 1, 2026-12-16 01:01 UTC, base abc1234 head abc1234', '',
                     'Verdict: SKIPPED: no way to check it now, runs only on the test site')
         sid = common.active(self.ws, 'c1')[0]
         common.append(self.ws, sid, {'ev': 'approve', 'gate': event.SKIP_GATE, 'by': 'Robin Vale', 'via': 'typed', 'key': 'refund-letter'})
-        sha = self.commit('app/a.py', 'y = 2\n')
         self.assertIsNone(self.push())
         self.assertIn(f'Pushed feature at {sha} on an approved skip: no way to check it now, runs only on the test site.', self.log())
 
