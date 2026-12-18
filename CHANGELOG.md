@@ -13,6 +13,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Changed
 - The seeded review standard `std-01` says that a fact about the running system leaves the code for the system's runbook, by the route the mode in use records runbook facts, or for the work's own record where there is no `runbooks/` folder. In card mode and the run brief that route is close-out item 6: staged in `sessions/<item>/runbooks/<system>.md`, then promoted. A fact about the process goes in the mode or the runbook flow. A kept comment is one line of why and may name the runbook section. The card mode's self review and the run brief check every added comment against it. The run brief is read from the plugin, so it applies on upgrade. `memory/review/standards.md` and `modes/card.md` are the team's copies, made at setup: a workspace set up before this copies the new `std-01` text and the card mode's step 3 sentence from the seeds by hand.
 
+### Fixed
+- The ready-for-release review check no longer passes on zero open findings alone. It passes only when a review agent has finished its review at exactly the head being released and the code host shows no open finding; otherwise it fails with "no review finished at <head>" and the item is raised to Amber for a person to sign. The controller's confirm reads the same rule. A team with no review agent, or whose only review is an approval on the code host (approvals carry no head), now gets Amber instead of Green. Before, an item nobody had reviewed at its head could go out unattended.
+
 ## [0.9.3] - 2026-12-18
 
 ### Fixed

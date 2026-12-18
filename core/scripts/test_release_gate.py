@@ -343,9 +343,15 @@ class Evidence(unittest.TestCase):
     def write(self, head=None):
         return release_gate.evidence(self.ws, 'W-1', head or self.head, self.ref)
 
+    def reviewed(self, head=None, state='reviewed'):
+        (self.ws / 'agents').mkdir(exist_ok=True)
+        (self.ws / 'agents' / 'review-agent.yaml').write_text('kind: review\nassignee: Tin Agent\n')
+        agent.mark(self.ws, 'review-agent', 'reviews', json.dumps({self.ref: {'ref': self.ref, 'state': state, 'head': head or self.head}}))
+
     def passes(self):
         run.slot_rows(self.ws, 'code-host', 'sim-check', self.ref, 'ci', 'passed')
         self.prove()
+        self.reviewed()
 
     def test_three_passing_checks_are_written_beside_the_head_they_were_read_at(self):
         self.passes()
@@ -386,6 +392,35 @@ class Evidence(unittest.TestCase):
         run.slot_rows(self.ws, 'code-host', 'comment', self.ref, str(f))
         run.slot_rows(self.ws, 'code-host', 'resolve', self.ref, 'F1')
         self.assertTrue(self.write()['review']['pass'])
+
+    def test_zero_open_findings_without_a_review_at_the_head_fails_the_review_check(self):
+        self.passes()
+        agent.mark(self.ws, 'review-agent', 'reviews', '{}')
+        review = self.write()['review']
+        self.assertFalse(review['pass'])
+        self.assertIn(f'no review finished at {self.head[:7]}', review['why'])
+
+    def test_a_review_finished_at_an_earlier_head_does_not_cover_this_one(self):
+        self.passes()
+        self.reviewed(head='d' * 40)
+        self.assertFalse(self.write()['review']['pass'])
+
+    def test_a_review_still_working_or_not_reviewed_is_not_a_review(self):
+        self.passes()
+        for state in ('working', 'not-reviewed'):
+            self.reviewed(state=state)
+            self.assertFalse(self.write()['review']['pass'], state)
+
+    def test_an_approval_alone_is_not_a_review_at_the_head(self):
+        self.passes()
+        agent.mark(self.ws, 'review-agent', 'reviews', '{}')
+        run.slot_rows(self.ws, 'code-host', 'sim-approve', self.ref, 'Ari Penn')
+        self.assertFalse(self.write()['review']['pass'])
+
+    def test_a_team_with_no_review_agent_fails_the_review_check(self):
+        self.passes()
+        (self.ws / 'agents' / 'review-agent.yaml').unlink()
+        self.assertFalse(self.write()['review']['pass'])
 
     def test_a_review_whose_head_moved_fails_tests_and_review_at_the_commit_asked_about(self):
         self.passes()
