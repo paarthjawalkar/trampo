@@ -3,7 +3,9 @@
 its cost cap, and a change kept only when it beats the noise of two runs on both judges."""
 import contextlib
 import io
+import json
 import os
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -12,6 +14,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import agent  # noqa: E402
+import approval  # noqa: E402
+import common  # noqa: E402
 import event  # noqa: E402
 import review_agent  # noqa: E402
 import review_judge  # noqa: E402
@@ -31,6 +35,112 @@ class Judged(ReviewAgentWorld):
             if label:
                 event.write_finding(self.bot, f'{subject}-run', label, **args)
         return ref
+
+
+class Replays(Judged):
+    def setUp(self):
+        super().setUp()
+        self.heads = ['abc1234', 'def5678', '0123abc', '4567def']
+        rows = ''.join(f'| {ref} | {head} | F0 | correctness | fixed |\n' for ref, head in zip(self.changes * 2, self.heads))
+        (self.bot / review_judge.HELDOUT).parent.mkdir(parents=True, exist_ok=True)
+        (self.bot / review_judge.HELDOUT).write_text('| change | head | finding | category | label |\n| --- | --- | --- | --- | --- |\n' + rows)
+        (self.bot / 'agents').mkdir(exist_ok=True)
+        replay = self.bot / 'agents/replay-review.sh'
+        replay.write_text('#!/bin/sh\n[ "$1" = -- ] && shift\nmkdir -p "$TRAMPO_REPLAYS"\n'
+                          'echo "$1 $TRAMPO_REPLAY_HEAD" >> "$TRAMPO_REPLAYS/log"\n'
+                          'echo "{\\"run\\": \\"$TRAMPO_REPLAY_RUN\\"}" > "$TRAMPO_REPLAYS/$TRAMPO_REPLAY_RUN-$1-$TRAMPO_REPLAY_HEAD.json"\n'
+                          'echo "$TRAMPO_REPLAYS/$TRAMPO_REPLAY_RUN-$1-$TRAMPO_REPLAY_HEAD.json"\necho "session-$1"\n')
+        replay.chmod(0o755)
+        self.replays = Path(self.tmp.name) / 'replays'
+        os.environ['TRAMPO_REPLAYS'] = str(self.replays)
+        self.addCleanup(os.environ.pop, 'TRAMPO_REPLAYS')
+        self.define()
+        self.cap, self.price = 10.0, 1.0
+        self.patch(mock.patch.object(approval, 'approved_config', lambda ws: {'replay_cost_cap': self.cap, 'prices': {'m': '1 1 1 1'}}
+                                     if self.cap else {'prices': {'m': '1 1 1 1'}}))
+        self.patch(mock.patch.object(review_judge, 'session_cost', lambda ws, session: self.price))
+
+    def patch(self, p):
+        p.start()
+        self.addCleanup(p.stop)
+
+    def define(self, extra=''):
+        cfg = self.bot / 'agents/review-agent.yaml'
+        keep = [l for l in cfg.read_text().splitlines() if not l.startswith(('replay', 'judges', '  - '))]
+        cfg.write_text('\n'.join(keep) + '\nreplay: agents/replay-review.sh\n' + extra)
+
+    def replay(self, current=False):
+        return review_judge.replay(self.bot, 'review-agent', NOW, current)
+
+    def refused(self, current=False):
+        with self.assertRaises(SystemExit) as caught:
+            self.replay(current)
+        return str(caught.exception.code)
+
+    def logged(self):
+        return (self.replays / 'log').read_text().splitlines() if (self.replays / 'log').is_file() else []
+
+    def records(self):
+        return [e for e in common.load_events(self.bot)[0] if e.get('ev') == 'replay']
+
+    def reviewer_changes(self, text='a new standard\n'):
+        f = self.bot / 'memory/review/standards.md'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f.read_text() + text if f.is_file() else text)
+
+    def test_a_replay_is_refused_while_the_reviewer_has_not_changed_since_the_last_replay_and_runs_after_a_change(self):
+        self.replay()
+        self.assertEqual(len(self.logged()), 4)
+        self.assertEqual(self.refused(), 'the reviewer has not changed since the last replay')
+        self.assertEqual(len(self.logged()), 4)
+        self.reviewer_changes()
+        self.replay()
+        self.assertEqual(len(self.logged()), 8)
+
+    def test_a_replay_posts_nothing_to_the_code_host(self):
+        before = [self.comments(r) for r in self.changes]
+        self.replay()
+        self.assertEqual([self.comments(r) for r in self.changes], before)
+
+    def test_a_replay_stops_when_its_cost_reaches_the_cap_and_records_the_changes_it_replayed_and_what_it_spent(self):
+        self.cap = 2.0
+        self.replay()
+        self.assertEqual(self.logged(), [f'{self.changes[0]} {self.heads[0]}', f'{self.changes[0]} {self.heads[2]}'])
+        (rec,) = self.records()
+        self.assertEqual(rec['refs'], [f'{self.changes[0]}@{self.heads[0]}', f'{self.changes[0]}@{self.heads[2]}'])
+        self.assertEqual((rec['usage']['cost'], rec['usage']['cap'], rec['outcome']), (2.0, 2.0, 'stopped'))
+        self.assertIn('cost cap', rec['note'])
+
+    def test_a_replay_that_ran_every_change_is_recorded_as_done_with_its_spend(self):
+        self.replay()
+        (rec,) = self.records()
+        self.assertEqual((len(rec['refs']), rec['usage']['cost'], rec['outcome'], rec['fp']), (4, 4.0, 'done', review_judge.fingerprint(self.bot)))
+
+    def test_a_replay_stopped_before_every_change_does_not_stand_as_the_last_replay(self):
+        self.cap = 1.0
+        self.replay()
+        self.cap = 10.0
+        self.replay()
+        self.assertEqual(len(self.records()), 2)
+
+    def test_a_replay_with_no_cap_is_refused_before_anything_runs(self):
+        self.cap = None
+        self.assertIn('replay_cost_cap', self.refused())
+        self.assertEqual(self.logged(), [])
+        self.assertEqual(self.records(), [])
+
+    def test_a_replay_whose_cost_cannot_be_priced_stops_after_the_first_change_and_says_so(self):
+        self.price = None
+        self.replay()
+        self.assertEqual(len(self.logged()), 1)
+        (rec,) = self.records()
+        self.assertEqual(rec['outcome'], 'stopped')
+        self.assertIn('priced', rec['note'])
+
+    def test_no_replay_event_is_written_by_hand(self):
+        with self.assertRaises(SystemExit) as caught:
+            event.emit(self.bot, event.emit_args(sid='x-1', kind='review', ev='replay'))
+        self.assertIn('never written by hand', str(caught.exception.code))
 
 
 class Frozen(Judged):
@@ -90,8 +200,9 @@ class Frozen(Judged):
 
     def test_the_freeze_verb_freezes_for_a_person_and_a_worker_or_an_agent_is_refused(self):
         self.thirty()
-        for env in ({'TRAMPO_WORKER': '1'}, {'TRAMPO_AGENT': 'review-agent'}):
-            code, _, said = self.verb('freeze', 'review-agent', env=env)
+        for env, verb in (({'TRAMPO_WORKER': '1'}, 'freeze'), ({'TRAMPO_AGENT': 'review-agent'}, 'freeze'),
+                          ({'TRAMPO_WORKER': '1'}, 'replay'), ({'TRAMPO_AGENT': 'review-agent'}, 'judge')):
+            code, _, said = self.verb(verb, 'review-agent', env=env)
             self.assertEqual(code, 2)
             self.assertFalse((self.bot / review_judge.HELDOUT).exists())
         code, said, _ = self.verb('freeze', 'review-agent')
