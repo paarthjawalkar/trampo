@@ -1857,7 +1857,7 @@ ALARMS = Path('sessions') / 'release-monitor' / 'alarms'
 UNREAD_HOURS = 2
 
 
-def forget(ws, name, key):
+def untell(ws, name, key):
     told = load(ws, name, 'told')
     if key in told:
         mark(ws, name, 'told', json.dumps({k: v for k, v in told.items() if k != key}))
@@ -1874,7 +1874,7 @@ def checked(ws, name, cfg, now, dry, cache):
             key = f'checks:unreadable:{system}'
             if cache[system]:
                 if not dry:
-                    forget(ws, name, key)
+                    untell(ws, name, key)
             elif not dry and (Path(ws) / 'slots' / 'monitoring').is_file():
                 said = (f"{shown(system, 60)}: the monitoring slot did not answer for its checks, so none can be read" if cache[system] is None
                         else f"{shown(system, 60)}: the monitoring slot gave no checks for it, so nothing can be read")
@@ -2139,7 +2139,7 @@ def alarm_pass(ws, name, cfg, now, dry):
     if rows is None and (Path(ws) / 'slots' / 'monitoring').is_file():
         say([outage], 'alarms could not be read, as the monitoring slot did not answer: a person looks at the slot until it answers, and no alarm is cleared meanwhile')
     elif rows is not None and not dry:
-        forget(ws, name, outage)
+        untell(ws, name, outage)
     mine_listed = [r for r in rows or [] if str(r.get('state')) == 'firing' and str(r.get('system')) in systems]
     for r in mine_listed:
         if not ALARM_ID.fullmatch(str(r.get('id'))):
