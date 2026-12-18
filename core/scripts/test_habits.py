@@ -337,10 +337,11 @@ class Seeds(Case):
 
     def test_the_comment_rule_says_where_a_system_fact_goes_instead(self):
         text = self.flat('seeds/memory/review/standards.md')
-        for words in ('runbooks/systems/<system>.md', 'sessions/<item>/runbooks/<system>.md', 'measured limit',
-                      'close-out item 6', 'with no `runbooks/` folder, kept under the close-out',
+        for words in ('runbooks/systems/<system>.md', 'by whatever route the mode in use records runbook facts',
+                      'measured limit', 'with no `runbooks/` folder, to the work\'s own record',
                       'the mode or the runbook flow', 'one line', 'may name the runbook section'):
             self.assertIn(words, text)
+        self.assertNotIn('modes/', text)
         root = HERE.parent.parent
         for rel in ('modules/mode-card/seeds/modes/card.md', 'modules/mode-run/templates/brief.md'):
             steps = ' '.join((root / rel).read_text().split())

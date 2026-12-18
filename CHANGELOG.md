@@ -7,7 +7,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Changed
-- The seeded review standard `std-01` says that a fact about the running system leaves the code and is recorded the way card mode's close-out records runbook facts: staged in `sessions/<item>/runbooks/<system>.md` and promoted, or kept under the close-out where there is no `runbooks/` folder. A fact about the process goes in the mode or the runbook flow. A kept comment is one line of why and may name the runbook section. The card mode's self review and the run brief check every added comment against it. The run brief is read from the plugin, so it applies on upgrade. `memory/review/standards.md` and `modes/card.md` are the team's copies, made at setup: a workspace set up before this copies the new `std-01` text and the card mode's step 3 sentence from the seeds by hand.
+- The seeded review standard `std-01` says that a fact about the running system leaves the code for the system's runbook, by the route the mode in use records runbook facts, or for the work's own record where there is no `runbooks/` folder. In card mode and the run brief that route is close-out item 6: staged in `sessions/<item>/runbooks/<system>.md`, then promoted. A fact about the process goes in the mode or the runbook flow. A kept comment is one line of why and may name the runbook section. The card mode's self review and the run brief check every added comment against it. The run brief is read from the plugin, so it applies on upgrade. `memory/review/standards.md` and `modes/card.md` are the team's copies, made at setup: a workspace set up before this copies the new `std-01` text and the card mode's step 3 sentence from the seeds by hand.
 
 ## [0.9.3] - 2026-12-18
 
