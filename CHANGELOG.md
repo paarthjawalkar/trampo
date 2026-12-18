@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-18
+
 ### Added
 - `docs/review-and-qa.md`, the recommended PR and QA setup: the order security, then quality, then velocity, the rules that hold in every tier, one table of the chain from card intake to the learning loop with a solo and a team default, the evidence and the status (built, or the slice of 0.11 that builds it) for each stage, what did not work, and how the setup improves. `ROADMAP.md` lists the 0.11 release, "PR and QA".
 - The review agent runs a daily pass over the labelled findings of each category (fixed, accepted, accepted-risk, rejected or ignored; the `finding` event now carries the category) and adds a candidate to `memory/review/lessons.md` for each class with at least 10: a check at 80% fixed or accepted, a suppression row at over 70% rejected or ignored (never for security), and a standard when a person declined that class's check as `declined (<who>, no check can hold it)`, each with its counts. A person sets the entry's `Status:` to `accepted` or `declined (<who>, <why>)` and leaves it in the file; a class is proposed once per form. The agent records the day it first reads an acceptance (an owner-only `promoted` event), and `event.py report` prints "review classes moved: accepted as checks N, as standards N, as suppressions N". Findings written before this carry no category and are not counted.
