@@ -160,20 +160,26 @@ def record_run(ws, name):
         raise Refused(f'the record of run {name} could not be written in {runs_record(ws)}: check that folder, then plan again')
 
 
-def recorded_runs(ws):
-    """{casefolded name} of every run `plan` recorded. A link or anything but a plain file is no record."""
+def recorded_names(ws):
+    """{casefolded name: the record's file name} of every run `plan` recorded. A link or anything but a plain file is no
+    record."""
     try:
         names = os.listdir(runs_record(ws))
     except OSError:
-        return set()
-    out = set()
+        return {}
+    out = {}
     for name in names:
         try:
             if stat.S_ISREG(os.lstat(runs_record(ws) / name).st_mode) and not name.startswith('.'):
-                out.add(name.casefold())
+                out[name.casefold()] = name
         except OSError:
             continue
     return out
+
+
+def recorded_runs(ws):
+    """{casefolded name} of every run `plan` recorded."""
+    return set(recorded_names(ws))
 
 
 def held_moves(ws, name):
@@ -383,8 +389,11 @@ def collides(ws, item, agent=None, run=None):
         return f'sessions/{item}/ is named after the agent {item}'
     if item != run and (Path(ws) / 'sessions' / item / 'run-ledger.md').is_file():
         return f'sessions/{item}/ holds the records of a run'
-    if item != run and item.casefold() in recorded_runs(ws):
-        return f'{item} is the name of a run that plan recorded, so its folder is never read as an item\'s'
+    recorded = recorded_names(ws)
+    if item != run and item.casefold() in recorded:
+        record = Path(os.path.relpath(runs_record(ws) / recorded[item.casefold()], ws)).as_posix()
+        return (f'{item} is the name of a run that plan recorded, so its folder is never read as an item\'s; once that run is '
+                f'over, a person may remove {shown(record, 160)!r} to free the name')
     return held(ws, item, agent, run)
 
 

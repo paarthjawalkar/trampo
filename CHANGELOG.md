@@ -8,6 +8,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ### Fixed
 - A dispatch binding is removed when `run.py write` moves its item to Done or Abandoned, in the run that made it; another run's binding of the same item stays. It used to stay until a person deleted the file, so a closed item kept refusing new worktrees on its path ("already bound to") or its repository. A link or a file that cannot be read in the bindings folder is left as it is, without a word, and a binding the removal fails on is printed for a person to remove. Bindings of items closed before this version stay until a person removes them from the bindings folder.
+- An item named like a recorded run is refused with the record file it can be freed by (`.trampo/state/proof/runs/<run>`); nothing removes the record, so a person removes it once the run is over.
+- The telemetry export's new `review_unread` field counts the phase logs the review measure left out and the records it could not read, with no names, so the export says when `review_rounds` may miss a run.
+- The docs say what guards the proof folder: a sandboxed worker's sandbox denies writes to all of it, and the hook's shell rule, for a session with no sandbox, refuses a write it can see (a redirect, `tee`, a copy or move onto it, an in-place edit, an interpreter's write call) or a removal that names `state/proof` or a glob of it, in that letter case; `touch`, another letter case and a command that reaches the folder through a `cd` into `.trampo/state` get past it.
 
 ## [0.10.4] - 2026-12-19
 
