@@ -755,14 +755,22 @@ def worker_reach_why(ws, data, path):
     if not bound:
         return (f'no dispatch binding for {item} names this workspace on this machine, so what its sandbox allows cannot '
                 'be worked out and its file tools write nothing: park and say so')
+    git = bound.get('git')
+    if not (isinstance(git, list) and len(git) == 2):
+        return (f'the binding of the worker on {item} was written before dispatch recorded its git folders, so its file tools '
+                'write nothing: park and say so; a person dispatches it again')
     try:
-        # a binding written before dispatch recorded the git folders opens none of them to file tools
-        git = bound.get('git') if isinstance(bound.get('git'), list) else []
         box = run.sandbox(ws or Path(str(bound.get('workspace'))), item, bound['worktree'], bound.get('hosts') or [], git)['filesystem']
     except run.Refused as e:
         return f'the sandbox of the worker on {item} cannot be worked out ({e}), so its file tools write nothing'
-    # git writes a git folder through the shell sandbox fixed at start; a file tool has no business in one but its own
-    in_git = any(part.casefold() == '.git' for part in Path(os.path.realpath(path)).parts) and not (git and inside(path, git[0]))
+    # git writes a git folder through the shell sandbox fixed at start; a file tool has no business in one but its own,
+    # nor in the .git file that tells git which one that is
+    own, shared = git
+    if own == shared:
+        in_git = inside(path, os.path.join(shared, 'worktrees'))
+    else:
+        tree = str(bound['worktree'])
+        in_git = inside(path, shared) and not inside(path, own) and not inside(path, tree) or inside(path, os.path.join(tree, '.git'))
     if not in_git and any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
             not any(inside(path, os.path.expanduser(top)) for top in box['denyWrite']):
         return None
