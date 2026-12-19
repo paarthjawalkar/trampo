@@ -324,7 +324,7 @@ def moves_team_copy(cmd):
 
 def shell_write(cmd, names, raw=False, by_target=False):
     """Whether the command writes onto a file with one of these names, in a form an assistant reaches for: a
-    redirect, tee, an in-place edit, a copy or move onto it, truncate, or an interpreter that names it and a write
+    redirect, tee, an in-place edit, a copy or move onto it, truncate, touch, or an interpreter that names it and a write
     call. A variable assigned the name counts as the name. Reads pass. `raw` takes the names as patterns.
     `by_target` is for saying who wrote a file, not for a gate: an interpreter counts only when the name is a whole
     string of its own, so a script that writes prose mentioning the path does not count as writing it."""
@@ -339,6 +339,7 @@ def shell_write(cmd, names, raw=False, by_target=False):
              rf'(?<![\w-])(?:sed|perl)\b{seg}\s-\w*i{seg}\s{target}',
              rf'(?<![\w-])(?:cp|mv|install|rsync|ln|dd)\b{seg}\s(?:of=)?{target}\s*(?:$|[;&|\n)])',
              rf'(?<![\w-])truncate\b{seg}\s{target}',
+             rf'(?<![\w-])touch\b{seg}\s{target}',
              rf'>&\s*{target}', rf'\s--outp[a-z]*(?:=|\s+){target}')
     named = re.search(rf'''["'][^\s"']*{name}["']''', cmd) if by_target else True
     return any(re.search(f, cmd, re.M) for f in forms) or bool(named and INTERPRETER.search(cmd) and WRITE_API.search(cmd))

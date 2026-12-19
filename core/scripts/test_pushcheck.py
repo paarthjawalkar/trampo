@@ -685,6 +685,38 @@ class RecordsFolder(Case):
                 self.assertTrue(hooks.gate({'tool_name': kind, 'tool_input': call, 'cwd': str(self.ws), 'session_id': 'c1'}), (rel, kind, call))
             self.assertIsNone(hooks.gate({'tool_name': 'Bash', 'tool_input': {'command': f'cat {rel}'}, 'cwd': str(self.ws), 'session_id': 'c1'}))
 
+    P = '.trampo/state/proof/runs/X'
+    # one row per spelling: the next spelling found is one more row
+    WRITES = (f'echo x > {P}', f'echo x >> {P}', f'touch {P}', f"touch '{P}'", f'touch a {P} b', f'cp a {P}',
+              'cp a .trampo/state/proof/runs/', f'mv a {P}', f'mv {P} /tmp/x', 'mv .trampo/state/proof /tmp/p', f'rm {P}',
+              'rmdir .trampo/state/proof/runs', 'mkdir .trampo/state/proof/runs/Y', 'mkdir -p .trampo/state/proof/runs/Y',
+              f'ln -s /tmp/x {P}', 'ln -s .trampo/state/proof p', f'echo x | tee {P}', f'echo x | tee -a {P}', f'install a {P}',
+              f'dd if=a of={P}', f'rsync a {P}', f'sed -i s/a/b/ {P}', f'truncate -s0 {P}', 'find .trampo/state/proof -delete',
+              'find .trampo/state/proof -name X -exec rm {} +', 'unzip a.zip -d .trampo/state/proof',
+              'tar -xf a.tar -C .trampo/state/proof', 'tar -xf a.tar --directory=.trampo/state/proof', 'git rm -r .trampo/state/proof',
+              f'echo x > ./{P}', f'echo x > sessions/../{P}', f'echo x > "{P}"', 'cd .trampo && echo x > state/proof/runs/X',
+              f'f={P}; touch "$f"', f"python3 -c \"open('{P}', 'w')\"", f'echo x 2> {P}', f'cat > {P} <<EOF\nx\nEOF',
+              f'x=$(touch {P})', f'eval "touch {P}"', f'git commit -am x && touch {P}', f'git commit -m "$(touch {P})"')
+    READS = (f'cat {P}', f'head {P}', f'wc -l {P}', f'stat {P}', f'diff {P} b', 'ls .trampo/state/proof/runs',
+             'grep -r x .trampo/state/proof', 'find .trampo/state/proof -name X', f'cp {P} /tmp/copy', 'echo .trampo/state/proof/runs',
+             'git commit -m "touch .trampo/state/proof"', f'git tag -m "rm {P}" v1', 'touch notes.md', 'mkdir -p sessions/x', 'mv a b')
+
+    def test_every_write_spelling_is_refused_and_reads_pass(self):
+        (self.ws / self.FOLDER / 'runs').mkdir(parents=True, exist_ok=True)
+        for cmd in self.WRITES:
+            self.assertTrue(hooks.records_why(self.ws, cmd, None), cmd)
+        for cmd in self.READS:
+            self.assertIsNone(hooks.records_why(self.ws, cmd, None), cmd)
+
+    def test_another_letter_case_is_refused_where_the_disk_ignores_case(self):
+        (self.ws / self.FOLDER / 'runs').mkdir(parents=True, exist_ok=True)
+        folds = (self.ws / '.trampo' / 'STATE').exists()
+        for cmd in ('echo x > .trampo/STATE/PROOF/runs/X', 'touch .trampo/State/Proof/runs/X', 'rm -rf .trampo/state/PROOF'):
+            self.assertEqual(folds, bool(hooks.records_why(self.ws, cmd, None)), cmd)
+
+    def test_letter_case_is_kept_with_no_state_folder(self):
+        self.assertIsNone(hooks.records_why(self.ws / 'nowhere', 'echo x > .trampo/STATE/PROOF/runs/X', None))
+
     def test_powershell_verbs_that_write_are_refused_and_reads_pass(self):
         rel = f'{self.FOLDER}/qa-writes/refund-letter'
         for cmd in (f'Set-Content {rel} x', f'"x" | Out-File {rel}', f'Add-Content {rel} x', f'Copy-Item a.txt {rel}',
