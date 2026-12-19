@@ -18,6 +18,7 @@
 The lists each field takes are in core/schemas/event.schema.json; the rules are in protocols/write.md.
 """
 import argparse
+import collections
 import difflib
 import errno
 import hashlib
@@ -390,6 +391,13 @@ HEAD_IN = re.compile(r'\bhead +`?([0-9a-fA-F]{7,64})\b')
 SELF_HEADING = re.compile(r'(?m)^## Self review\b.*$')
 SELF_STATUS = re.compile(r'(?m)^Self review: *(ran|not run\b.*)$')
 READ_LINE = re.compile(r'(?m)^Read:(.*)$')
+FINDINGS_LINE = re.compile(r'(?m)^Findings:(.*)$')
+FINDINGS_END = re.compile(r'(?:Read|Self review):')
+ITEM = re.compile(r'[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$')
+VERDICT = re.compile(r'(?i):\s*(?:pass|(?:not applicable|n/a)\b.*|fixed\s+([0-9a-f]{7,64})|refuted\s*\(\s*\S.*\)|asked)\s*\.?\s*$')
+NO_FINDINGS = re.compile(r'(?i)(?:pass|none|nothing|(?:not applicable|n/a)\b.*?)\s*\.?\s*')
+SELF_REVIEW_CAP = 4 * 1024 * 1024
+SelfReview = collections.namedtuple('SelfReview', 'head unanswered fixed')
 BULLET = re.compile(r'[ \t]*[-*] +(.*)$')
 MUTATION = re.compile(r'(?mi)^Mutation: *([^|\n]+?) *\| *([^|\n]+?) *\| *applied: *(yes|no) *\| *([^|\n]+?) *\| *(\w[\w-]*) *$')
 
@@ -441,9 +449,39 @@ def read_files(section):
     return [f for f in (card_check.cell(i) for i in listed) if f and f.lower() != 'nothing']
 
 
-def self_review_head_of(text):
-    """The head of the last section of a self review record that ran: its last `Self review:` line says `ran` and its
-    `Read:` names at least one file. A section that read no file is not run whatever it says. Only line starts count."""
+def findings_of(section):
+    """(unanswered, fixed commits) of a self review section's `Findings:` block. The block runs from the `Findings:` line to
+    the `Read:` or `Self review:` line or the section's end; each bullet, numbered or plain line is one item and an indented
+    line joins the item above. An item is answered when it ends in `: <verdict>`. With no `Findings:` line, or an empty
+    block, nothing says what was found, so it counts as one item with no verdict."""
+    found = FINDINGS_LINE.search(section)
+    if not found:
+        return 1, ()
+    inline = found[1].strip()
+    items = [] if not inline or NO_FINDINGS.fullmatch(inline) else [inline]
+    for line in section[found.end():].split('\n')[1:]:
+        if FINDINGS_END.match(line):
+            break
+        if not line.strip():
+            continue
+        item = ITEM.match(line)
+        if item:
+            items.append(item[1].strip())
+        elif line[:1] in ' \t' and items:
+            items[-1] += ' ' + line.strip()
+        else:
+            items.append(line.strip())
+    if not items and not inline:
+        return 1, ()
+    verdicts = [VERDICT.search(i) for i in items]
+    fixed = dict.fromkeys(v[1].lower() for v in verdicts if v and v[1])
+    return sum(1 for v in verdicts if not v), tuple(fixed)
+
+
+def self_review_of(text):
+    """SelfReview(head, unanswered, fixed) of the last section of a self review record that ran: its last `Self review:`
+    line says `ran` and its `Read:` names at least one file. A section that read no file is not run whatever it says. Only
+    line starts count, and fenced or commented text is left out. None when no section ran."""
     text = visible(text)
     heads = list(SELF_HEADING.finditer(text))
     out = None
@@ -451,14 +489,27 @@ def self_review_head_of(text):
         body = text[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)]
         head, status = HEAD_IN.search(m.group(0)), SELF_STATUS.findall(body)
         if head and status and status[-1] == 'ran' and read_files(body):
-            out = head[1].lower()
+            out = SelfReview(head[1].lower(), *findings_of(body))
     return out
 
 
+def self_review_head_of(text):
+    """The head of the last section of a self review record that ran, as self_review_of reads it."""
+    record = self_review_of(text)
+    return record.head if record else None
+
+
+def self_review(ws, subject):
+    """self_review_of the subject's self review record, or None when it has none or it cannot be read: a link, not a
+    regular file, over SELF_REVIEW_CAP bytes or not text."""
+    text = common.read_record(Path(ws) / f'sessions/{subject}/self-review.md', SELF_REVIEW_CAP)
+    return self_review_of(text) if text is not None else None
+
+
 def self_review_head(ws, subject):
-    """self_review_head_of the subject's self review record, or None when it has none."""
-    f = Path(ws) / f'sessions/{subject}/self-review.md'
-    return self_review_head_of(f.read_text(encoding='utf-8', errors='replace')) if f.is_file() else None
+    """The head self_review gives, or None."""
+    record = self_review(ws, subject)
+    return record.head if record else None
 
 
 def qa_writes(ws, card):
