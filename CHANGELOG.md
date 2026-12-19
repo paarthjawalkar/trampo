@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+- `comment_flags.py DIFF` flags the comments a change adds against `std-01`: a block over 2 lines, a number with a unit (s, ms, MiB, GiB, %), or a docstring that names 3 or more constants its module defines in the diff. It reads Python, shell, TypeScript and JavaScript comments that fill their line, and gives no flag for any other language or a diff it cannot read. The review worker runs it and confirms or dismisses each flag as a MINOR finding; a flag never blocks. (new)
+
 ### Fixed
 - The review measure says when the hand-over record or an agent's state could not be read (`; the hand-over record could not be read, so a folder they name as an item may be counted as a run`). It used to drop that silently, and count a worker's folder as a run.
 
