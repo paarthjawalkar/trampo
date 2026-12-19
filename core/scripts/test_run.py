@@ -1639,5 +1639,17 @@ class GitFolders(Caches):
         self.assertEqual(run.work_area(self.ws, again, 'W-1'), again.resolve())
 
 
+    def test_an_item_is_not_dispatched_again_to_a_clone_whose_git_folder_was_swapped(self):
+        lone = self.clone()
+        other = self.clone('other-lone')
+        self.ready()
+        self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(lone), run_name='export')
+        (lone / '.git').rename(lone / 'old-git')
+        (lone / '.git').symlink_to(other / '.git')
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, lone, 'W-3')
+        self.assertIn('no longer uses the git folders recorded', str(said.exception))
+
+
 if __name__ == '__main__':
     unittest.main()

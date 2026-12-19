@@ -741,6 +741,10 @@ def work_area(ws, worktree, item=None):
             if other != tree and other.is_dir() and isinstance(b.get('git'), list):
                 raise Refused(f'{item} is still bound to {other}, which may hold commits not yet shared: dispatch it there, '
                               f'or remove that checkout once its work is shared, or its binding from {common.config_dir() / "bound"}')
+            # the worker could have swapped the checkout's .git while it ran, so dispatch again takes only what it recorded
+            if other == tree and isinstance(b.get('git'), list) and b.get('git') != git:
+                raise Refused(f'{tree} no longer uses the git folders recorded when {item} was dispatched there: a person checks '
+                              f'its .git before {item} is dispatched again')
             continue
         held = f'Once that worker is done, a person removes its binding from {common.config_dir() / "bound"}'
         if other == tree:
