@@ -6,6 +6,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+- `sync.py <ws> --continue` on a replay worktree a person locked (`git worktree lock`) is refused before anything is pushed, with exit 1 and `run git worktree unlock <path>, then --continue`. It used to push, then stop on the lock while removing the worktree, which left the checkout behind the team's copy and every later sync saying a replay was already waiting.
+- On git older than 2.33, which takes `--reason` only on `git worktree lock`, the replay setup no longer fails: it locks the worktree with `--lock` and writes the setup's reason into git's lock file itself, so the lock still reads as the sync's own and not a person's.
+
 ## [0.10.4] - 2026-12-19
 
 ### Added
