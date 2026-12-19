@@ -12,7 +12,7 @@ When the run starts from a plan and its items do not exist yet, first test wheth
 
 ## Plan gate
 
-`run.py plan <items>` reads each item from the tracker and groups them into steps by what each waits on. Check two things the graph cannot show: surfaces two items both change, and items that wait on a person. Show the plan and wait for the owner's word before the first dispatch.
+`run.py plan <items>` records the run's name where no worker can write, reads each item from the tracker and groups them into steps by what each waits on. Check two things the graph cannot show: surfaces two items both change, and items that wait on a person. Show the plan and wait for the owner's word before the first dispatch.
 
 ## Dispatch
 

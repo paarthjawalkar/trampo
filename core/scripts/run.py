@@ -111,13 +111,15 @@ def ledger_of(text):
 
 
 def trusted_runs(ws, hand=None, read=None):
-    """(the runs whose ledgers may be read, the folders in conflict, the records that could not be read: the hand-over record or the state of an agent). A worker
-    may write anything in sessions/<item>/, run-ledger.md included, so a ledger decides nothing about any folder but its own
-    rows. Only records no worker can write say that a folder is an item and not a run: the hand-over record `hand`
-    (outward.json) and every agent's holds (agent.holds); a folder they name is never read as a run. A folder that holds a
-    ledger and is named as an item by any ledger or by those records is in conflict: it is told, and a caller that links
-    from ledgers still reads it (so a conflict can only add items), while one that counts moves leaves it out. An agent whose
-    state cannot be read bars nothing and is listed, and so is the hand-over record when it is read here and cannot be. `read(name)` gives a ledger's text, without following a link."""
+    """(the runs whose ledgers may be read, the folders in conflict, the records that could not be read: the hand-over
+    record or the state of an agent). A worker may write anything in sessions/<item>/, run-ledger.md included, so a
+    ledger decides nothing about any folder but its own rows. Only records no worker can write say that a folder is an
+    item and not a run: the hand-over record `hand` (outward.json) and every agent's holds (agent.holds); a folder they
+    name is never read as a run. A folder that holds a ledger and is named as an item by those records, or by any ledger
+    unless `plan` recorded it as a run, is in conflict: it is told, and a caller that links from ledgers still reads it
+    (so a conflict can only add items), while one that counts moves leaves it out. An agent whose state cannot be read
+    bars nothing and is listed, and so is the hand-over record when it is read here and cannot be. `read(name)` gives a
+    ledger's text, without following a link."""
     import agent
     damaged = []
     if hand is None:
@@ -141,9 +143,36 @@ def trusted_runs(ws, hand=None, read=None):
             continue
     text = read or (lambda name: held_text(ws, ('sessions', name, 'run-ledger.md'))[0] or '')
     named = {r.name: {i.casefold() for i in ledger_of(text(r.name))} for r in runs}
-    by_ledger = lambda r: any(r.name.casefold() in named[o.name] for o in runs if o is not r)
+    planned = recorded_runs(ws)
+    by_ledger = lambda r: r.name.casefold() not in planned and any(r.name.casefold() in named[o.name] for o in runs if o is not r)
     conflicts = sorted(r.name for r in runs if r.name.casefold() in recorded or by_ledger(r))
     return [r for r in runs if r.name.casefold() not in recorded], conflicts, damaged
+
+
+def runs_record(ws):
+    return common.proof_dir(ws) / 'runs'
+
+
+def record_run(ws, name):
+    """Record that `plan` made this run, where no worker can write: a ledger never takes a recorded run out of a measure."""
+    if not common.write_record(runs_record(ws) / name, ''):
+        raise Refused(f'the record of run {name} could not be written in {runs_record(ws)}: check that folder, then plan again')
+
+
+def recorded_runs(ws):
+    """{casefolded name} of every run `plan` recorded. A link or anything but a plain file is no record."""
+    try:
+        names = os.listdir(runs_record(ws))
+    except OSError:
+        return set()
+    out = set()
+    for name in names:
+        try:
+            if stat.S_ISREG(os.lstat(runs_record(ws) / name).st_mode) and not name.startswith('.'):
+                out.add(name.casefold())
+        except OSError:
+            continue
+    return out
 
 
 def held_moves(ws, name):
@@ -393,6 +422,7 @@ def apart(run, item):
 
 
 def plan(run, items):
+    record_run(run.ws, run.name)
     ledger = run.ledger()
     for item in items:
         apart(run, item)
