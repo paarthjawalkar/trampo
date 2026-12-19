@@ -127,6 +127,11 @@ class Flags(unittest.TestCase):
         self.assertEqual(self.rules('app.py', 'def f():\n    """One.\n\n    Two.\n    Three.\n    """\n'), [])
         self.assertEqual(self.rules('b.py', 'def f():\n    """One.\n\n    Reads in 7 s.\n    """\n'), [('b.py', 2, 'unit')])
 
+    def test_code_that_shares_a_line_with_a_docstring_is_not_read_as_the_docstring(self):
+        self.assertEqual(self.rules('app.py', 'def f():\n    """a\n    b"""; WAIT = "7 s"\n'), [])
+        self.assertEqual(self.rules('b.py', 'def f(t="7 s"): """a"""\n'), [])
+        self.assertEqual(self.rules('c.py', 'def f():\n    """Took 7 s ü."""; x = 1\n'), [('c.py', 2, 'unit')])
+
     def test_a_worktree_given_through_a_link_is_read(self):
         link = Path(self.tmp.name) / 'link'
         link.symlink_to(self.tree)

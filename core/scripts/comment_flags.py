@@ -107,12 +107,23 @@ def python_comments(text):
         if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.body:
             first = node.body[0]
             if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
-                docs.append(list(range(first.lineno, first.end_lineno + 1)))
+                v = first.value
+                docs.append((v.lineno, v.col_offset, v.end_lineno, v.end_col_offset))
     constants = set()
     for node in tree.body:
         targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
         constants |= {t.id for t in targets if isinstance(t, ast.Name) and CONSTANT.fullmatch(t.id)}
-    return [(r, False) for r in runs] + [(d, True) for d in docs], constants
+    return [(r, None) for r in runs] + [(list(range(d[0], d[2] + 1)), d) for d in docs], constants
+
+
+def own_text(line, n, span):
+    """The part of line `n` that a docstring spanning `span` covers: code beside it on the line is not its text. The
+    parser's columns count UTF-8 bytes."""
+    if span is None:
+        return line
+    raw = line.encode('utf-8')
+    start, end = (span[1] if n == span[0] else 0), (span[3] if n == span[2] else len(raw))
+    return raw[start:end].decode('utf-8', errors='replace')
 
 
 def flags(diff, tree):
@@ -130,8 +141,9 @@ def flags(diff, tree):
             mine = [n for n in run if n in added and n <= len(lines)]
             if not mine:
                 continue
-            body = '\n'.join(lines[n - 1] for n in mine)
-            quoted = next((lines[n - 1].strip() for n in mine if lines[n - 1].strip().strip('"\'rRuUbBfF')), '')
+            own = {n: own_text(lines[n - 1], n, doc) for n in mine}
+            body = '\n'.join(own.values())
+            quoted = next((own[n].strip() for n in mine if own[n].strip().strip('"\'rRuUbBfF')), '')
             if len(mine) > LONG and not doc:
                 out.append(Flag(path, mine[0], 'long', SAYS['long'].format(n=len(mine)) + f': {quoted}'))
             if m := UNIT.search(body):
