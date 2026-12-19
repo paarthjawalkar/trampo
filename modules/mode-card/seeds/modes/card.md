@@ -231,8 +231,9 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
   sub-agent counts as a helper, and a change made while a helper's call is running may be credited to that helper. A
   flag is written once to the card's push log and shown at close, and never blocks. The records sit in
   `.trampo/state/proof/`: a worker's sandbox makes that folder unwritable, and in a person's own session, which has no
-  sandbox, the gate refuses every write, removal or move it can read in the command, in any letter case the disk takes; a
-  session that reaches the folder through a `cd`, a pipe or a link made earlier can still change it.
+  sandbox, the gate refuses a line that names the folder, in any letter case the disk takes, together with a
+  program that writes anywhere in it, even when the line only reads; a session that reaches the folder through a `cd`
+  into `.trampo/state` or a link made earlier can still change it.
 - **Mutation proof.** When the record's `Touches` field names `money`, `personal-data` or a security surface (gate,
   approval, sandbox, path-check, untrusted-input), or its `Kind` field is `bug` (a bug item), a PASS counts only when its pass
   carries a line `Mutation: <file> | <what was removed> | applied: yes | <test> | failed`: a test failing with the guarded
