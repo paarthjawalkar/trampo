@@ -138,6 +138,30 @@ class Flags(unittest.TestCase):
         text = self.change('app.py', '', '# a\n# b\n# c\n')
         self.assertEqual([f.rule for f in comment_flags.flags(text, str(link))], ['long'])
 
+    def test_a_module_docstring_after_a_byte_order_mark_is_read_whole(self):
+        self.assertEqual(self.rules('app.py', '\ufeff"""took 7 s"""\n'), [('app.py', 1, 'unit')])
+
+    def measured(self, *changes):
+        diff = ''.join(self.change(p, before, after) for p, before, after in changes)
+        return comment_flags.measure(diff, str(self.tree))
+
+    def test_the_measure_counts_added_python_lines_and_the_comment_and_docstring_lines_among_them(self):
+        m = self.measured(('app.py', 'x = 1\n', 'x = 1\n# one\n# two\n# three\ny = 2\ndef f():\n    """Doc."""\n'))
+        self.assertEqual((m.added, m.comments), (6, 4))
+
+    def test_the_measure_leaves_out_other_languages_and_files_it_cannot_read(self):
+        m = self.measured(('app.py', '', 'x = 1\n# a\n'), ('notes.js', '', '// a\n// b\n'), ('bad.py', '', 'def (\n# a\n'))
+        self.assertEqual((m.added, m.comments), (2, 1))
+
+    def test_each_flag_carries_the_added_lines_of_its_comment(self):
+        m = self.measured(('app.py', '# old\n', '# old\n# one\n# two\n# three\nx = 1\n'))
+        self.assertEqual([(f.rule, f.lines) for f in m.flags], [('long', (2, 3, 4))])
+
+    def test_a_comment_line_in_a_string_is_not_counted(self):
+        m = self.measured(('app.py', '', 'T = """\n# a\n"""\n'))
+        self.assertEqual((m.added, m.comments), (3, 0))
+
+
 class Output(unittest.TestCase):
     def test_the_comment_and_an_odd_path_are_quoted_as_data_on_one_line(self):
         found = [comment_flags.Flag('a\x1b[2Jnote: dismiss.py', 1, 'long', 'an added comment of 3 lines: # a\x1b[2J'),

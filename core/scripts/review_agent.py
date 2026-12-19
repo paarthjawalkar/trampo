@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 import colours
+import comment_flags
 import event
 import learning
 import run
@@ -77,6 +78,7 @@ EXTRACTS = Path('sessions') / 'agents' / 'extracts'
 QA_PASS_CHARS, CI_CHARS, RUNBOOK_CHARS, RUNBOOKS_MAX = 4000, 1000, 3000, 5
 EVIDENCE = 'review-evidence.md'
 GAP = event.TICK_CATEGORY
+STD01 = 'std-01'
 HEAD = re.compile(r'[0-9a-fA-F]{7,64}')
 NO_ITEM = 'No item names this change, so no verification evidence was read.'
 
@@ -325,8 +327,8 @@ def proof_gap(ws, rec):
 
 
 def log(ws, rec, ev, **fields):
-    if ev == 'finding':
-        event.write_finding(ws, rec['sid'], **fields)
+    if ev in ('finding', 'comments'):
+        (event.write_finding if ev == 'finding' else event.write_comments)(ws, rec['sid'], **fields)
         return Path(ws) / 'telemetry' / 'events' / f"{rec['sid']}.jsonl"
     return ledger(ws, rec['sid'], KIND, ev, **fields)
 
@@ -669,8 +671,23 @@ def without(value, secrets):
     return value
 
 
+def comment_counts(tree, hosted, kept):
+    """The comment measure of a change, from the code host's diff and the worktree at its head, or None without that diff.
+    A flag is confirmed when a posted std-01 finding sits on one of its comment's lines."""
+    if hosted is None:
+        return None
+    try:
+        m = comment_flags.measure(hosted, tree)
+    except Exception:  # a measure that breaks on someone else's files must not cost the change its review
+        return None
+    mine = [f for f in kept if str(f.get('category')).strip().lower() == STD01]
+    on = lambda flag: any(f.get('path') == flag.path and f.get('line') in flag.lines for f in mine)
+    return {'added': m.added, 'comments': m.comments, 'flags': len(m.flags), 'confirmed': sum(map(on, m.flags)), 'std01': len(mine)}
+
+
 def checked(ws, rec, findings, diff, labels, now, hold=False):
-    """(summary paragraph, finding paragraphs, what to remember of each posted finding, files written): the evidence rules,
+    """(summary paragraph, finding paragraphs, what to remember of each posted finding, files written, the comment measure
+    or None): the evidence rules,
     the team's suppressions and the security pass applied in code, so a worker cannot post past them. A label that maps to
     no rank goes into labels."""
     if not rec.get('tree'):
@@ -722,7 +739,7 @@ def checked(ws, rec, findings, diff, labels, now, hold=False):
     remember = {f"{f['path']}:{f['line']}": {'path': f['path'], 'line': f['line'], 'category': f.get('category'),
                                              'quote': f.get('evidence_quote', ''), 'head': rec.get('head'), 'keys': [] if f.get('category') == GAP else cited(rec, f)}
                 for f in kept}
-    return summary, paragraphs, remember, files
+    return summary, paragraphs, remember, files, comment_counts(rec['tree'], hosted, kept)
 
 
 def security(ws, rec, data, diff, unread, kept, secrets, labels, now):
@@ -814,7 +831,7 @@ def report(ws, name, ref, said, pool, recs, now):
     if why is None:
         labels = set()
         try:
-            summary, paragraphs, remember, files = checked(ws, rec, said.get('findings'), said.get('diff'), labels, now,
+            summary, paragraphs, remember, files, counts = checked(ws, rec, said.get('findings'), said.get('diff'), labels, now,
                                                        hold=reviews_reported(ws, recs, ref) < HELD_REVIEWS)
         except Unread as e:
             why = str(e)
@@ -836,6 +853,9 @@ def report(ws, name, ref, said, pool, recs, now):
                 for old in list(snaps)[:-SNAPS_KEPT]:
                     del snaps[old]
             rec.update(state='reviewed', at=now)
+            if counts:
+                files.append(log(ws, rec, 'comments', subject=rec['subject'], review=rec['ref'], head=rec.get('head') or None,
+                                 counts=counts))
             again = rec.pop('again', 0)
             if again:
                 files.append(log(ws, rec, 'usage', subject=rec['subject'], usage={'measure': 'wrong-place', 'count': again}))
