@@ -251,6 +251,16 @@ NAMED_AND_READ = (
     "grep PORT<.env>out",
     "grep PORT>out<.env",
 )
+RG_REPLACE_READS = (
+    "rg --hidden -r .env e",
+    "rg --hidden -nr .env e",
+    "rg --hidden -r .env -- e",
+    "rg -r .env e",
+    "rg -r .env.local e",
+    "rg --replace .env e",
+    "rg --replace=.env e",
+)
+VALUED_LETTERS = {'grep': set('ABCDdefm'), 'rg': set('ABCdEefgjMmrTt')}
 PLAIN_PATTERN = string.ascii_letters + string.digits + '_-.:/@,+% ='
 SECRET_REDIRECTS = ('<.env', '<>.env', '<.env>out', '>out<.env', '0<.env', '<.env.local')
 
@@ -352,6 +362,22 @@ class SecretRead(unittest.TestCase):
                     cmd = f'grep {opts}{pattern}{redirect} docs/a.md'
                     with self.subTest(cmd):
                         self.assertTrue(self.call('Bash', {'command': cmd}))
+
+    def test_no_option_allowed_before_the_pattern_takes_a_value_in_its_tool(self):
+        for prog in ('grep', 'egrep', 'fgrep', 'rg'):
+            tool = 'rg' if prog == 'rg' else 'grep'
+            letters = {o for o in hooks.pattern_safe(prog) if len(o) == 1}
+            with self.subTest(prog):
+                self.assertTrue(letters)
+                self.assertFalse(letters & VALUED_LETTERS[tool])
+
+    def test_rg_replace_takes_the_next_word_so_the_pattern_is_the_one_after(self):
+        (self.ws / '.env').write_text('PORT=1\n')
+        (self.ws / 'e').mkdir()
+        (self.ws / 'e' / 'f.txt').write_text('y\n')
+        for cmd in RG_REPLACE_READS:
+            with self.subTest(cmd):
+                self.assertTrue(self.call('Bash', {'command': cmd}))
 
     def test_a_pattern_is_set_aside_only_when_every_character_is_plain(self):
         (self.ws / 'docs').mkdir(exist_ok=True)

@@ -974,8 +974,9 @@ GREP_QUIET = set('cqlL')
 RG_QUIET = set('cql')
 EXPANDS = re.compile(r'[$*?\[{`~\\(]|^=')
 PLAIN_PATTERN = re.compile(r'[A-Za-z0-9_\-.:/@,+% ][A-Za-z0-9_\-.:/=@,+% ]*')
-# options a grep or rg call may carry for its first word to be read as the pattern: each takes no value in either tool,
-# so no word is shifted into the pattern's place; -R and rg's -L follow links, which the walk below does not
+# options a grep or rg call may carry for its first word to be read as the pattern: each takes no value in its tool,
+# so no word is shifted into the pattern's place; rg reads -r as --replace, which takes one; -R and rg's -L follow
+# links, which the walk below does not
 PATTERN_SAFE = set('rnilwHhFcvosxIq') | {'--line-number', '--ignore-case', '--recursive', '--count', '--word-regexp',
                                          '--fixed-strings', '--invert-match', '--only-matching', '--no-messages',
                                          '--with-filename', '--no-filename', '--quiet', '--silent', '--hidden',
@@ -1090,6 +1091,10 @@ def named_key(toks):
     return not secret_word(m.group(1))
 
 
+def pattern_safe(prog):
+    return PATTERN_SAFE - {'r'} if prog == 'rg' else PATTERN_SAFE
+
+
 def search_reads_secret(said, toks, cwd):
     """For a grep or rg call whose pattern is its first word, whether what it searches names or holds a secret file:
     the pattern is text to match, not a file it reads. None when the call cannot be read that way, so the caller keeps
@@ -1097,7 +1102,7 @@ def search_reads_secret(said, toks, cwd):
     if not toks or toks[0].rsplit('/', 1)[-1] not in GREPS or said[len(said) - len(toks):] != toks:
         return None
     opts, args = grep_options(toks)
-    if not args or not opts <= PATTERN_SAFE:
+    if not args or not opts <= pattern_safe(toks[0].rsplit('/', 1)[-1]):
         return None
     at = next(i for i, t in enumerate(toks[1:], 1) if t == '--' or not t.startswith('-') or t == '-')
     at += toks[at] == '--'

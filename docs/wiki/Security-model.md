@@ -144,7 +144,7 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   like) is judged by what it searches, not by its pattern: it is refused when a file it names, or a file a recursive
   search would reach, is a secret file, also through a link it names. A pattern with any other character (a redirect,
   a glob, a brace, `$`, `~`, a quote, a backslash), quoted or not, a grep with `-e`, `-f`, `--include`, `-R` or
-  another option, rg with `-L` or `-g`, a path the shell would still expand (`$HOME`, `~`, a glob), or a path that is
+  another option, rg with `-r` (its `--replace`), `-L`, `-g` or another option, a path the shell would still expand (`$HOME`, `~`, a glob), or a path that is
   not there, is judged by its whole text as before. A heredoc or quoted program that names a secret file is refused,
   also when it only writes the name. A Grep glob is refused
   when it names a `.env` or settings file (`settings.local.json`, `*.settings.json`), and is otherwise matched against
