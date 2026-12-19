@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+- `docs/supported.md` says where Trampo runs and is tested: macOS and Linux, Python 3.12 and later, git 2.31 and later, Claude Code and Pi, `git` and `files` storage. Windows and older versions are not supported; code that handles them stays, and nothing is added for them. A review judges a change against this page. (new)
+
 ## [0.10.5] - 2026-12-19
 
 ### Fixed

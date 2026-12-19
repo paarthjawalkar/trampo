@@ -37,7 +37,7 @@ starts small and grows into how your team already works.
 
 ## Get started
 
-You need Claude Code or Pi, Python 3 (tested on 3.12+) and git.
+You need Claude Code or Pi, Python 3.12 or later and git 2.31 or later, on macOS or Linux ([what is supported](docs/supported.md)).
 
 **1. Install.**
 
