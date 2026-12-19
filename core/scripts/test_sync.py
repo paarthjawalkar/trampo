@@ -322,6 +322,29 @@ class RefusedWorktree(Case):
             code, text = self.sync()
         self.assertEqual((code, seen), (0, [sync.SETTING_UP]), text)
 
+    def test_a_replay_a_person_settled_back_to_the_team_copy_is_kept(self):
+        w = self.killed_setup('skipped by hand')
+        with (self.common() / sync.NAME).open('a') as f:
+            f.write('picking=yes\n')
+        code, text = self.sync()
+        self.assertIn('already waiting', text)
+        self.assertTrue(w.is_dir())
+
+    def test_every_git_call_of_a_sync_holds_its_lock(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        calls, real = [], subprocess.run
+
+        def spy(cmd, *a, **k):
+            if cmd and 'git' in str(cmd[0]):
+                calls.append(k.get('pass_fds', ()))
+            return real(cmd, *a, **k)
+        with unittest.mock.patch.object(sync.subprocess, 'run', spy):
+            code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        self.assertTrue(calls)
+        locked = calls[next(i for i, fds in enumerate(calls) if fds):]
+        self.assertTrue(len(locked) > len(calls) - 3 and all(len(fds) == 1 for fds in locked), calls)
+
     def test_an_unrecorded_replay_worktree_git_finished_is_kept_and_blocks_nothing(self):
         w = self.killed_setup('finished, unrecorded', record=False)
         (w / 'notes.md').write_text('someone was here\n')

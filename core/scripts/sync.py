@@ -47,9 +47,17 @@ def say(text):
     print(f'sync: {text}', flush=True)
 
 
+# Each git call holds the sync lock with it: a sync killed mid-call frees the lock only once that git has exited too
+HELD = []
+
+
+def held_fds():
+    return {'pass_fds': tuple(HELD)} if fcntl else {}
+
+
 def run(cwd, *args, binary=False):
     """(exit status, stdout) of one git call. Large files are never fetched on the way: this only moves text."""
-    r = subprocess.run([*common.GIT, '-C', str(cwd), *args], capture_output=True,
+    r = subprocess.run([*common.GIT, '-C', str(cwd), *args], capture_output=True, **held_fds(),
                        env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_EDITOR': 'true', 'LC_ALL': 'C'})
     return r.returncode, r.stdout if binary else r.stdout.decode('utf-8', 'replace')
 
@@ -99,7 +107,7 @@ class Sync:
         self.lock, self.lock_fd = self.common_dir / f'{NAME}.flock', None
         self.list = self.common_dir / f'{NAME}-stranded.txt'
         self.w, self.start, self.local, self.stranded = None, '', [], []
-        self.carry, self.keep = None, None
+        self.carry, self.keep, self.picking = None, None, False
         self.append_only = [EVENT_LOGS, *common.listed(common.config(self.ws), 'append_only')]
 
     # Every session's git shares one lock on origin's ref, so a fetch can lose a race it would win seconds later
@@ -127,6 +135,7 @@ class Sync:
                 raise Stop(3, 'another sync is running; nothing changed')
             raise Stop(1, f'cannot lock {self.lock}: {e.strerror}')
         self.lock_fd = fd
+        HELD[:] = [fd]
 
     def drop_lock(self):
         if self.lock_fd is not None:
@@ -135,11 +144,13 @@ class Sync:
                 msvcrt.locking(self.lock_fd, msvcrt.LK_UNLCK, 1)
             os.close(self.lock_fd)
             self.lock_fd = None
+            HELD.clear()
 
     def read_state(self):
         if self.state.is_file():
             pairs = dict(l.split('=', 1) for l in self.state.read_text().splitlines() if '=' in l)
             self.w, self.start = Path(pairs['worktree']) if pairs.get('worktree') else None, pairs.get('head', '')
+            self.picking = pairs.get('picking') == 'yes'
 
     def remove_worktree(self):
         if self.w:
@@ -278,7 +289,8 @@ class Sync:
 
     def push_worktree(self):
         for attempt in range(1, PUSH_ATTEMPTS + 1):
-            r = subprocess.run(['git', '-C', str(self.w), 'push', '-q', 'origin', f'HEAD:{self.branch}'], capture_output=True, text=True)
+            r = subprocess.run(['git', '-C', str(self.w), 'push', '-q', 'origin', f'HEAD:{self.branch}'], capture_output=True, text=True,
+                               **held_fds())
             if r.returncode == 0:
                 return
             if attempt == PUSH_ATTEMPTS:
@@ -418,12 +430,14 @@ class Sync:
         self.restore_carried()
 
     def abandoned(self, folder):
-        """Whether a recorded replay never started: its folder is gone or empty, or it is this repository's worktree with
-        no pick under way, holding no work of a person's, whose head is already on the team's copy."""
+        """Whether a recorded replay never started: its folder is gone or empty, or it is this repository's worktree that
+        never reached its first pick, holding no work of a person's, whose head is already on the team's copy."""
         try:
             if not folder.is_dir() or not any(folder.iterdir()):
                 return True
         except OSError:
+            return False
+        if self.picking:
             return False
         code, shared = run(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir')
         top = run(folder, 'rev-parse', '--show-toplevel')[1].strip()
@@ -468,9 +482,8 @@ class Sync:
         paths = sorted({'/' + p for c in self.local if ok(self.ws, 'rev-parse', '-q', '--verify', f'{c}~1')
                         for p in out(self.ws, 'diff', '--name-only', '--no-renames', f'{c}~1', c).splitlines()})
         subprocess.run(['git', '-C', str(self.w), 'sparse-checkout', 'set', '--no-cone', '--stdin'], input='\n'.join(paths) + '\n',
-                       text=True, capture_output=True)
+                       text=True, capture_output=True, **held_fds())
         out(self.w, 'checkout', '-q')
-        out(self.ws, 'worktree', 'unlock', str(self.w))
 
     def start_replay(self):
         self.clear_leftovers()
@@ -496,6 +509,10 @@ class Sync:
             self.remove_worktree()
             raise
         self.state.write_text(f'worktree={self.w}\nhead={self.start}\n')
+        out(self.ws, 'worktree', 'unlock', str(self.w))
+        # past this line a person may settle a pick by hand, even back to the team's copy, so the record is never cleared
+        with self.state.open('a') as f:
+            f.write('picking=yes\n')
         say(f'replaying {len(self.local)} local commit(s) onto {self.origin}')
         if self.strand:
             self.replay_or_strand()
