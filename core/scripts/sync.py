@@ -70,6 +70,14 @@ def blob(cwd, name):
     return data if code == 0 else None
 
 
+def held(entry):
+    """Whether a person locked this worktree: git's own lock while it adds one says `initializing`."""
+    try:
+        return (entry / 'locked').read_text(encoding='utf-8', errors='replace').strip() != 'initializing'
+    except OSError:
+        return False
+
+
 class Sync:
     def __init__(self, ws, strand=False):
         self.ws = Path(ws).resolve()
@@ -92,14 +100,8 @@ class Sync:
             time.sleep(2)
         raise Stop(1, 'fetch from origin failed 5 times')
 
-    # The system drops the lock when its holder exits, however it dies, so a lock is never stale and never taken over.
-    # A sync from before this lock takes the older folder lock instead, so a live holder of that one is waited out too.
+    # The system drops the lock when its holder exits, however it dies, so a lock is never stale and never taken over
     def take_lock(self):
-        try:
-            os.kill(int((self.common_dir / f'{NAME}.lock' / 'pid').read_text().strip()), 0)
-            raise Stop(3, 'a sync of an older version is running; nothing changed')
-        except (OSError, ValueError):
-            pass
         try:
             fd = os.open(self.lock, os.O_RDONLY | os.O_CREAT, 0o644)
         except OSError as e:
@@ -118,6 +120,9 @@ class Sync:
 
     def drop_lock(self):
         if self.lock_fd is not None:
+            if not fcntl:
+                # Windows may release a closed file's byte lock only later, and --session takes it again at once
+                msvcrt.locking(self.lock_fd, msvcrt.LK_UNLCK, 1)
             os.close(self.lock_fd)
             self.lock_fd = None
 
@@ -399,7 +404,7 @@ class Sync:
                 os.path.realpath(top) != os.path.realpath(folder):
             return False
         gd = Path(out(folder, 'rev-parse', '--absolute-git-dir'))
-        if any((gd / n).exists() for n in ('CHERRY_PICK_HEAD', 'sequencer', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD')):
+        if held(gd) or any((gd / n).exists() for n in ('CHERRY_PICK_HEAD', 'sequencer', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD')):
             return False
         code, head = run(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}')
         if code or not ok(self.ws, 'merge-base', '--is-ancestor', head.strip(), self.origin):
@@ -419,7 +424,7 @@ class Sync:
                 folder = Path(os.path.realpath(entry / (entry / 'gitdir').read_text(encoding='utf-8').strip())).parent
             except (OSError, ValueError):
                 continue
-            if folder.parent != tmp or not folder.name.startswith(f'{NAME}.') or str(folder) == waiting:
+            if folder.parent != tmp or not folder.name.startswith(f'{NAME}.') or str(folder) == waiting or held(entry):
                 continue
             (entry / 'locked').unlink(missing_ok=True)
             shutil.rmtree(folder, ignore_errors=True)

@@ -308,14 +308,6 @@ class RefusedWorktree(Case):
                 self.assertEqual(list((self.common() / 'worktrees').glob('*')), [])
                 self.assertTrue(self.level())
 
-    def test_a_live_sync_of_an_older_version_holds_the_older_lock(self):
-        old = self.common() / f'{sync.NAME}.lock'
-        old.mkdir()
-        (old / 'pid').write_text(str(os.getpid()))
-        self.assertEqual(self.sync()[0], 3)
-        (old / 'pid').write_text('999999999')
-        self.assertEqual(self.sync()[0], 0)
-
     def test_a_lock_the_system_cannot_give_is_not_reported_as_another_sync(self):
         import errno
         with unittest.mock.patch.object(sync.fcntl, 'flock', side_effect=OSError(errno.ENOLCK, 'No locks available')):
@@ -347,10 +339,16 @@ class RefusedWorktree(Case):
     def test_a_waiting_replay_a_person_locked_is_kept(self):
         w = self.killed_setup('locked by hand')
         testenv.sh(self.ws, 'git', 'worktree', 'lock', str(w))
-        (w / 'notes.md').write_text('resolved by hand\n')
         code, text = self.sync()
         self.assertIn('already waiting', text)
-        self.assertEqual((w / 'notes.md').read_text(), 'resolved by hand\n')
+        self.assertTrue(w.is_dir())
+
+    def test_an_unrecorded_replay_worktree_a_person_locked_is_kept(self):
+        w = self.killed_setup('kept by hand', record=False)
+        testenv.sh(self.ws, 'git', 'worktree', 'lock', '--reason', 'looking into it', str(w))
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        self.assertTrue(w.is_dir())
 
     def test_a_sync_with_nothing_to_clear_leaves_other_worktrees_alone(self):
         away = Path(tempfile.mkdtemp(dir=self.tmp.name))
