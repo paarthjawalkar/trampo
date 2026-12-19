@@ -44,7 +44,7 @@ def say(text):
 def run(cwd, *args, binary=False):
     """(exit status, stdout) of one git call. Large files are never fetched on the way: this only moves text."""
     r = subprocess.run([*common.GIT, '-C', str(cwd), *args], capture_output=True,
-                       env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_EDITOR': 'true'})
+                       env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_EDITOR': 'true', 'LC_ALL': 'C'})
     return r.returncode, r.stdout if binary else r.stdout.decode('utf-8', 'replace')
 
 
@@ -64,6 +64,25 @@ def blob(cwd, name):
     return data if code == 0 else None
 
 
+# the sync runs git in the C locale, so the lock git sets while it adds a sync's worktree always reads this
+ADDING = 'initializing'
+# the sync's own lock on its replay worktree until setup is done, so a kill at any step of it leaves a sign
+SETTING_UP = 'trampo-sync setup'
+LEFTOVER_AGE = 3600
+
+
+def lock_reason(entry):
+    try:
+        return (entry / 'locked').read_text(encoding='utf-8', errors='replace').strip()
+    except OSError:
+        return None
+
+
+def held(entry):
+    """Whether a person locked this worktree (git worktree lock)."""
+    return lock_reason(entry) not in (None, ADDING, SETTING_UP)
+
+
 class Sync:
     def __init__(self, ws, strand=False):
         self.ws = Path(ws).resolve()
@@ -75,7 +94,7 @@ class Sync:
         self.lock = self.common_dir / f'{NAME}.lock'
         self.list = self.common_dir / f'{NAME}-stranded.txt'
         self.w, self.start, self.local, self.stranded = None, '', [], []
-        self.carry, self.keep = None, None
+        self.carry, self.keep, self.picking = None, None, False
         self.append_only = [EVENT_LOGS, *common.listed(common.config(self.ws), 'append_only')]
 
     # Every session's git shares one lock on origin's ref, so a fetch can lose a race it would win seconds later
@@ -106,14 +125,32 @@ class Sync:
         if self.state.is_file():
             pairs = dict(l.split('=', 1) for l in self.state.read_text().splitlines() if '=' in l)
             self.w, self.start = Path(pairs['worktree']) if pairs.get('worktree') else None, pairs.get('head', '')
+            self.picking = pairs.get('picking') == 'yes'
 
     def remove_worktree(self):
         if self.w:
+            entry = self.entry_of(self.w)
+            # a lock on a folder that is gone, or with no head yet, is stale or git's own from an older sync's locale
+            if entry and held(entry) and self.w.is_dir() and ok(self.w, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'):
+                raise Stop(1, f'{self.w} is locked (git worktree lock): run git worktree unlock {self.w}, then --abort')
+            if entry:
+                (entry / 'locked').unlink(missing_ok=True)
             run(self.ws, 'worktree', 'remove', '--force', str(self.w))
             shutil.rmtree(self.w, ignore_errors=True)
         run(self.ws, 'worktree', 'prune')
         self.state.unlink(missing_ok=True)
         self.w = None
+
+    def entry_of(self, folder):
+        """This repository's worktree entry for the folder, or None."""
+        want = os.path.realpath(Path(folder) / '.git')
+        for entry in (self.common_dir / 'worktrees').glob('*'):
+            try:
+                if os.path.realpath(entry / (entry / 'gitdir').read_text(encoding='utf-8').strip()) == want:
+                    return entry
+            except (OSError, ValueError):
+                continue
+        return None
 
     def head(self, cwd=None):
         return out(cwd or self.ws, 'rev-parse', 'HEAD')
@@ -366,15 +403,54 @@ class Sync:
             raise Stop(1, gained)
         self.restore_carried()
 
-    @staticmethod
-    def abandoned(folder):
+    def abandoned(self, folder):
+        """Whether a recorded replay never started: its folder is gone or empty, or it is this repository's worktree that
+        never reached its first pick, holding no work of a person's, whose head is already on the team's copy."""
         try:
-            return not folder.is_dir() or not any(folder.iterdir())
+            if not folder.is_dir() or not any(folder.iterdir()):
+                return True
         except OSError:
             return False
+        if self.picking:
+            return False
+        code, shared = run(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        top = run(folder, 'rev-parse', '--show-toplevel')[1].strip()
+        if code or not top or os.path.realpath(shared.strip()) != os.path.realpath(self.common_dir) or \
+                os.path.realpath(top) != os.path.realpath(folder):
+            return False
+        gd = Path(out(folder, 'rev-parse', '--absolute-git-dir'))
+        if held(gd) or any((gd / n).exists() for n in ('CHERRY_PICK_HEAD', 'sequencer', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD')):
+            return False
+        code, head = run(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}')
+        if code or not ok(self.ws, 'merge-base', '--is-ancestor', head.strip(), self.origin):
+            return False
+        code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
+        return not code and not said.strip()
+
+    # A sync killed while it set up its replay wrote no record, and its worktree still carries git's or the sync's own
+    # setup lock. It is cleared once that lock is an hour old: a leftover blocks nothing, and by then no git of the
+    # killed sync is still writing in it, whichever lock or file system the workspace has.
+    def clear_leftovers(self):
+        waiting = os.path.realpath(self.w) if self.w else None
+        cleared = False
+        for entry in sorted((self.common_dir / 'worktrees').glob('*')):
+            try:
+                folder = Path(os.path.realpath(entry / (entry / 'gitdir').read_text(encoding='utf-8').strip())).parent
+                age = time.time() - (entry / 'locked').stat().st_mtime
+            except (OSError, ValueError):
+                continue
+            if not folder.name.startswith(f'{NAME}.') or str(folder) == waiting or \
+                    lock_reason(entry) not in (ADDING, SETTING_UP) or age < LEFTOVER_AGE:
+                continue
+            (entry / 'locked').unlink(missing_ok=True)
+            shutil.rmtree(folder, ignore_errors=True)
+            cleared = True
+            say(f'cleared the worktree of a replay setup that was killed: {folder}')
+        if cleared:
+            run(self.ws, 'worktree', 'prune')
 
     def set_up_worktree(self):
-        out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(self.w), self.origin)
+        out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', '--lock', '--reason', SETTING_UP, str(self.w), self.origin)
         # a full checkout per sync fills the disk on a large workspace: only the paths the local commits touch are needed
         paths = sorted({'/' + p for c in self.local if ok(self.ws, 'rev-parse', '-q', '--verify', f'{c}~1')
                         for p in out(self.ws, 'diff', '--name-only', '--no-renames', f'{c}~1', c).splitlines()})
@@ -383,10 +459,11 @@ class Sync:
         out(self.w, 'checkout', '-q')
 
     def start_replay(self):
+        self.clear_leftovers()
         if self.w and self.abandoned(self.w):
             gone = self.w
             self.remove_worktree()
-            say(f'cleared the record of a replay whose worktree is gone or empty: {gone}')
+            say(f'cleared the record of a replay that never started: {gone}')
         if self.w:
             raise Stop(2, f'a replay is already waiting in {self.w}\nsync: run --continue or --abort')
         self.fetch()
@@ -399,12 +476,16 @@ class Sync:
         if not self.local:
             return
         self.w = Path(tempfile.mkdtemp(prefix=f'{NAME}.'))
-        self.state.write_text(f'worktree={self.w}\nhead={self.start}\n')
         try:
             self.set_up_worktree()
         except BaseException:
             self.remove_worktree()
             raise
+        self.state.write_text(f'worktree={self.w}\nhead={self.start}\n')
+        out(self.ws, 'worktree', 'unlock', str(self.w))
+        # past this line a person may settle a pick by hand, even back to the team's copy, so the record is never cleared
+        with self.state.open('a') as f:
+            f.write('picking=yes\n')
         say(f'replaying {len(self.local)} local commit(s) onto {self.origin}')
         if self.strand:
             self.replay_or_strand()
