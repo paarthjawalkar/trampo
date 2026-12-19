@@ -453,8 +453,8 @@ class Sync:
     def set_up_worktree(self):
         add = ('worktree', 'add', '-q', '--no-checkout', '--detach', '--force', '--lock')
         code, _ = run(self.ws, *add, '--reason', SETTING_UP, str(self.w), self.origin)
-        # git before 2.33 refuses --reason on add as a usage error, and its plain --lock leaves no reason, which reads as
-        # a person's lock
+        # git before 2.33 refuses --reason on add as a usage error, and its plain --lock writes "added with --lock", which
+        # reads as a person's lock
         if code == 129:
             out(self.ws, *add, str(self.w), self.origin)
             entry = self.entry_of(self.w)
