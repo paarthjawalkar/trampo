@@ -1,7 +1,7 @@
 # What Trampo supports
 
 This page says where Trampo runs and is tested. A problem outside it is a known limit: it goes in an issue, and a
-change to Trampo is not reviewed or held up for it. A team that runs Trampo somewhere else can propose adding it, with a
+change to Trampo is not held up for it, unless it is a security problem. A team that runs Trampo somewhere else can propose adding it, with a
 way to test it.
 
 | | Supported | How it is tested |
