@@ -171,6 +171,68 @@ SEVERAL_PASSED = (
 )
 
 
+# a search pattern or an indexed key path names a secret file or a key, and reads neither (issues #92 and #94)
+NAMED_NOT_READ = (
+    "jq '.sandbox.filesystem.allowWrite[-1]' w1.settings.json",
+    "jq '.sandbox.filesystem.allowWrite[0]' w1.settings.json",
+    "jq '.a[0][1]' w1.settings.json",
+    "jq '.a.b[2].c' w1.settings.json",
+    "grep -rn '.claude/settings.json' docs",
+    "grep -rn '.claude/settings.json' docs/",
+    "grep -n '.claude/settings.json' docs/a.md",
+    "rg '.claude/settings.json' docs",
+    "rg -n '.env' docs/a.md",
+    "grep '.claude/settings.json'",
+    "grep -n -- '.env' docs/a.md",
+    "grep -n '.env' -- docs/a.md",
+    "nohup grep -rn '.claude/settings.json' docs",
+    "env LC_ALL=C grep -n '.claude/settings.json' docs/a.md",
+)
+# the same shapes reaching a secret, or a call the pattern rule cannot read safely: each still refused
+NAMED_AND_READ = (
+    "jq '.apiKeys[0]' w1.settings.json",
+    "jq '.env[0]' w1.settings.json",
+    "jq '.headers[0]' w1.settings.json",
+    "jq '.a[0].token' w1.settings.json",
+    "jq '.[0]' w1.settings.json",
+    "jq '.a[]' w1.settings.json",
+    "jq '.a[0:2]' w1.settings.json",
+    "jq '.a[\"token\"]' w1.settings.json",
+    "jq '.a[0] | .token' w1.settings.json",
+    "grep -rn '.env' .",
+    "rg '.env'",
+    "grep -rn '.env' cfg",
+    "grep -rn '.env' docs cfg",
+    "grep -n '.env' docs/a.md .env",
+    "grep '.env' .env",
+    "grep '.env' < .env",
+    "grep '.env' <.env",
+    "grep '.env' nothere/.env",
+    "grep \"$(cat .env)\" docs/a.md",
+    "grep -T PORT .env docs/a.md",
+    "grep -e '.env' docs/a.md",
+    "grep -f .env docs/a.md",
+    "grep -r x --include=.env .",
+    "rg x -g '.env' .",
+    "rg --glob .env x .",
+    "grep -R '.env' docs",
+    "rg -L '.env' docs",
+    "rg --follow '.env' docs",
+    "rg -r X '.env' .env",
+    "rg -L PORT .env",
+    "python3 -c \"print('see .claude/settings.json')\"",
+    "sudo grep -rn '.claude/settings.json' docs",
+    "grep -rn '.env' $HOME",
+    "grep '.env' $F",
+    "grep '.env' docs/*",
+    "grep -rn '.env' ~",
+    "grep -rn '.env' gone",
+    "grep '.env' notes",
+    "grep -r '.env' cfglink",
+    "grep -n e e",
+)
+
+
 QUOTED_BUILTINS = (
     ('Bash', {'command': 'echo \'{"a": 1,\n"set"\n}\' > x.json'}),
     ('Bash', {'command': 'printf \'["a",\n"export -p"]\' > x.json'}),
@@ -241,6 +303,22 @@ class SecretRead(unittest.TestCase):
         for tool, given in QUOTED_BUILTINS:
             with self.subTest(given):
                 self.assertIsNone(self.call(tool, given))
+
+    def test_a_pattern_or_indexed_key_naming_a_secret_is_not_a_read_and_a_real_read_still_is(self):
+        (self.ws / '.env').write_text('PORT=1\n')
+        (self.ws / 'docs').mkdir(exist_ok=True)
+        (self.ws / 'docs' / 'a.md').write_text('x\n')
+        (self.ws / 'cfg').mkdir(exist_ok=True)
+        (self.ws / 'cfg' / '.env').write_text('K=1\n')
+        (self.ws / 'notes').symlink_to(self.ws / '.env')
+        (self.ws / 'cfglink').symlink_to(self.ws / 'cfg')
+        (self.ws / 'e').symlink_to(self.ws / '.env')
+        for cmd in NAMED_NOT_READ:
+            with self.subTest(cmd):
+                self.assertIsNone(self.call('Bash', {'command': cmd}))
+        for cmd in NAMED_AND_READ:
+            with self.subTest(cmd):
+                self.assertTrue(self.call('Bash', {'command': cmd}))
 
     def test_ordinary_work_runs(self):
         (self.ws / '.env').write_text('PORT=1\n')

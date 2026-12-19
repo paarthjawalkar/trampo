@@ -6,6 +6,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+- The secrets check no longer refuses a jq key path with an integer index (`jq '.sandbox.filesystem.allowWrite[-1]' <file>`, issue #92); every named key in the path is still checked for a secret word, `env` and `headers`.
+- A shell grep or rg whose pattern names a secret file is no longer refused for the pattern alone (`grep -rn '.claude/settings.json' docs`, issue #94). When the pattern is the first word and every option is a simple flag, the call is judged by what it searches: it is refused when a file it names, or a file a recursive search reaches, is a secret file, also through a link. Any other option, a path the shell would still expand, or a path that is not there keeps the old check of the whole text. A heredoc or quoted program that names a secret file is still refused.
+- `rg -L PORT .env` was let through: the check read rg's `-L` as grep's files-without-match, but in rg it follows links and prints matches. It is now refused, as is a grep naming a link to a secret file.
+
 ### Changed
 - The card mode's review round (section 3, step 4) asks for path-table rows for each new branch, record, parser or verb a fix adds, and a misuse row when it reads input or gates an action, written and tested before the fix's code. A fix that brings in a new concept, such as a verb, a record kind or a state the item did not have, is asked of the owner as a scope change before it is built. It is a practice, not a check: nothing refuses a push without the rows. A workspace set up before this copies the two sentences from the seeds into its `modes/card.md` by hand. (new)
 

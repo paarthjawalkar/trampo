@@ -966,10 +966,18 @@ VAR_USE = re.compile(r'\$(\{#?)?(\w+)(:?\+)?')
 NO_OUTPUT = {'cp', 'mv', 'rm', 'ls', 'touch', 'chmod', 'chown', 'stat', 'test', '[', 'ln', 'mkdir', 'source', '.', 'echo', 'printf',
              'wc', 'file', 'claude', 'tee'}
 GIT_QUIET = {'add', 'commit', 'rm', 'mv', 'status', 'restore', 'checkout', 'reset', 'update-index', 'ls-files', 'check-ignore'}
-KEY_PATH = re.compile(r'(?:\.[A-Za-z_]\w*)+')
+KEY_PATH = re.compile(r'(?:\.[A-Za-z_]\w*(?:\[-?\d+\])*)+')
 GREPS = {'grep', 'egrep', 'fgrep', 'rg'}
 GREP_VALUED = set('efmABCdDgtTjM')
 GREP_QUIET = set('cqlL')
+# rg reads -L as follow links, not as grep's files-without-match
+RG_QUIET = set('cql')
+# options a grep or rg call may carry for its first word to be read as the pattern: each takes no value in either tool,
+# so no word is shifted into the pattern's place; -R and rg's -L follow links, which the walk below does not
+PATTERN_SAFE = set('rnilwHhFcvosxIq') | {'--line-number', '--ignore-case', '--recursive', '--count', '--word-regexp',
+                                         '--fixed-strings', '--invert-match', '--only-matching', '--no-messages',
+                                         '--with-filename', '--no-filename', '--quiet', '--silent', '--hidden',
+                                         '--files-with-matches'}
 GREP_QUIET_LONG = {'--count', '--quiet', '--silent', '--files-with-matches', '--files-without-match'}
 SUBSTITUTION = re.compile(r'\$\(([^()]*)\)|`([^`]*)`|<\(([^()]*)\)')
 SECRET_EXAMPLES = ('.env', '.env.local')
@@ -1059,7 +1067,8 @@ def quiet_grep(toks):
     if not toks or toks[0].rsplit('/', 1)[-1] not in GREPS:
         return False
     opts = grep_options(toks)[0]
-    return bool(opts & GREP_QUIET or opts & GREP_QUIET_LONG)
+    quiet = RG_QUIET if toks[0].rsplit('/', 1)[-1] == 'rg' else GREP_QUIET
+    return bool(opts & quiet or opts & GREP_QUIET_LONG)
 
 
 def named_key(toks):
@@ -1069,7 +1078,7 @@ def named_key(toks):
         args = [a for a in toks[1:] if not a.startswith('-')]
         if {'-f', '--from-file'} & set(toks) or not args or not KEY_PATH.fullmatch(args[0]):
             return False
-        return not any(k in ('env', 'headers') or secret_word(k) for k in args[0].split('.')[1:])
+        return not any(k in ('env', 'headers') or secret_word(k) for k in re.findall(r'\.([A-Za-z_]\w*)', args[0]))
     if prog not in GREPS:
         return False
     opts, args = grep_options(toks)
@@ -1077,6 +1086,35 @@ def named_key(toks):
     if not m or {'e', 'f', '--regexp', '--file'} & opts or not all(secret_path(a) for a in args[1:]) or len(args) < 2:
         return False
     return not secret_word(m.group(1))
+
+
+def search_reads_secret(said, toks, cwd):
+    """For a grep or rg call whose pattern is its first word, whether what it searches names or holds a secret file:
+    the pattern is text to match, not a file it reads. None when the call cannot be read that way, so the caller keeps
+    its check of the whole stage."""
+    if not toks or toks[0].rsplit('/', 1)[-1] not in GREPS or said[len(said) - len(toks):] != toks:
+        return None
+    opts, args = grep_options(toks)
+    if not args or not opts <= PATTERN_SAFE:
+        return None
+    at = next(i for i, t in enumerate(toks[1:], 1) if t == '--' or not t.startswith('-') or t == '-')
+    at += toks[at] == '--'
+    rest = said[:len(said) - len(toks)] + toks[:at] + toks[at + 1:]
+    if names_secret_file(' '.join(rest), rest[1:], cwd):
+        return True
+    walks = toks[0].rsplit('/', 1)[-1] == 'rg' or bool({'r', '--recursive'} & opts)
+    paths = args[1:] or (['.'] if walks else [])
+    for raw in paths:
+        if raw == '-':
+            continue
+        path = normal_path(raw, cwd)
+        # a word the shell would still expand, or a path not there, is judged as before: by its text
+        if not path or re.search(r'[$*?\[{`~]', raw) or not os.path.exists(path):
+            return None
+        real = os.path.realpath(path)
+        if secret_path(real) or walks and os.path.isdir(real) and secrets_under(real):
+            return True
+    return False
 
 
 def names_secret_file(text, toks, cwd):
@@ -1108,6 +1146,9 @@ def stage_leak(stage, cwd):
     in_place = prog == 'sed' and any(re.fullmatch(r'-[a-zA-Z]*i.*|--in-place(?:=.*)?', w) for w in toks[1:])
     if prog in NO_OUTPUT or in_place or prog == 'git' and GIT_QUIET & set(toks[1:3]) or named_key(toks) or quiet_grep(toks):
         return None
+    searched = search_reads_secret(said, toks, cwd)
+    if searched is not None:
+        return 'a file that holds secrets' if searched else None
     return 'a file that holds secrets' if names_secret_file(stage, toks[1:], cwd) else None
 
 

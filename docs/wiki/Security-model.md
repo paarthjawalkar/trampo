@@ -137,7 +137,14 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 - The `secret-read` check (block in the seed) refuses a shell command, file read or search whose text would print a
   `.env` file (all but `.env.example` and `.env.sample`), a runtime or user settings file, a worker's settings file, a
   bare environment dump (`env`, `printenv`, `set`, `export -p`) or a variable whose name says it holds a secret. The
-  way around is one named non-secret key, or the output piped through `core/scripts/mask.py`. A Grep glob is refused
+  way around is one named non-secret key, or the output piped through `core/scripts/mask.py`. A jq key path may
+  carry integer indexes (`.a.b[0]`, `.a[-1]`), and every named key in it is still checked. A shell grep or rg whose
+  first word is the pattern and whose options are all simple flags (`-r`, `-n`, `-i`, `-l`, `-w`, `-F` and the like)
+  is judged by what it searches, not by its pattern: it is refused when a file it names, or a file a recursive search
+  would reach, is a secret file, also through a link. A grep with `-e`, `-f`, `--include`, `-R` or another option,
+  rg with `-L` or `-g`, or a path the shell would still expand (`$HOME`, `~`, a glob) or that is not there, is judged
+  by its whole text as before. A heredoc or quoted program that names a secret file is refused, also when it only
+  writes the name. A Grep glob is refused
   when it names a `.env` or settings file (`settings.local.json`, `*.settings.json`), and is otherwise matched against
   `.env` files only, so a broad glob such as `*.json` can reach a settings file; a Read or shell command naming one is
   still refused. It reads the call's text, never its output, so it narrows the commonest leaks and is not a sandbox: a program
