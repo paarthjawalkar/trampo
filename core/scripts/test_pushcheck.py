@@ -696,10 +696,14 @@ class RecordsFolder(Case):
               'tar -xf a.tar -C .trampo/state/proof', 'tar -xf a.tar --directory=.trampo/state/proof', 'git rm -r .trampo/state/proof',
               f'echo x > ./{P}', f'echo x > sessions/../{P}', f'echo x > "{P}"', 'cd .trampo && echo x > state/proof/runs/X',
               f'f={P}; touch "$f"', f"python3 -c \"open('{P}', 'w')\"", f'echo x 2> {P}', f'cat > {P} <<EOF\nx\nEOF',
-              f'x=$(touch {P})', f'eval "touch {P}"', f'git commit -am x && touch {P}', f'git commit -m "$(touch {P})"')
+              f'x=$(touch {P})', f'eval "touch {P}"', f'git commit -am x && touch {P}', f'git commit -m "$(touch {P})"',
+              f'git commit -m x>{P}', f'git commit -m x>>{P}', f'git commit --message=x>{P}', f'git commit -m x > {P}',
+              f'touch -r b {P}', 'tar -xf a.tar -C .trampo/state/proof', 'tar --extract -f a.tar -C .trampo/state/proof',
+              'tar -x -f a.tar --directory .trampo/state/proof')
     READS = (f'cat {P}', f'head {P}', f'wc -l {P}', f'stat {P}', f'diff {P} b', 'ls .trampo/state/proof/runs',
              'grep -r x .trampo/state/proof', 'find .trampo/state/proof -name X', f'cp {P} /tmp/copy', 'echo .trampo/state/proof/runs',
-             'git commit -m "touch .trampo/state/proof"', f'git tag -m "rm {P}" v1', 'touch notes.md', 'mkdir -p sessions/x', 'mv a b')
+             'git commit -m "touch .trampo/state/proof"', f'git tag -m "rm {P}" v1', f'touch -r {P} /tmp/stamp', f'touch --reference={P} /tmp/stamp',
+             'tar -czf /tmp/out.tgz -C .trampo/state/proof .', 'tar -tf /tmp/a.tar -C .trampo/state/proof', 'touch notes.md', 'mkdir -p sessions/x', 'mv a b')
 
     def test_every_write_spelling_is_refused_and_reads_pass(self):
         (self.ws / self.FOLDER / 'runs').mkdir(parents=True, exist_ok=True)
@@ -714,8 +718,17 @@ class RecordsFolder(Case):
         for cmd in ('echo x > .trampo/STATE/PROOF/runs/X', 'touch .trampo/State/Proof/runs/X', 'rm -rf .trampo/state/PROOF'):
             self.assertEqual(folds, bool(hooks.records_why(self.ws, cmd, None)), cmd)
 
-    def test_letter_case_is_kept_with_no_state_folder(self):
-        self.assertIsNone(hooks.records_why(self.ws / 'nowhere', 'echo x > .trampo/STATE/PROOF/runs/X', None))
+    def test_another_letter_case_is_refused_before_the_state_folder_exists(self):
+        fresh = self.ws / 'fresh'
+        fresh.mkdir()
+        folds = (self.ws / 'FRESH').exists()
+        for cmd in ('mkdir -p .trampo/STATE/PROOF/runs && echo x > .trampo/STATE/PROOF/runs/X', 'touch .trampo/State/Proof/runs/X'):
+            self.assertEqual(folds, bool(hooks.records_why(fresh, cmd, None)), cmd)
+
+    def test_a_message_that_names_touch_writes_no_control_file(self):
+        for cmd in ('git commit -m "touch workspace.yaml defaults"', 'touch -r workspace.yaml /tmp/stamp'):
+            self.assertEqual(set(), hooks.written_controls(self.ws, cmd)[0], cmd)
+        self.assertEqual({'workspace.yaml'}, hooks.written_controls(self.ws, 'touch workspace.yaml')[0])
 
     def test_powershell_verbs_that_write_are_refused_and_reads_pass(self):
         rel = f'{self.FOLDER}/qa-writes/refund-letter'

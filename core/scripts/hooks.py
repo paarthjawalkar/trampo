@@ -38,7 +38,13 @@ REMOVES = re.compile(r'(?<![\w-])(?:rm|unlink|shred|rmdir)\b[^;&|\n]*?(?:' + HOO
 # a record moved out, a folder made or moved, a tree deleted or unpacked into: the folder changes even with no file written
 CHANGES = (r'(?<![\w-])(?:mv|ln|mkdir)\b[^;&|\n]*?' + HOOK_RECORD,
            r'(?<![\w-])find\b[^;&|\n]*?' + HOOK_RECORD + r'[^;&|\n]*?\s-(?:delete|exec\s+(?:rm|unlink|shred|mv))\b',
-           r'(?<![\w-])(?:unzip\b[^;&|\n]*?\s-d\s*|tar\b[^;&|\n]*?\s(?:-C\s*|--directory[=\s]))["\']?(?:\S*/)?' + HOOK_RECORD)
+           r'(?<![\w-])unzip\b[^;&|\n]*?\s-d\s*["\']?(?:\S*/)?' + HOOK_RECORD,
+           r'(?<![\w-])tar\b(?=\s+[a-wyzA-Z]*x|[^;&|\n]*\s(?:-[a-zA-Z]*x[a-zA-Z]*|--extract|--get)(?=[\s=]|$))'
+           r'[^;&|\n]*?\s(?:-C\s*|--directory[=\s])["\']?(?:\S*/)?' + HOOK_RECORD)
+# a commit or tag message, quoted or as one plain word: a plain one ends where a redirect or another command starts
+STATED = re.compile(r'''\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)(?:"[^"]*"|'[^']*'|[^\s<>|;&]+)''')
+# the options of touch that take the next word as their value: a stamp read, a date, a time
+TOUCH_VALUES = ('-r', '--reference', '-d', '--date', '-t')
 AGENT_STATE = r'(?:state/agent-[\w.-]+|\.trampo/agents/[\w.-]+|sessions/agents/[\w.-]+)'
 LEDGER_FILE = r'''telemetry/events/[^\s;&|<>"']*\.jsonl'''
 PROPOSAL = re.compile(r'proposals/([\w.-]+)\.md')
@@ -162,12 +168,33 @@ def said(message):
 
 
 def folds(folder):
-    """Whether the disk ignores letter case under this folder: the same folder answers to its name in capitals."""
-    folder = Path(folder)
-    try:
-        return os.path.samefile(folder, folder.parent / folder.name.upper())
-    except OSError:
-        return False
+    """Whether the disk ignores letter case under this folder, asked of the nearest folder that exists and has a letter in
+    its name: the same folder answers to its name in the other case."""
+    for up in (Path(folder), *Path(folder).parents):
+        other = up.name.swapcase()
+        if other == up.name or not up.exists():
+            continue
+        try:
+            return os.path.samefile(up, up.parent / other)
+        except OSError:
+            return False
+    return False
+
+
+def touched(cmd, pattern, case):
+    """Whether a touch in the command names the pattern among the files it touches, in any position."""
+    for part in shellread.words(cmd):
+        if not part or os.path.basename(part[0]) != 'touch':
+            continue
+        skip = False
+        for word in part[1:]:
+            if skip:
+                skip = False
+            elif word in TOUCH_VALUES:
+                skip = True
+            elif not word.startswith('-') and re.search(pattern, word, case):
+                return True
+    return False
 
 
 def records_why(ws, cmd, path, tool=''):
@@ -178,12 +205,13 @@ def records_why(ws, cmd, path, tool=''):
                 'would be a yes it gave itself. Read them, never write them')
     state = common.state_dir(ws)
     case = re.I if folds(state) else 0
-    runs = '\n'.join(shellread.MESSAGE.sub(said, s) if shellread.COMMIT.match(s) else s for s in shellread.segments(cmd or ''))
+    runs = '\n'.join(STATED.sub(said, s) if shellread.COMMIT.match(s) else s for s in shellread.segments(cmd or ''))
     powershell = tool.lower() == 'powershell' and cmd and PROOF_NAMED.search(cmd) \
         and not all(POWERSHELL_READS.match(seg) for seg in re.split(r'[;\n]|\|\||&&', cmd) if seg.strip())
     if (path and inside(path, common.proof_dir(ws))) or powershell \
             or (cmd and (shellread.shell_write(runs, [f'(?i:{HOOK_RECORD})' if case else HOOK_RECORD], raw=True)
-                         or any(re.search(p, runs, case) for p in (REMOVES.pattern, *CHANGES)))):
+                         or any(re.search(p, runs, case) for p in (REMOVES.pattern, *CHANGES))
+                         or touched(runs, HOOK_RECORD, case))):
         return ('the record of who wrote a QA report and the snapshot of the card check are written only by the hooks '
                 'and checks that read them: a record the session could write or remove would prove nothing. Read them, never change them')
     if (path and ((inside(path, state) and Path(path).name.startswith('agent-')) or inside(path, state.parent / 'agents')

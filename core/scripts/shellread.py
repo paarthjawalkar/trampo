@@ -339,7 +339,7 @@ def shell_write(cmd, names, raw=False, by_target=False):
              rf'(?<![\w-])(?:sed|perl)\b{seg}\s-\w*i{seg}\s{target}',
              rf'(?<![\w-])(?:cp|mv|install|rsync|ln|dd)\b{seg}\s(?:of=)?{target}\s*(?:$|[;&|\n)])',
              rf'(?<![\w-])truncate\b{seg}\s{target}',
-             rf'(?<![\w-])touch\b{seg}\s{target}',
+             rf'(?<![\w-])touch\b{seg}(?<!\s-r)(?<!--reference)\s{target}\s*(?:$|[;&|\n)])',
              rf'>&\s*{target}', rf'\s--outp[a-z]*(?:=|\s+){target}')
     named = re.search(rf'''["'][^\s"']*{name}["']''', cmd) if by_target else True
     return any(re.search(f, cmd, re.M) for f in forms) or bool(named and INTERPRETER.search(cmd) and WRITE_API.search(cmd))
