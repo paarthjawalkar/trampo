@@ -380,6 +380,8 @@ def collides(ws, item, agent=None, run=None):
         return f'sessions/{item}/ is named after the agent {item}'
     if item != run and (Path(ws) / 'sessions' / item / 'run-ledger.md').is_file():
         return f'sessions/{item}/ holds the records of a run'
+    if item != run and item.casefold() in recorded_runs(ws):
+        return f'{item} is the name of a run that plan recorded, so its folder is never read as an item\'s'
     return held(ws, item, agent, run)
 
 
@@ -422,7 +424,6 @@ def apart(run, item):
 
 
 def plan(run, items):
-    record_run(run.ws, run.name)
     ledger = run.ledger()
     for item in items:
         apart(run, item)
@@ -431,6 +432,7 @@ def plan(run, items):
             raise Refused(f'{item} could not be read from the tracker slot: fill the slot, or write its ledger row with an item record')
         ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update(
             title=cell(shown(rows[0].get('title'), 80)), needs=' '.join(str(n) for n in rows[0].get('needs') or []))
+    record_run(run.ws, run.name)
     run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(), f'run {run.name}: plan')
     return lanes(ledger)
 

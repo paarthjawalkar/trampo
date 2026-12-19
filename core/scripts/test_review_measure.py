@@ -180,6 +180,16 @@ class Line(unittest.TestCase):
         self.assertEqual(run.recorded_runs(self.ws), {'sprint'})
         self.assertTrue((common.proof_dir(self.ws) / 'runs' / 'Sprint').is_file())
 
+    def test_a_plan_that_is_refused_records_nothing(self):
+        with self.assertRaises(run.Refused):
+            run.plan(run.Run(self.ws, 'W-9'), ['W-9'])
+        self.assertEqual(run.recorded_runs(self.ws), set())
+
+    def test_an_item_named_like_a_recorded_run_gets_no_worker(self):
+        run.record_run(self.ws, 'W-7')
+        self.assertIn('run', run.collides(self.ws, 'w-7'))
+        self.assertIsNone(run.collides(self.ws, 'W-7', run='W-7'))
+
     def test_a_link_in_the_run_records_is_no_record(self):
         folder = common.proof_dir(self.ws) / 'runs'
         folder.mkdir(parents=True)

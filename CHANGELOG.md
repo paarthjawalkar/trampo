@@ -7,7 +7,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Fixed
-- A ledger a worker writes in its item's folder can no longer take a real run out of the review measure. `run.py plan` records each run's name in `.trampo/state/proof/runs/`, which no worker can write, and a ledger never puts a recorded run in conflict. A run planned before this version is not recorded and keeps the old rule until it is planned again.
+- A ledger a worker writes in its item's folder can no longer take a real run out of the review measure on the copy of the workspace where the run was planned. `run.py plan` records the run's name in `.trampo/state/proof/runs/` once every check of the plan has passed; no worker can write that folder, and an item named like a recorded run gets no worker. A ledger never puts a recorded run in conflict. The record is per machine, like all of `.trampo/state/`: another copy, and a run planned before this version, keep the old rule until the run is planned there.
 - The review measure says when the hand-over record or an agent's state could not be read (`; the hand-over record could not be read, so a folder they name as an item may be counted as a run`). It used to drop that silently, and count a worker's folder as a run.
 
 ## [0.10.2] - 2026-12-19
