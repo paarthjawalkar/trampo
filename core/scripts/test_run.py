@@ -1458,11 +1458,14 @@ class GitFolders(Caches):
         lone = self.clone()
         self.ready()
         self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(lone), run_name='export')
-        self.assertEqual(self.write_as_worker(lone / '.git' / 'config', item='W-3'), '')
+        for rel in ('config', 'hooks/pre-push', 'info/exclude'):
+            self.assertIn('outside what its sandbox', self.write_as_worker(lone / '.git' / rel, item='W-3'), rel)
+        self.assertEqual(self.write_as_worker(lone / '.git' / 'trampo-cache' / 'x', item='W-3'), '')
         self.assertEqual(self.write_as_worker(lone / 'src' / 'app.py', item='W-3'), '')
         self.assertIn('outside what its sandbox', self.write_as_worker(lone / '.git' / 'worktrees' / 'x' / 'HEAD', item='W-3'))
         box = json.loads((self.ws / 'sessions/export/workers/W-3.settings.json').read_text())
-        self.assertIn(f'{(lone / ".git").resolve()}/worktrees', box['sandbox']['filesystem']['denyWrite'])
+        for rel in ('worktrees', 'config', 'hooks', 'info'):
+            self.assertIn(f'{(lone / ".git").resolve()}/{rel}', box['sandbox']['filesystem']['denyWrite'])
         self.assertEqual(box['env']['XDG_CACHE_HOME'], f'{(lone / ".git").resolve()}/trampo-cache')
 
     def test_a_worktree_of_another_workers_clone_is_not_dispatched(self):
@@ -1599,6 +1602,18 @@ class GitFolders(Caches):
         added = Path(self.tmp.name) / 'lone-again'
         testenv.sh(lone, 'git', 'worktree', 'add', '-q', '-b', 'again', str(added))
         self.assertEqual(run.work_area(self.ws, added, 'W-3'), added.resolve())
+
+
+    def test_a_dispatch_refused_while_its_settings_are_worked_out_keeps_the_running_binding(self):
+        self.ready()
+        self.go()
+        before = [f.read_text() for f in self.bindings()]
+        again = Path(self.tmp.name) / 'code-again'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'again', str(again))
+        with mock.patch.object(run, 'settings', side_effect=run.Refused('run: writable_dirs lists x, which is not a full path')):
+            said = self.cmd('dispatch', 'W-1', '--brief', self.brief(BRIEF), '--worktree', str(again), run_name='export', status=1)
+        self.assertIn('writable_dirs', said)
+        self.assertEqual([f.read_text() for f in self.bindings()], before)
 
 
 if __name__ == '__main__':

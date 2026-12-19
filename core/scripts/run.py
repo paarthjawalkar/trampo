@@ -616,10 +616,10 @@ def sandbox(ws, item, tree, hosts=(), git=None):
     gitdir, shared = git if len(git) == 2 else (None, None)
     git_paths = [gitdir, *(f'{shared}/{d}' for d in ('objects', 'refs', 'logs'))] if gitdir else []
     # a lone clone's git folder is the worker's own, but a worktree added to it later is someone else's
-    # a lone clone's git folder is the worker's own, but a worktree added to it later is someone else's; a linked
-    # worktree's pointers decide which git folder a person's later git in it reads
+    # what a person's later git in the checkout reads and runs stays theirs: a clone's config, hooks and info and any
+    # worktree added to it later, and a linked worktree's pointers to its git folders
     if gitdir and gitdir == shared:
-        git_deny = [f'{shared}/worktrees']
+        git_deny = [f'{shared}/{f}' for f in ('worktrees', 'config', 'hooks', 'info')]
     else:
         git_deny = [str(tree / '.git'), *(f'{gitdir}/{f}' for f in ('commondir', 'gitdir', 'config.worktree'))] if gitdir else []
     # A worker opens its own session and files under it: the ledger and the sitting's state, never the records a yes is read
@@ -821,6 +821,8 @@ def dispatch(run, item, brief, worktree):
     if ports is None:
         raise Refused(f'no block of ports under run: ports is free and shared for {item} yet: dispatch it again once one is')
     controller = dispatcher()
+    # worked out before the binding, which replaces the item's running one, so a refusal here leaves that one as it was
+    start = settings(run.ws, item, tree, hosts, ports, controller)
     bind(tree, run.ws, run.name, item, hosts, ports, controller)
     work = run.dir / 'workers'
     work.mkdir(parents=True, exist_ok=True)
@@ -829,7 +831,7 @@ def dispatch(run, item, brief, worktree):
     told, why = keep_item(run.ws, item, item_text(run.ws, item))
     if not told:
         print(f'{item}: the worker gets no copy of its item, because {why}: put what it needs in the brief', file=sys.stderr)
-    (work / f'{item}.settings.json').write_text(json.dumps(settings(run.ws, item, tree, hosts, ports, controller), indent=1), encoding='utf-8')
+    (work / f'{item}.settings.json').write_text(json.dumps(start, indent=1), encoding='utf-8')
     goal = (f'/goal Read {Path(brief).resolve()} as a file and do what it says. Done when the end state under "Done when" in '
             'that file is stated in this conversation with its evidence, or a clean park is stated: what is missing, who owns '
             'it, and the observable condition that resumes it. A refused command is a park: name the exact command, and never reach '

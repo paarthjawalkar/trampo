@@ -767,7 +767,7 @@ def worker_reach_why(ws, data, path):
     # nor in the .git file that tells git which one that is
     own, shared = git
     if own == shared:
-        in_git = inside(path, os.path.join(shared, 'worktrees'))
+        in_git = any(inside(path, os.path.join(shared, f)) for f in ('worktrees', 'config', 'hooks', 'info'))
     else:
         tree = str(bound['worktree'])
         in_git = inside(path, shared) and not inside(path, own) and not inside(path, tree) or \
