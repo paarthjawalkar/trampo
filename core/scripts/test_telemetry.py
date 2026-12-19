@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -364,6 +365,235 @@ class Disclosure(unittest.TestCase):
             self.assertIn(name, text)
         for cls in telemetry.FAULT_CLASS_NAMES:
             self.assertIn(f'`{cls}`', text)
+
+
+class Share(Case):
+    ONE_MONTH = 28
+
+    def setUp(self):
+        super().setUp()
+        self.turn_on()
+        self.n = 0
+
+    def label(self, verdict, n, day='2026-12-05'):
+        for _ in range(n):
+            self.n += 1
+            common.append(self.ws, 'rev', {'kind': 'review', 'ev': 'finding', 'verdict': verdict, 'subject': NAMES[8],
+                                           'refs': [f'{NAMES[8]}:{self.n}'], 'note': NAMES[5], 'who': NAMES[1],
+                                           'category': 'correctness'}, ts=f'{day}T10:00:00Z')
+
+    def fill(self):
+        self.label('fixed', 14)
+        self.label('rejected', 6)
+        self.label('ignored', 5)
+        for n, answer in enumerate(('matched',) * 9 + ('corrected',)):
+            common.append(self.ws, 'chk', {'kind': 'review', 'ev': 'labelcheck', 'subject': NAMES[8], 'refs': [f'{NAMES[8]}:{n}'],
+                                           'verdict': 'fixed', 'outcome': answer, 'note': NAMES[5]}, ts='2026-12-06T10:00:00Z')
+        for item in ('a', 'b', 'c', 'd', 'e', 'f'):
+            common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'usage', 'refs': [NAMES[9] + item],
+                                           'usage': {'check': 'release', 'verdict': 'WATCHING'}}, ts='2026-12-04T10:00:00Z')
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'escape', 'subject': NAMES[9] + 'a', 'note': 'watch-failed',
+                                       'refs': ['review', 'qa']}, ts='2026-12-05T10:00:00Z')
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'escape', 'subject': NAMES[9] + 'b', 'note': 'watch-failed',
+                                       'refs': ['qa']}, ts='2026-12-05T10:00:00Z')
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'usage', 'refs': [NAMES[9] + 'old'],
+                                       'usage': {'check': 'release', 'verdict': 'WATCHING'}}, ts='2026-09-04T10:00:00Z')
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'escape', 'subject': NAMES[9] + 'old', 'note': 'watch-failed',
+                                       'refs': ['review', 'qa']}, ts='2026-12-05T10:00:00Z')
+        for n, minutes in enumerate((10, 20, 30)):
+            common.append(self.ws, 'rev', {'kind': 'review', 'ev': 'usage', 'refs': [f'{NAMES[8]}:r{n}'],
+                                           'usage': {'minutes': minutes, 'cost': 1.5, 'session': NAMES[4]}}, ts='2026-12-05T10:00:00Z')
+        for n, verdict in enumerate(('PASS', 'PASS', 'FAIL')):
+            d = self.ws / 'sessions' / f'done{n}'
+            d.mkdir(parents=True)
+            (d / 'qa-report.md').write_text(f'# QA report\n\nAbout {NAMES[8]} for {NAMES[2]}\n\n'
+                                            f'## Pass 1, 2026-12-05 10:00 UTC, base aaaaaaa head bbbbbbb\n\nVerdict: {verdict}\n')
+        log = self.ws / '.trampo' / 'state' / 'hook-log.jsonl'
+        log.parent.mkdir(parents=True, exist_ok=True)
+        rows = [{'ts': '2026-12-05T10:00:00Z', 'hook': 'gate', 'would_block': True, 'why': NAMES[8]},
+                {'ts': '2026-12-05T10:00:00Z', 'hook': 'gate', 'would_block': True},
+                {'ts': '2026-12-05T10:00:00Z', 'hook': NAMES[9], 'would_block': True, 'why': NAMES[5]},
+                {'ts': '2026-12-05T10:00:00Z', 'hook': 'prepush', 'would_block': False}]
+        log.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+
+    def share(self):
+        out = io.StringIO()
+        with no_network() as calls, contextlib.redirect_stdout(out), mock.patch('urllib.request.urlopen') as urlopen, \
+                mock.patch.object(telemetry.urllib.request.OpenerDirector, 'open') as opened:
+            code = telemetry.main([str(self.ws), 'share'], now=NOW)
+        self.assertEqual((calls, urlopen.call_count, opened.call_count), ([], 0, 0))
+        return code, out.getvalue()
+
+    def exported(self):
+        files = sorted((telemetry.sent_dir(self.ws)).glob('share-*.json'))
+        return files, [json.loads(f.read_text()) for f in files]
+
+    def test_it_writes_the_export_to_the_sent_folder_with_a_dated_name_and_prints_it_in_full(self):
+        self.fill()
+        code, said = self.share()
+        files, docs = self.exported()
+        self.assertEqual((code, [f.name for f in files]), (0, ['share-2026-12-09.json']))
+        self.assertIn(files[0].read_text().strip(), said)
+
+    def test_the_export_holds_exactly_the_listed_fields_and_only_bands_and_counts(self):
+        self.fill()
+        self.share()
+        doc = self.exported()[1][0]
+        self.assertEqual(set(doc), set(telemetry.SHARE_FIELDS))
+        self.assertEqual(doc['precision_band'], '70-79')
+        self.assertEqual(doc['ignored_share_band'], '20-29')
+        self.assertEqual(doc['label_agreement_band'], '90-100')
+        self.assertEqual(doc['qa_verdicts'], {'PASS': 2, 'FAIL': 1, 'CANNOT-VERIFY': 0, 'SKIPPED': 0})
+        self.assertEqual(doc['gate_refusals'], {'gate': 2, 'other': 1})
+        self.assertEqual(doc['escapes'], {'review': '10-19', 'qa': '30-39'})
+        self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (20, 1.5))
+        self.assertNotIn('14', json.dumps({k: v for k, v in doc.items() if k.startswith('precision')}))
+
+    def usage(self, kind='review', n=0, **fields):
+        common.append(self.ws, 'x', {'kind': kind, 'ev': 'usage', 'refs': [f'{NAMES[8]}:u{n}'], 'usage': fields}, ts='2026-12-05T10:00:00Z')
+
+    def qa(self, name, when, verdict='PASS'):
+        d = self.ws / 'sessions' / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'qa-report.md').write_text(f'## Pass 1, {when} 10:00 UTC, base aaaaaaa head bbbbbbb\n\nVerdict: {verdict}\n')
+
+    def doc(self):
+        self.share()
+        return self.exported()[1][-1]
+
+    def test_the_escapes_are_a_band_per_stage_and_too_few_under_5_released_changes(self):
+        for item in ('a', 'b', 'c', 'd'):
+            common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'usage', 'refs': [item], 'usage': {'check': 'release', 'verdict': 'FAIL'}},
+                          ts='2026-12-04T10:00:00Z')
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'escape', 'subject': 'a', 'note': 'watch-failed', 'refs': ['qa']},
+                      ts='2026-12-05T10:00:00Z')
+        self.assertEqual(self.doc()['escapes'], {'review': 'too-few', 'qa': 'too-few'})
+        common.append(self.ws, 'rel', {'kind': 'release', 'ev': 'usage', 'refs': ['e'], 'usage': {'check': 'release', 'verdict': 'FAIL'}},
+                      ts='2026-12-04T10:00:00Z')
+        self.assertEqual(self.doc()['escapes'], {'review': '0-9', 'qa': '20-29'})
+
+    def test_an_escape_against_qa_alone_counts_for_qa_alone_and_one_of_a_change_released_before_the_window_for_neither(self):
+        doc = self.fill_doc()
+        self.assertEqual((doc['escapes']['review'], doc['escapes']['qa']), ('10-19', '30-39'))
+
+    def fill_doc(self):
+        self.fill()
+        return self.doc()
+
+    def test_a_qa_pass_dated_before_the_window_is_not_counted(self):
+        self.qa('early', '2026-10-01')
+        self.qa('inside', '2026-12-05')
+        self.assertEqual(self.doc()['qa_verdicts']['PASS'], 1)
+
+    def test_the_medians_are_rounded_to_their_step(self):
+        for n, (minutes, cost) in enumerate(((7, 0.35), (9, 0.39), (8, 0.37))):
+            self.usage(n=n, minutes=minutes, cost=cost)
+        doc = self.doc()
+        self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (10, 0.4))
+
+    def test_a_qa_report_that_is_a_link_is_not_read(self):
+        real = self.ws / 'real.md'
+        real.write_text('## Pass 1, 2026-12-05 10:00 UTC, base aaaaaaa head bbbbbbb\n\nVerdict: PASS\n')
+        d = self.ws / 'sessions' / 'linked'
+        d.mkdir(parents=True)
+        (d / 'qa-report.md').symlink_to(real)
+        self.assertEqual(self.doc()['qa_verdicts']['PASS'], 0)
+
+    def test_three_label_checks_are_too_few_to_band(self):
+        for n in range(3):
+            common.append(self.ws, 'chk', {'kind': 'review', 'ev': 'labelcheck', 'subject': 's', 'refs': [f's:{n}'], 'verdict': 'fixed',
+                                           'outcome': 'matched'}, ts='2026-12-06T10:00:00Z')
+        self.assertEqual(self.doc()['label_agreement_band'], 'too-few')
+
+    def test_a_boolean_is_not_a_number_of_minutes_or_cost(self):
+        self.usage(n=1, minutes=True, cost=True)
+        doc = self.doc()
+        self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (None, None))
+
+    def test_a_value_that_is_not_finite_is_dropped_before_the_median(self):
+        for n, minutes in enumerate((float('nan'), float('inf'), 10)):
+            self.usage(n=n, minutes=minutes, cost=float('nan'))
+        code, _ = self.share()
+        self.assertEqual(code, 0)
+        doc = self.exported()[1][-1]
+        self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (10, None))
+
+    def test_only_review_usage_moves_the_review_medians(self):
+        self.usage(kind='qa', n=1, minutes=50, cost=9)
+        self.usage(kind='agent', n=2, minutes=50, cost=9)
+        self.usage(kind='review', n=3, minutes=10, cost=1)
+        doc = self.doc()
+        self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (10, 1))
+
+    def test_no_subject_path_name_or_free_text_leaves_even_when_the_events_carry_them(self):
+        self.fill()
+        _, said = self.share()
+        text = said + ''.join(f.read_text() for f in self.exported()[0])
+        for name in NAMES:
+            self.assertNotIn(name, text)
+        self.assertNotIn(str(self.ws), text)
+        self.assertNotIn(self.standin.url, text)
+
+    def test_a_share_is_a_band_of_ten_points_whatever_its_edge(self):
+        for good, total, want in ((0, 20, '0-9'), (9, 20, '40-49'), (14, 20, '70-79'), (15, 20, '70-79'), (79, 100, '70-79'),
+                                  (16, 20, '80-89'), (18, 20, '90-100'), (19, 20, '90-100'), (20, 20, '90-100'), (5, 19, 'too-few')):
+            self.assertEqual(telemetry.band(good, total, 20), want, (good, total))
+
+    def test_a_precision_that_rests_on_too_few_findings_is_too_few_to_read_not_a_band(self):
+        self.label('fixed', 5)
+        self.label('rejected', 5)
+        self.share()
+        doc = self.exported()[1][0]
+        self.assertEqual((doc['precision_band'], doc['ignored_share_band'], doc['label_agreement_band']),
+                         ('too-few', 'too-few', 'none'))
+
+    def test_it_prints_a_prefilled_issue_link_and_the_same_text_to_paste_and_says_nothing_was_sent(self):
+        self.fill()
+        _, said = self.share()
+        url = next(l for l in said.splitlines() if l.startswith('https://github.com/trampo-framework/trampo/issues/new?'))
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        file_text = self.exported()[0][0].read_text().strip()
+        self.assertIn(file_text, query['body'][0])
+        self.assertIn(query['body'][0], said)
+        self.assertIn('Nothing has been sent', said)
+
+    def test_a_week_of_no_data_still_exports_without_failing(self):
+        code, _ = self.share()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.exported()[1][0]['precision_band'], 'too-few')
+
+    def test_it_is_refused_and_writes_nothing_when_telemetry_is_off_any_of_the_four_ways(self):
+        self.fill()
+        for how in ('env', 'dnt', 'marker', 'endpoint'):
+            with self.subTest(how=how):
+                env = {'TRAMPO_TELEMETRY': '0'} if how == 'env' else {'DO_NOT_TRACK': '1'} if how == 'dnt' else {}
+                with mock.patch.dict(os.environ, env):
+                    if how == 'marker':
+                        telemetry.off(self.ws)
+                    if how == 'endpoint':
+                        self.drop_endpoint()
+                    code, said = self.share()
+                self.assertEqual(code, 1)
+                self.assertIn('Telemetry is off', said)
+                self.assertFalse(telemetry.sent_dir(self.ws).exists() and list(telemetry.sent_dir(self.ws).glob('share-*')))
+                self.assertNotIn('issues/new', said)
+
+    def test_a_worker_cannot_run_it(self):
+        import agent
+        import run
+        self.fill()
+        for name in (telemetry.reader.ENV, run.WORKER_ENV, agent.AGENT_ENV):
+            with self.subTest(name), mock.patch.dict(os.environ, {name: 'x'}):
+                code, said = self.share()
+            self.assertEqual(code, 1)
+            self.assertEqual(self.exported()[0], [])
+
+    def test_the_export_fields_are_all_in_telemetry_md_with_a_reason(self):
+        doc = (ROOT / 'TELEMETRY.md').read_text()
+        for field in telemetry.SHARE_FIELDS:
+            row = next((l for l in doc.splitlines() if l.startswith(f'| `{field}`')), None)
+            self.assertIsNotNone(row, field)
+            self.assertGreater(len(row.split('|')[-2].strip()), 10, row)
 
 
 if __name__ == '__main__':

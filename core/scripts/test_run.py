@@ -303,6 +303,13 @@ class CardCheckDispatch(DispatchWorld):
         self.card(record())
         self.assertIn('--bg', self.go())
 
+    def test_a_dispatch_takes_the_snapshot_in_any_mode(self):
+        self.ready()
+        self.card(record('money'))
+        self.assertIn('--bg', self.go())
+        snap = json.loads((self.ws / '.trampo/state/proof/card-check/W-1.json').read_text())
+        self.assertEqual(['money'], snap['touches'])
+
     def test_log_and_the_default_start_an_item_with_gaps(self):
         self.ready()
         self.card(record(tests=[]))
@@ -345,6 +352,12 @@ class Dispatch2(DispatchWorld):
         seed = (HERE.parent / 'seeds/workspace.yaml').read_text()
         for key in ('allowed_domains:', 'forbidden_domains:', 'credential_dirs:', 'credential_env:', 'probe_must_pass:', 'probe_must_fail:'):
             self.assertIn(key, seed)
+
+    def test_a_workers_sandbox_cannot_write_the_proof_records(self):
+        box = run.sandbox(self.ws, 'W-1', self.ws / 'tree')['filesystem']
+        self.assertIn(str(self.ws.resolve() / '.trampo/state/proof'), box['denyWrite'])
+        self.assertIn(str(self.ws.resolve() / '.trampo/state'), box['allowWrite'])
+        self.assertNotIn('qa-writes', ' '.join(box['allowWrite']))
 
     def test_the_credential_folders_the_team_lists_are_neither_read_nor_written_by_a_worker(self):
         self.team('run:\n  credential_dirs:\n    - ~/.cloud-keys\n')

@@ -5,8 +5,10 @@ table, never the prose, and text in a cell is shown as data. Fenced code and HTM
 1 on gaps, 2 on a record it cannot read, which includes two headings of a table it reads."""
 import argparse
 import json
+import os
 import re
 import sys
+import time
 import unicodedata
 from pathlib import Path
 
@@ -16,6 +18,7 @@ from untrusted import DATA, shown
 MAX_GAPS = 3
 MIN_CRITERIA, MAX_CRITERIA, MAX_SIZE = 3, 5, 200
 SURFACES = ('gate', 'approval', 'sandbox', 'path-check', 'untrusted-input')
+PROVED = ('money', 'personal-data')
 CARD = re.compile(r'[\w#][\w.#:-]*')
 CELL = re.compile(r'(?<!\\)\|')
 CLOSED_COMMENT = re.compile(r'<!--.*?-->')
@@ -121,16 +124,166 @@ def table(rows, heading, columns):
     return [{c: cell(r[head.index(c.lower())]) if head.index(c.lower()) < len(r) else '' for c in columns} for r in rows[1:]]
 
 
-def touches(secs):
-    """True when any Touches row names a surface, False when they all say none, None when there is none or a word is unknown."""
+EDGE = '`*_"\'.,;:!?()[]'
+KNOWN = SURFACES + PROVED + ('none',)
+SESSION_CAP = 4 * 1024 * 1024
+FIRM = re.compile(r'Touches: [\w-]+|bug item')
+
+
+def words_of(text):
+    """The words of a cell, lower case, with backticks, asterisks, quotes and trailing punctuation taken off each, and
+    `personal data` and `personal_data` read as personal-data."""
+    text = re.sub(r'personal[\s_]+data', 'personal-data', text.lower())
+    return [w for w in (w.strip(EDGE) for w in re.split(r'[\s,;]+', text)) if w]
+
+
+def label_of(row):
+    """The label of a table row, read the way its value is: decoration, invisible characters and a trailing colon do not matter."""
+    return ' '.join(words_of(cell(row[0]))) if row else ''
+
+
+def touch_words(secs):
+    """Every word of the Touches rows, normalised by words_of, or None when there is no Touches row."""
     words, seen = [], False
     for row in secs[''][1:]:
-        if row and row[0].lower() == 'touches':
+        if label_of(row) == 'touches':
             seen = True
-            words += [w for w in re.split(r'[\s,;]+', ' '.join(row[1:]).strip().lower()) if w] or ['?']
-    if not seen or any(w not in SURFACES and w != 'none' for w in words):
+            words += words_of(' '.join(row[1:])) or ['?']
+    return words if seen else None
+
+
+def touches(secs):
+    """True when any Touches row names a surface, False when they all say none, money or personal-data, None when there is none
+    or a word is unknown. Money and personal data need no misuse table."""
+    words = touch_words(secs)
+    if words is None or any(w not in KNOWN for w in words):
         return None
     return any(w in SURFACES for w in words)
+
+
+def facts(ws, card):
+    """(Touches words or None, Kind words or None) of the record, each None when the record has no such row, or None when the
+    record cannot be read. A Kind row that is empty or unedited gives an empty list."""
+    try:
+        rel = f'sessions/{card}/session.md'
+        if not CARD.fullmatch(str(card)) or common.path_problem(ws, rel):
+            return None
+        text = common.read_record(Path(ws) / rel, SESSION_CAP)
+        if text is None:
+            return None
+        secs, _ = sections(text)
+    except OSError:
+        return None
+    kinds = [words_of(cell(' '.join(row[1:]))) for row in secs[''][1:] if label_of(row) == 'kind']
+    return touch_words(secs), ([w for k in kinds for w in k] if any(kinds) else [] if kinds else None)
+
+
+def reason_of(touches, kind):
+    """The reason Touches and Kind give: `Touches: <word>` for a word that is money, personal-data or a security surface,
+    `Touches: <word> is not a known word`, `bug item` for a Kind word that starts with bug (or is defect), `Kind is not set`
+    for a Kind row that is empty or unedited, else None."""
+    for word in touches or []:
+        if word in SURFACES + PROVED:
+            return f'Touches: {word}'
+    for word in touches or []:
+        if word not in KNOWN:
+            return f'Touches: {word} is not a known word'
+    if any(w.startswith('bug') or w == 'defect' for w in kind or []):
+        return 'bug item'
+    return 'Kind is not set' if kind == [] else None
+
+
+def snapshot_path(ws, item):
+    return common.proof_dir(ws) / 'card-check' / (re.sub(r'[^\w.-]', '', str(item)) + '.json')
+
+
+def shaped(got):
+    """Whether a state file has the fields of one this module wrote: anything else is no record."""
+    def words(v):
+        return v is None or isinstance(v, list) and all(isinstance(w, str) for w in v)
+    return (('code' not in got or type(got['code']) is int and got['code'] in (0, 1, 2))
+            and words(got.get('touches')) and words(got.get('kind')) and words(got.get('reasons'))
+            and ('firm' not in got or isinstance(got['firm'], str) and bool(FIRM.fullmatch(got['firm']))))
+
+
+def state_of(ws, item):
+    """The raw state file of an item's card check: the snapshot fields, once taken, and `firm`, the reason that only rises."""
+    try:
+        got = json.loads(common.read_record(snapshot_path(ws, item)) or '')
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) and shaped(got) else {}
+
+
+def snapshot_of(ws, item):
+    """The snapshot of the item's card check, {code, reasons, touches, kind, at, ...}, or None when none was taken."""
+    got = state_of(ws, item)
+    return got if 'code' in got else None
+
+
+def put_state(ws, item, state):
+    """The only writer of an item's state. Whatever it writes, `firm` is raised from the Touches and Kind it holds when it
+    holds none, so a state written with a snapshot cannot lack the reason the snapshot shows."""
+    firm = reason_of(state.get('touches'), state.get('kind'))
+    if not FIRM.fullmatch(str(state.get('firm') or '')) and firm and FIRM.fullmatch(firm):
+        state = {**state, 'firm': firm}
+    common.write_record(snapshot_path(ws, item), json.dumps(state))
+
+
+def ratchet(ws, item):
+    """The firm mutation reason of the item, which only rises. Every read of the card check, in any context, records the
+    firm reason it sees in the item's state when none is kept, and nothing lowers it: the record is a file the worker
+    writes, and lowering Touches or Kind later must not lift a proof. The reason comes from the kept `firm`, else from the
+    Touches and Kind of a kept snapshot, else from the record. What protects the file is the gate, which refuses the
+    session's own writes to that folder."""
+    state = state_of(ws, item)
+    if FIRM.fullmatch(str(state.get('firm') or '')):
+        return state['firm']
+    reason = reason_of(state.get('touches'), state.get('kind'))
+    if not (reason and FIRM.fullmatch(reason)):
+        got = facts(ws, item)
+        reason = reason_of(*got) if got else None
+    if reason and FIRM.fullmatch(reason):
+        put_state(ws, item, {**state, 'firm': reason})
+        return reason
+    return None
+
+
+def trusted():
+    """Whether this process is neither a worker nor an agent. Only a trusted path sets the card-check result of an item,
+    since a worker could set one for an item it does not work on, from a record it has written."""
+    import telemetry
+    return not telemetry.in_worker()
+
+
+def snapshot(ws, item):
+    """Take the snapshot of the item's card check where work on it starts (a dispatch, a person's card session start), and
+    keep the first one. The mutation reason is recorded here too, as in every read. A record that cannot be read, or a call
+    made inside a worker or an agent, returns the snapshot and keeps no result. Never raises."""
+    kept = snapshot_of(ws, item)
+    if kept:
+        ratchet(ws, item)
+        return kept
+    r = _check(ws, item)
+    got = facts(ws, item)
+    ratchet(ws, item)
+    snap = {'code': r.code, 'reasons': [g['kind'] for g in r.gaps] or ([r.reason] if r.reason else []),
+            'touches': got[0] if got else None, 'kind': got[1] if got else None,
+            'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+    if r.code != 2 and trusted():
+        put_state(ws, item, {**state_of(ws, item), **snap})
+    return snap
+
+
+def mutation_reason(ws, card):
+    """Why a PASS on this card needs a mutation proof, or None: the firm reason the item has had (a Touches word of money,
+    personal-data or a security surface, or a bug Kind), else the record as it is now, where an unknown word or an unset
+    Kind lifts when the record is fixed."""
+    firm = ratchet(ws, card)
+    if firm:
+        return firm
+    got = facts(ws, card)
+    return reason_of(*got) if got else None
 
 
 def gaps_of(text):
@@ -176,8 +329,8 @@ def gaps_of(text):
             gap('no-test', f'Requirement-to-test map, requirement "{q(req, 40)}"', f'Which test proves requirement "{q(req)}"?')
     needs = touches(secs)
     if needs is None:
-        gap('touches-unknown', 'Field table, row Touches', 'Does the item touch a gate, approval, sandbox, path check or untrusted '
-            f'input? Set the Touches field to none, or to those it touches ({", ".join(SURFACES)}).')
+        gap('touches-unknown', 'Field table, row Touches', 'Does the item touch a gate, approval, sandbox, path check, untrusted input, money or personal data? '
+            f'Set the Touches field to none, or to those it touches ({", ".join(SURFACES)}, {", ".join(PROVED)}).')
     elif needs:
         misuse = secs.get('misuse table')
         rows = table(misuse, 'Misuse table', ['Who', 'Input they control', 'What the code must refuse', 'Test']) if misuse else []
@@ -193,7 +346,13 @@ def gaps_of(text):
 
 
 def check(ws, card):
-    """The card check of `sessions/<card>/session.md`. Never raises."""
+    """The card check of `sessions/<card>/session.md`, which also records the item's firm mutation reason. Never raises."""
+    r = _check(ws, card)
+    ratchet(ws, card)
+    return r
+
+
+def _check(ws, card):
     rel = f'sessions/{card}/session.md'
     try:
         if not CARD.fullmatch(str(card)):

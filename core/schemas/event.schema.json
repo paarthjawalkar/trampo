@@ -63,9 +63,11 @@
         "finding",
         "promoted",
         "replay",
-        "judged"
+        "judged",
+        "escape",
+        "labelcheck"
       ],
-      "description": "approve is written only by the gate hook; write and remove only by the journal; spend only by the slot runner, when a merge uses an approver's yes; settle only by the rule book; finding, promoted, replay and judged only by the review agent"
+      "description": "approve is written only by the gate hook; write and remove only by the journal; spend only by the slot runner, when a merge uses an approver's yes; settle only by the rule book; finding, promoted, replay and judged only by the review agent; escape only by the release monitor's tick; labelcheck only by the label check, run by a person"
     },
     "subject": {
       "type": "string",
@@ -260,6 +262,13 @@
     "head": {
       "type": "string",
       "description": "on a posted finding: the head commit the change was reviewed at, which a replay of the held-out set runs at"
+    },
+    "gap": {
+      "enum": [
+        "criterion-gap",
+        "build-miss"
+      ],
+      "description": "on a finding that proved real: criterion-gap when its item's card check had gaps, build-miss when the card check passed"
     },
     "core_version": {
       "type": "string",
