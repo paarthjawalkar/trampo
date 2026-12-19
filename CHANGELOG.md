@@ -6,6 +6,11 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+- An item named like a recorded run is refused with the record file it can be freed by (`.trampo/state/proof/runs/<run>`); nothing removes the record, so a person removes it once the run is over.
+- The telemetry export's new `review_unread` field counts the phase logs the review measure left out and the records it could not read, with no names, so the export says when `review_rounds` may miss a run.
+- The docs say what guards the proof folder: a sandboxed worker's sandbox denies writes to all of it, and the hook's shell rule, for a session with no sandbox, refuses only a redirect or a removal that names the literal text `state/proof`, so a `cd` into `.trampo/state` gets past it.
+
 ## [0.10.4] - 2026-12-19
 
 ### Added

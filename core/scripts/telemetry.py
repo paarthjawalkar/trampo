@@ -66,7 +66,7 @@ FAULT_CLASSES = (
 )
 SHARE_DAYS, SHARE_MIN, CHECK_MIN, ESCAPE_MIN = 28, event.KNOWN_MIN, 10, 5
 SHARE_FIELDS = ('trampo_version', 'window_days', 'precision_band', 'ignored_share_band', 'label_agreement_band', 'qa_verdicts',
-                'gate_refusals', 'escapes', 'review_rounds', 'review_minutes_median', 'review_cost_median')
+                'gate_refusals', 'escapes', 'review_rounds', 'review_unread', 'review_minutes_median', 'review_cost_median')
 SHARE_HOOKS = ('gate', 'sync-gate', 'needs-you', 'session-sync', 'prepush', 'worker-guard', 'secret-read', 'agent-launch',
                'push-check')
 QA_WORDS = (*event.VERDICTS, 'SKIPPED')
@@ -363,7 +363,7 @@ def share_doc(ws, now):
     checks = [e for e in events if e.get('ev') == 'labelcheck' and event.in_window(e, since, until)]
     released = {i for i, ts in event.release_times(events).items() if event.in_window({'ts': ts}, since, until)}
     escaped = [e for e in events if e.get('ev') == 'escape' and e.get('subject') in released]
-    rounds = event.review_rounds(ws, since, until)[0]
+    rounds, left_out, unread = event.review_rounds(ws, since, until)
     usage = [e['usage'] for e in events if e.get('ev') == 'usage' and e.get('kind') == 'review' and isinstance(e.get('usage'), dict)
              and event.in_window(e, since, until)]
     numbers = lambda key: [u[key] for u in usage if isinstance(u.get(key), (int, float)) and not isinstance(u.get(key), bool)
@@ -376,6 +376,7 @@ def share_doc(ws, now):
             'escapes': {s: band(len({e['subject'] for e in escaped if s in (e.get('refs') or [])}), len(released), ESCAPE_MIN)
                         for s in event.ESCAPE_STAGES},
             'review_rounds': {'median': statistics.median(rounds.values()), 'most': max(rounds.values())} if rounds else None,
+            'review_unread': {'phase_logs_left_out': left_out, 'records_unread': len(unread)},
             'review_minutes_median': median_of(numbers('minutes'), 5), 'review_cost_median': median_of(numbers('cost'), 0.1)}
 
 
