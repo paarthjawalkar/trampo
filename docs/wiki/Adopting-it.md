@@ -8,7 +8,7 @@ One person on their own can take the lite setup instead (card mode and runbooks,
 
 ## Before you start
 
-- Python 3, tested on 3.12.
+- Python 3.12 or later and git 2.31 or later, on macOS or Linux ([what is supported](../supported.md)).
 - For `storage: git`: a recent git (the scripts use worktrees and `rev-parse --path-format`), and ideally a shared
   repository that exists and has no branch yet.
 - One person who will be an approver and who runs setup.

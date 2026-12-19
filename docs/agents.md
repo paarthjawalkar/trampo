@@ -248,7 +248,7 @@ The timer is outside any session and runs `modules/mode-agents/loop/agent-loop.s
 
 - macOS: a launchd agent with `StartInterval` set to the interval in seconds and `ProgramArguments` the script and its three arguments.
 - Linux: a systemd user timer (`OnUnitActiveSec`) with a service that runs the script, or a crontab line.
-- Windows: a Task Scheduler task that repeats at the interval and runs the script under a POSIX shell, or `agent.py` directly.
+- Windows, which is not supported or tested ([what is supported](supported.md)): a Task Scheduler task that repeats at the interval and runs the script under a POSIX shell, or `agent.py` directly.
 
 ## Who starts and stops an agent
 
