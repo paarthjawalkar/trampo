@@ -337,6 +337,8 @@ def apply(run, batch):
             ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update({k: cell(v) for k, v in given.items()})
         else:
             raise Refused(f'record {n}: op is one of block, edit, move, item')
+    if any(isinstance(r, dict) and r.get('op') == 'item' for r in batch['records']):
+        record_run(run.ws, run.name)
     return ledger, log, register
 
 
@@ -393,7 +395,7 @@ def held(ws, item, agent, run):
         if f.stem == agent:
             continue
         try:
-            if item in agents.holds(ws, f.stem):
+            if item.casefold() in {str(u).casefold() for u in agents.holds(ws, f.stem)}:
                 return f'sessions/{item}/ belongs to the agent {f.stem}, whose worker writes it'
         except agents.Damaged:
             return f'sessions/{item}/ may belong to the agent {f.stem}, whose state cannot be read'
@@ -402,7 +404,9 @@ def held(ws, item, agent, run):
             other = Run(ws, f.parent.name)
         except Refused:
             continue
-        if other.name != run and item in other.ledger() and other.phases().get(item, 'Open') not in ('Open', 'Abandoned', *PERSONS):
+        phases = other.phases()
+        same = [i for i in other.ledger() if i.casefold() == item.casefold()]
+        if other.name != run and any(phases.get(i, 'Open') not in ('Open', 'Abandoned', *PERSONS) for i in same):
             return f'sessions/{item}/ belongs to the run {other.name}, whose worker writes it'
     return None
 

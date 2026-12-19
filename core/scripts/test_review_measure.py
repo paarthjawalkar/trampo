@@ -190,6 +190,23 @@ class Line(unittest.TestCase):
         self.assertIn('run', run.collides(self.ws, 'w-7'))
         self.assertIsNone(run.collides(self.ws, 'W-7', run='W-7'))
 
+    def test_a_ledger_built_from_item_records_records_its_run(self):
+        run.apply(run.Run(self.ws, 'sprint'), {'message': 'm', 'records': [{'op': 'item', 'item': 'W-1', 'set': {'next': 'start'}}]})
+        self.assertEqual(run.recorded_runs(self.ws), {'sprint'})
+
+    def test_a_batch_that_is_refused_records_nothing(self):
+        with self.assertRaises(run.Refused):
+            run.apply(run.Run(self.ws, 'sprint'), {'message': 'm', 'records': [
+                {'op': 'item', 'item': 'W-1', 'set': {'next': 'start'}}, {'op': 'nonsense'}]})
+        self.assertEqual(run.recorded_runs(self.ws), set())
+
+    def test_a_run_named_like_a_live_item_in_another_case_is_refused_before_it_is_recorded(self):
+        self.moves('sprint', ['Coding'], run='alpha')
+        with self.assertRaises(run.Refused) as said:
+            run.plan(run.Run(self.ws, 'Sprint'), ['W-1'])
+        self.assertIn('belongs to the run alpha', str(said.exception))
+        self.assertEqual(run.recorded_runs(self.ws), set())
+
     def test_a_link_in_the_run_records_is_no_record(self):
         folder = common.proof_dir(self.ws) / 'runs'
         folder.mkdir(parents=True)
