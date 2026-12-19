@@ -17,6 +17,7 @@ import testenv  # noqa: E402
 import common  # noqa: E402
 import agent  # noqa: E402
 import event  # noqa: E402
+import run  # noqa: E402
 
 SEED = HERE.parent / 'seeds' / 'memory' / 'review' / 'findings.md'
 TO_RELEASE = ['Coding', 'Local checks', 'Review request', 'Waiting review', 'Ready', 'Owner review', 'Ready for release']
@@ -160,6 +161,57 @@ class Line(unittest.TestCase):
         (self.ws / 'agents' / 'bot.yaml').write_text('name: bot\n')
         with mock.patch.object(agent, 'holds', side_effect=agent.Damaged('bad')):
             self.assertIn('; the state of bot could not be read', self.line())
+
+    def test_a_ledger_a_worker_writes_cannot_take_a_recorded_run_out_of_the_measure(self):
+        self.moves('alpha', TO_RELEASE)
+        run.record_run(self.ws, 'sprint')
+        self.moves('sprint', ['Coding'], run='W-9', start=100)
+        line = self.line()
+        self.assertIn('review: items 1,', line)
+
+    def test_an_unrecorded_folder_keeps_the_rule_that_a_ledger_naming_it_leaves_it_out(self):
+        self.moves('alpha', TO_RELEASE)
+        self.moves('sprint', ['Coding'], run='W-9', start=100)
+        self.assertEqual(self.line().split(';')[0], 'review: none in this window')
+
+    def test_planning_a_run_records_its_name_where_a_worker_cannot_write(self):
+        self.assertEqual(run.recorded_runs(self.ws), set())
+        run.record_run(self.ws, 'Sprint')
+        self.assertEqual(run.recorded_runs(self.ws), {'sprint'})
+        self.assertTrue((common.proof_dir(self.ws) / 'runs' / 'Sprint').is_file())
+
+    def test_a_plan_that_is_refused_records_nothing(self):
+        with self.assertRaises(run.Refused):
+            run.plan(run.Run(self.ws, 'W-9'), ['W-9'])
+        self.assertEqual(run.recorded_runs(self.ws), set())
+
+    def test_an_item_named_like_a_recorded_run_gets_no_worker(self):
+        run.record_run(self.ws, 'W-7')
+        self.assertIn('run', run.collides(self.ws, 'w-7'))
+        self.assertIsNone(run.collides(self.ws, 'W-7', run='W-7'))
+
+    def test_a_ledger_built_from_item_records_records_its_run(self):
+        run.apply(run.Run(self.ws, 'sprint'), {'message': 'm', 'records': [{'op': 'item', 'item': 'W-1', 'set': {'next': 'start'}}]})
+        self.assertEqual(run.recorded_runs(self.ws), {'sprint'})
+
+    def test_a_batch_that_is_refused_records_nothing(self):
+        with self.assertRaises(run.Refused):
+            run.apply(run.Run(self.ws, 'sprint'), {'message': 'm', 'records': [
+                {'op': 'item', 'item': 'W-1', 'set': {'next': 'start'}}, {'op': 'nonsense'}]})
+        self.assertEqual(run.recorded_runs(self.ws), set())
+
+    def test_a_run_named_like_a_live_item_in_another_case_is_refused_before_it_is_recorded(self):
+        self.moves('sprint', ['Coding'], run='alpha')
+        with self.assertRaises(run.Refused) as said:
+            run.plan(run.Run(self.ws, 'Sprint'), ['W-1'])
+        self.assertIn('belongs to the run alpha', str(said.exception))
+        self.assertEqual(run.recorded_runs(self.ws), set())
+
+    def test_a_link_in_the_run_records_is_no_record(self):
+        folder = common.proof_dir(self.ws) / 'runs'
+        folder.mkdir(parents=True)
+        (folder / 'sprint').symlink_to(Path(self.tmp.name))
+        self.assertEqual(run.recorded_runs(self.ws), set())
 
     def test_a_phase_log_or_ledger_that_is_a_link_is_not_read(self):
         self.moves('alpha', TO_RELEASE, run='sprint')
