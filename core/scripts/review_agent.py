@@ -149,7 +149,7 @@ def linked_items(ws, ref):
 
     trusted, conflicts, damaged = run.trusted_runs(ws, held, ledger)
     if damaged:
-        problems.append(f"the state of {', '.join(shown(d, 60) for d in damaged)} could not be read, so the folders it holds "
+        problems.append(f"{', '.join(shown(d, 80) for d in damaged)} could not be read, so the folders named there "
                         'are not set aside')
     if conflicts:
         problems.append(f"named as an item and holding a run ledger: {', '.join(shown(c, 60) for c in conflicts)}; a worker may "

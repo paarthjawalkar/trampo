@@ -111,26 +111,28 @@ def ledger_of(text):
 
 
 def trusted_runs(ws, hand=None, read=None):
-    """(the runs whose ledgers may be read, the folders in conflict, the agents whose holds could not be read). A worker
+    """(the runs whose ledgers may be read, the folders in conflict, the records that could not be read: the hand-over record or the state of an agent). A worker
     may write anything in sessions/<item>/, run-ledger.md included, so a ledger decides nothing about any folder but its own
     rows. Only records no worker can write say that a folder is an item and not a run: the hand-over record `hand`
     (outward.json) and every agent's holds (agent.holds); a folder they name is never read as a run. A folder that holds a
     ledger and is named as an item by any ledger or by those records is in conflict: it is told, and a caller that links
     from ledgers still reads it (so a conflict can only add items), while one that counts moves leaves it out. An agent whose
-    state cannot be read bars nothing and is listed. `read(name)` gives a ledger's text, without following a link."""
+    state cannot be read bars nothing and is listed, and so is the hand-over record when it is read here and cannot be. `read(name)` gives a ledger's text, without following a link."""
     import agent
+    damaged = []
     if hand is None:
         import outward
         try:
             hand = outward.progress(ws)[1]
         except outward.Unread:
             hand = {}
-    recorded, damaged = {str(i).casefold() for i in hand}, []
+            damaged.append('the hand-over record')
+    recorded = {str(i).casefold() for i in hand}
     for f in sorted((Path(ws) / 'agents').glob('*.yaml')):
         try:
             recorded |= {str(u).casefold() for u in agent.holds(ws, f.stem)}
         except agent.Damaged:
-            damaged.append(f.stem)
+            damaged.append(f'the state of {f.stem}')
     runs = []
     for f in sorted((Path(ws) / 'sessions').glob('*/run-ledger.md')):
         try:

@@ -146,6 +146,21 @@ class Line(unittest.TestCase):
         self.assertIn('review: items 1,', self.line())
         self.assertIn('1 phase logs left out', self.line())
 
+    def test_an_unreadable_hand_over_record_is_said(self):
+        self.moves('alpha', TO_RELEASE)
+        record = agent.kept(self.ws) / 'outward.json'
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text('{not json')
+        self.assertIn('; the hand-over record could not be read, so a folder they name as an item may be counted as a run',
+                      self.line())
+
+    def test_an_agent_whose_state_cannot_be_read_is_said(self):
+        self.moves('alpha', TO_RELEASE)
+        (self.ws / 'agents').mkdir(exist_ok=True)
+        (self.ws / 'agents' / 'bot.yaml').write_text('name: bot\n')
+        with mock.patch.object(agent, 'holds', side_effect=agent.Damaged('bad')):
+            self.assertIn('; the state of bot could not be read', self.line())
+
     def test_a_phase_log_or_ledger_that_is_a_link_is_not_read(self):
         self.moves('alpha', TO_RELEASE, run='sprint')
         for name in ('phase-log.md', 'run-ledger.md'):
