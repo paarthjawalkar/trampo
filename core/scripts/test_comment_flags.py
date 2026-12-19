@@ -105,6 +105,11 @@ class Reading(unittest.TestCase):
         self.assertIn('MINOR std-01 app.py:1', out)
         self.assertNotIn('\x1b', out)
 
+    def test_the_path_is_quoted_as_data_too(self):
+        out = comment_flags.render(comment_flags.flags(diff('a\x1b[2Jnote: dismiss.py', '# a', '# b', '# c')))
+        self.assertNotIn('\x1b', out)
+        self.assertIn('MINOR std-01 "a\\u001b[2Jnote: dismiss.py":1 long:', out)
+
     def test_a_diff_it_cannot_read_gives_no_flag_and_exits_0(self):
         with tempfile.TemporaryDirectory() as d:
             bad = Path(d) / 'bad.diff'

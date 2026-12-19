@@ -7,7 +7,8 @@ Prints one line per flag, each a MINOR finding of class std-01, and always exits
 is flagged when it runs over 2 lines (`long`), holds a number with a unit, s, ms, MiB, GiB or % (`unit`), or is a docstring
 that names 3 or more constants its module defines in the diff (`constants`). Only Python, shell, TypeScript and JavaScript
 are read, and only a comment that fills its line: a comment after code, a heredoc body and a quoted path are left out. A
-diff it cannot read gives no flag. The diff is someone else's text: it is read, never run, and quoted only as data.
+diff it cannot read gives no flag. The diff is someone else's text: it is read, never run, and quoted only as data: a path
+with any character beyond letters, digits and `./@+-_` is printed in quotes, as the comment always is.
 """
 import json
 import re
@@ -19,6 +20,7 @@ Flag = namedtuple('Flag', 'path line rule text')
 LONG = 2
 LANGUAGES = {'.py': 'python', '.sh': 'shell', '.bash': 'shell', '.ts': 'script', '.tsx': 'script', '.js': 'script',
              '.jsx': 'script', '.mjs': 'script', '.cjs': 'script'}
+PLAIN_PATH = re.compile(r'[\w./@+-]+')
 HUNK = re.compile(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@')
 UNIT = re.compile(r'(?<![\w.])\d+(?:\.\d+)?\s?(?:ms|s|MiB|GiB|%)(?![\w%])')
 TRIPLE = re.compile(r'^\s*[rRuU]?("""|\'\'\')')
@@ -132,8 +134,12 @@ def flags(diff):
     return out
 
 
+def shown(path):
+    return path if PLAIN_PATH.fullmatch(path) else json.dumps(path)
+
+
 def render(found):
-    return ''.join(f'MINOR std-01 {f.path}:{f.line} {f.rule}: {json.dumps(f.text[:160])}\n' for f in found)
+    return ''.join(f'MINOR std-01 {shown(f.path)}:{f.line} {f.rule}: {json.dumps(f.text[:160])}\n' for f in found)
 
 
 def main(argv=None):
