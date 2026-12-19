@@ -323,6 +323,22 @@ class RefusedWorktree(Case):
         self.assertTrue(w.is_dir())
         self.assertIn('locked (git worktree lock)', text)
 
+    def test_abort_clears_a_lock_whose_folder_is_gone_or_has_no_head(self):
+        for state in ('folder gone', 'translated setup lock'):
+            with self.subTest(state=state):
+                w = self.killed_setup(state)
+                gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
+                if state == 'folder gone':
+                    testenv.sh(self.ws, 'git', 'worktree', 'lock', str(w))
+                    shutil.rmtree(w)
+                else:
+                    (gitdir / 'locked').write_text('inicializando\n')
+                    (gitdir / 'HEAD').unlink()
+                code, text = self.sync('--abort')
+                self.assertEqual(code, 0, text)
+                self.assertFalse(gitdir.exists())
+                self.assertEqual(self.sync()[0], 0)
+
     def test_a_lock_the_system_cannot_give_is_not_reported_as_another_sync(self):
         import errno
         with unittest.mock.patch.object(sync.fcntl, 'flock', side_effect=OSError(errno.ENOLCK, 'No locks available')):

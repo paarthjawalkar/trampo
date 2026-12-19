@@ -142,8 +142,11 @@ class Sync:
     def remove_worktree(self):
         if self.w:
             entry = self.entry_of(self.w)
-            if entry and held(entry):
-                raise Stop(1, f'{self.w} is locked (git worktree lock): unlock it, or remove it by hand, then run --abort')
+            # a lock on a folder that is gone, or with no head yet, is stale or git's own from an older sync's locale
+            if entry and held(entry) and self.w.is_dir() and ok(self.w, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'):
+                raise Stop(1, f'{self.w} is locked (git worktree lock): run git worktree unlock {self.w}, then --abort')
+            if entry:
+                (entry / 'locked').unlink(missing_ok=True)
             run(self.ws, 'worktree', 'remove', '--force', str(self.w))
             shutil.rmtree(self.w, ignore_errors=True)
         run(self.ws, 'worktree', 'prune')
