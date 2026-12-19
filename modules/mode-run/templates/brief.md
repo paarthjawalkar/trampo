@@ -40,6 +40,12 @@ The files to read before anything else: the item's session record, `modes/card.m
   `git diff --shortstat` counts them), or the item's colour questions answered yes to `personal-data` or
   `agent-controls`, a second, independent self review runs before you hand over the commit: a helper briefed with the
   whole diff and `memory/review/`, never the first pass's findings. Its findings get rows the same way.
+- Write each self review down in `sessions/<item>/self-review.md`, as `modes/card.md` section 3 says and in the shape of
+  the card mode's `templates/self-review.md`: one section per run at the head it reviewed, where every finding ends in its
+  verdict and each `fixed` commit is in the history of the pushed head. The helper of a second self review writes its own
+  section. Under `push-proof: block` the push is refused when the last run is not at the head, leaves a finding without
+  a verdict, names a fixed commit outside that history or more than 20 fixed commits, or when the record is a link, over
+  4 MiB or not text; under `push-proof: log` the card's push log says so.
 - Write state down in `sessions/<item>/` as you go: a compaction drops what is only in your head.
 - Before you call anything done, send a helper to try to falsify it. Its pass is appended to `sessions/<item>/qa-report.md` and ends with one line: `Verdict: PASS`, `Verdict: FAIL` or `Verdict: CANNOT-VERIFY`. The close refuses done unless the last verdict is PASS; anything else is fixed and checked again, or parked. If there is no way to check it now, write `Verdict: SKIPPED: no way to check it now, <reason>` and park: you cannot ask a person, and only an approver's yes lets a skipped card close as done.
 
