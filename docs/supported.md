@@ -16,4 +16,6 @@ way to test it.
 nothing is added or reviewed for them.
 
 A review judges a change against this page: an edge case that cannot happen on a supported setup is a note for an
-issue, not a finding to fix in that change.
+issue, not a finding to fix in that change. The page narrows portability and edge-case findings only. A security
+finding is judged as before, since crafted input reaches every setup, and an existing guard, the PowerShell ones
+included, is still reviewed and never removed for being outside this page.

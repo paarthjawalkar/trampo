@@ -21,7 +21,7 @@ You do not get:
 
 ## Set it up
 
-You need Python 3 (tested on 3.12), a recent git and Claude Code. In a terminal:
+You need Python 3.12 or later, git 2.31 or later and Claude Code, on macOS or Linux ([what is supported](../supported.md)). In a terminal:
 
 ```bash
 claude plugin marketplace add trampo-framework/trampo
