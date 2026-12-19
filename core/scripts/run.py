@@ -525,10 +525,11 @@ def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None):
                              'git': git_folders(real)}), encoding='utf-8')
 
 
-def unbind(ws, item):
-    """Remove the item's dispatch bindings for this workspace on this machine, and return those that could not be removed.
-    Until its item closes a binding is the record of where its unshared commits are; after that it would only refuse the
-    next item its worktree or repository is given to. A link or anything that is not a plain file is left as it is."""
+def unbind(ws, run_name, item):
+    """Remove the item's dispatch bindings that this run made for this workspace on this machine, and return those that
+    could not be removed. Until its item closes a binding is the record of where its unshared commits are; after that it
+    would only refuse the next item its worktree or repository is given to. Another run may hold the same item, so its
+    bindings stay. A link or anything that is not a plain file is left as it is, without a word."""
     folder, here, left = common.config_dir() / 'bound', os.path.realpath(ws), []
     for f in sorted(folder.glob('*')) if folder.is_dir() else []:
         text = common.read_record(f)
@@ -536,7 +537,8 @@ def unbind(ws, item):
             b = json.loads(text) if text else None
         except ValueError:
             continue
-        if isinstance(b, dict) and b.get('item') == item and os.path.realpath(str(b.get('workspace'))) == here:
+        if (isinstance(b, dict) and b.get('item') == item and b.get('run') == run_name
+                and os.path.realpath(str(b.get('workspace'))) == here):
             try:
                 f.unlink()
             except OSError:
@@ -1300,7 +1302,7 @@ def main(argv=None):
                     outward.release(run.ws, item=str(r['item']))
             for item in dict.fromkeys(str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] in CLOSED):
                 if run.phases().get(item) in CLOSED:
-                    for f in unbind(run.ws, item):
+                    for f in unbind(run.ws, run.name, item):
                         print(f'the dispatch binding of {item} could not be removed: a person removes {f}')
             print(f"wrote {len(batch['records'])} records to sessions/{run.name}/")
         elif a.cmd == 'validate':

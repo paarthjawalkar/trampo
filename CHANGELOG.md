@@ -7,7 +7,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Fixed
-- A dispatch binding is removed when `run.py write` moves its item to Done or Abandoned. It used to stay until a person deleted the file, so a closed item kept refusing new worktrees on its path ("already bound to") or its repository. A link in the bindings folder is neither followed nor removed, and a binding that cannot be removed is printed for a person to remove. Bindings of items closed before this version stay until a person removes them from the bindings folder.
+- A dispatch binding is removed when `run.py write` moves its item to Done or Abandoned, in the run that made it; another run's binding of the same item stays. It used to stay until a person deleted the file, so a closed item kept refusing new worktrees on its path ("already bound to") or its repository. A link or a file that cannot be read in the bindings folder is left as it is, without a word, and a binding the removal fails on is printed for a person to remove. Bindings of items closed before this version stay until a person removes them from the bindings folder.
 
 ## [0.10.4] - 2026-12-19
 

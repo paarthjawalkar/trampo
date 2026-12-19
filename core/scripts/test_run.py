@@ -1710,6 +1710,15 @@ class Unbind(DispatchWorld):
         self.close('W-1', 'Done')
         self.assertEqual(self.bound(), ['W-3'])
 
+    def test_another_runs_binding_of_the_same_item_stays(self):
+        self.go()
+        other = common.config_dir() / 'bound' / 'other-run'
+        other.write_text(json.dumps({'item': 'W-1', 'run': 'other', 'workspace': str(self.ws.resolve()),
+                                     'worktree': str(Path(self.tmp.name) / 'elsewhere')}))
+        self.close('W-1', 'Done')
+        self.assertTrue(other.is_file())
+        self.assertEqual([b.get('run') for b in common.bindings() if b['item'] == 'W-1'], ['other'])
+
     def test_a_link_in_the_bindings_folder_is_neither_followed_nor_removed(self):
         self.go()
         outside = Path(self.tmp.name) / 'elsewhere.json'
