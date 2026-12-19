@@ -13,7 +13,7 @@ Local commits are replayed onto origin's branch in a throwaway worktree and push
 itself is never pulled, stashed or rebased: several sessions share it, and each of those would move or hide another
 session's uncommitted files. The checkout moves only by `reset --keep`, which refuses to overwrite a local edit.
 """
-import fcntl
+import errno
 import fnmatch
 import os
 import shutil
@@ -22,6 +22,11 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+    import msvcrt
 from pathlib import Path
 
 import common
@@ -87,14 +92,28 @@ class Sync:
             time.sleep(2)
         raise Stop(1, 'fetch from origin failed 5 times')
 
-    # The kernel drops the lock when its holder exits, however it dies, so a lock is never stale and never taken over
+    # The system drops the lock when its holder exits, however it dies, so a lock is never stale and never taken over.
+    # A sync from before this lock takes the older folder lock instead, so a live holder of that one is waited out too.
     def take_lock(self):
-        fd = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+            os.kill(int((self.common_dir / f'{NAME}.lock' / 'pid').read_text().strip()), 0)
+            raise Stop(3, 'a sync of an older version is running; nothing changed')
+        except (OSError, ValueError):
+            pass
+        try:
+            fd = os.open(self.lock, os.O_RDONLY | os.O_CREAT, 0o644)
+        except OSError as e:
+            raise Stop(1, f'cannot open the sync lock {self.lock}: {e.strerror}')
+        try:
+            if fcntl:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError as e:
             os.close(fd)
-            raise Stop(3, 'another sync is running; nothing changed')
+            if e.errno in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES, errno.EDEADLK):
+                raise Stop(3, 'another sync is running; nothing changed')
+            raise Stop(1, f'cannot lock {self.lock}: {e.strerror}')
         self.lock_fd = fd
 
     def drop_lock(self):

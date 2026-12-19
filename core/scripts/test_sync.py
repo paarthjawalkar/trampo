@@ -308,6 +308,30 @@ class RefusedWorktree(Case):
                 self.assertEqual(list((self.common() / 'worktrees').glob('*')), [])
                 self.assertTrue(self.level())
 
+    def test_a_live_sync_of_an_older_version_holds_the_older_lock(self):
+        old = self.common() / f'{sync.NAME}.lock'
+        old.mkdir()
+        (old / 'pid').write_text(str(os.getpid()))
+        self.assertEqual(self.sync()[0], 3)
+        (old / 'pid').write_text('999999999')
+        self.assertEqual(self.sync()[0], 0)
+
+    def test_a_lock_the_system_cannot_give_is_not_reported_as_another_sync(self):
+        import errno
+        with unittest.mock.patch.object(sync.fcntl, 'flock', side_effect=OSError(errno.ENOLCK, 'No locks available')):
+            code, text = self.sync()
+        self.assertEqual(code, 1)
+        self.assertIn('No locks available', text)
+        lock = self.common() / f'{sync.NAME}.flock'
+        lock.touch()
+        lock.chmod(0)
+        try:
+            code, text = self.sync()
+        finally:
+            lock.chmod(0o644)
+        self.assertEqual(code, 1)
+        self.assertIn('cannot open the sync lock', text)
+
     def test_a_sync_killed_while_holding_the_lock_leaves_no_stale_lock(self):
         held = subprocess.Popen([sys.executable, '-c', 'import sys, sync, time; sync.Sync(sys.argv[1]).take_lock(); '
                                  'print("held", flush=True); time.sleep(60)', str(self.ws)],
