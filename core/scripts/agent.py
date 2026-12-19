@@ -586,21 +586,28 @@ def unshared(tree):
 def let_go(ws, name, cfg, units, now, skip=()):
     """Stop each ended worker in `units` through the launch program's `stop`, unless its checkout holds commits its upstream
     does not: those are never removed, a blocker row names the item and the count, and a person is told once. A row clears,
-    and the worker is stopped, once the commits are shared. (the ledger and record files written, the notes)"""
+    and the worker is stopped, once the commits are shared. A worker with no readable binding is held the same way, under
+    its own row, while a file named as a binding cannot be read. (the ledger and record files written, the notes)"""
     held, day, wrote, notes = load(ws, name, 'blockers'), stamp(now)[:10], [], []
     before = json.dumps(held, sort_keys=True)
     log = lambda ev, **fields: wrote.append(diary(ws, name, cfg['kind'], now, ev, **fields))
-    open_rows = {k.partition(':')[2] for k, b in held.items() if k.startswith('unshared:') and not b['cleared']}
+    # a held unit is seen again only through its open row: an ended unit reaches here once
+    open_rows = {k.partition(':')[2] for k, b in held.items() if k.startswith(('unshared:', 'unread:')) and not b['cleared']}
     unread = [f for f in common.unread_bindings() if common.BINDING_NAME.fullmatch(f.name)]
     for unit in sorted((set(units) | open_rows) - set(skip)):
         tree = bound_tree(ws, unit)
         if not tree and unread:
             # the binding that cannot be read may be this unit's own record of where its unshared commits are
+            records.block(held, f'unread:{unit}', 'direction', day, log,
+                          missing=f'{unit}: a dispatch binding on this machine cannot be read, so whether its worker left '
+                                  'commits unshared cannot be told', items=unit, owner='a person',
+                          resume='the binding is removed or reads again')
             tell(ws, name, [f'unread-binding:{f.name}' for f in unread],
                  'Finished workers with no readable binding are not stopped while a dispatch binding on this machine '
                  'cannot be read: a dispatch names the file, and a person checks it and removes it.', now,
                  every=float('inf'), research='\n'.join(map(str, unread)))
             continue
+        records.clear(held, f'unread:{unit}', day, log)
         n = unshared(tree) if tree else 0
         key = f'unshared:{unit}'
         if n is None:

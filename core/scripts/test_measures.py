@@ -383,6 +383,46 @@ class Stopped(Base):
         told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if 'binding on this machine cannot be read' in n['text']]
         self.assertEqual(len(told), 1)
 
+    def unread(self, name='a' * 24):
+        f = common.config_dir() / 'bound' / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b'x' * (common.RECORD_CAP + 1))
+        self.addCleanup(lambda: f.exists() and f.unlink())
+        return f
+
+    def test_a_held_worker_is_stopped_once_the_unreadable_binding_is_removed(self):
+        now = time.time()
+        first, then = self.end(now)
+        f = self.unread()
+        self.tick(now + then)
+        self.tick(now + then + 60)
+        self.assertFalse(self.stopped.exists())
+        rows = [b for b in agent.load(self.bot, 'card-agent', 'blockers').values() if not b['cleared']]
+        self.assertEqual([b['items'] for b in rows], [first])
+        f.unlink()
+        self.tick(now + then + 120)
+        self.assertEqual(self.stopped.read_text().splitlines(), [f'-- {first}'])
+        self.assertTrue(all(b['cleared'] for b in agent.load(self.bot, 'card-agent', 'blockers').values()))
+
+    def test_a_held_worker_whose_own_binding_reads_again_is_checked_for_unshared_commits(self):
+        now = time.time()
+        first, then = self.end(now)
+        tree = self.tree(first, 1)
+        own = next(f for f in common.binding_files() if common.read_binding(f) and common.read_binding(f)['item'] == first)
+        good = own.read_bytes()
+        own.write_bytes(good + b' ' * (common.RECORD_CAP + 1))
+        self.addCleanup(lambda: own.exists() and own.unlink())
+        self.tick(now + then)
+        self.assertFalse(self.stopped.exists())
+        own.write_bytes(good)
+        self.tick(now + then + 60)
+        self.assertFalse(self.stopped.exists())
+        open_rows = sorted(k for k, b in agent.load(self.bot, 'card-agent', 'blockers').items() if not b['cleared'])
+        self.assertEqual(open_rows, [f'unshared:{first}'])
+        testenv.sh(tree, 'git', 'push', '-q')
+        self.tick(now + then + 120)
+        self.assertEqual(self.stopped.read_text().splitlines(), [f'-- {first}'])
+
     def test_the_worker_is_stopped_and_the_row_cleared_once_its_commits_are_shared(self):
         now = time.time()
         first, then = self.end(now)
