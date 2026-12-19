@@ -50,7 +50,7 @@ def say(text):
 def run(cwd, *args, binary=False):
     """(exit status, stdout) of one git call. Large files are never fetched on the way: this only moves text."""
     r = subprocess.run([*common.GIT, '-C', str(cwd), *args], capture_output=True,
-                       env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_EDITOR': 'true'})
+                       env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_EDITOR': 'true', 'LC_ALL': 'C'})
     return r.returncode, r.stdout if binary else r.stdout.decode('utf-8', 'replace')
 
 
@@ -70,12 +70,20 @@ def blob(cwd, name):
     return data if code == 0 else None
 
 
-def held(entry):
-    """Whether a person locked this worktree: git's own lock while it adds one says `initializing`."""
+# the sync runs git in the C locale, so the lock git sets while it adds a sync's worktree always reads this
+ADDING = 'initializing'
+
+
+def lock_reason(entry):
     try:
-        return (entry / 'locked').read_text(encoding='utf-8', errors='replace').strip() != 'initializing'
+        return (entry / 'locked').read_text(encoding='utf-8', errors='replace').strip()
     except OSError:
-        return False
+        return None
+
+
+def held(entry):
+    """Whether a person locked this worktree (git worktree lock)."""
+    return lock_reason(entry) not in (None, ADDING)
 
 
 class Sync:
@@ -103,7 +111,7 @@ class Sync:
     # The system drops the lock when its holder exits, however it dies, so a lock is never stale and never taken over
     def take_lock(self):
         try:
-            fd = os.open(self.lock, os.O_RDONLY | os.O_CREAT, 0o644)
+            fd = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o644)
         except OSError as e:
             raise Stop(1, f'cannot open the sync lock {self.lock}: {e.strerror}')
         try:
@@ -133,11 +141,25 @@ class Sync:
 
     def remove_worktree(self):
         if self.w:
+            entry = self.entry_of(self.w)
+            if entry and held(entry):
+                raise Stop(1, f'{self.w} is locked (git worktree lock): unlock it, or remove it by hand, then run --abort')
             run(self.ws, 'worktree', 'remove', '--force', str(self.w))
             shutil.rmtree(self.w, ignore_errors=True)
         run(self.ws, 'worktree', 'prune')
         self.state.unlink(missing_ok=True)
         self.w = None
+
+    def entry_of(self, folder):
+        """This repository's worktree entry for the folder, or None."""
+        want = os.path.realpath(Path(folder) / '.git')
+        for entry in (self.common_dir / 'worktrees').glob('*'):
+            try:
+                if os.path.realpath(entry / (entry / 'gitdir').read_text(encoding='utf-8').strip()) == want:
+                    return entry
+            except (OSError, ValueError):
+                continue
+        return None
 
     def head(self, cwd=None):
         return out(cwd or self.ws, 'rev-parse', 'HEAD')
@@ -412,9 +434,9 @@ class Sync:
         code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
         return not code and not said.strip()
 
-    # A sync killed while it set up its replay wrote no record, and git may have left its worktree locked or half
-    # written. Under the lock no other sync of this repository is setting one up, so every replay folder of ours that
-    # no record names is such a leftover.
+    # A sync killed while it set up its replay wrote no record. Only what git itself left half made is cleared: a
+    # worktree it was still adding, or one whose head it never wrote. Any other unrecorded worktree is left alone: it
+    # blocks nothing, and someone may be working in it.
     def clear_leftovers(self):
         tmp = Path(os.path.realpath(tempfile.gettempdir()))
         waiting = os.path.realpath(self.w) if self.w else None
@@ -425,6 +447,8 @@ class Sync:
             except (OSError, ValueError):
                 continue
             if folder.parent != tmp or not folder.name.startswith(f'{NAME}.') or str(folder) == waiting or held(entry):
+                continue
+            if lock_reason(entry) != ADDING and ok(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'):
                 continue
             (entry / 'locked').unlink(missing_ok=True)
             shutil.rmtree(folder, ignore_errors=True)

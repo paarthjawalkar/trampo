@@ -288,18 +288,19 @@ class RefusedWorktree(Case):
 
     def test_a_setup_killed_inside_git_leaves_a_worktree_the_next_sync_clears(self):
         # git writes its lock first and a placeholder head before the real one, and a kill can land on any of them
-        for state in ('locked, no head', 'zero head', 'empty head', 'half checked out'):
+        for state in ('locked, no head', 'zero head', 'empty head', 'locked, half checked out'):
             with self.subTest(state=state):
                 w = self.killed_setup(state, record=False)
                 gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
-                (gitdir / 'locked').write_text('initializing\n')
                 if state == 'locked, no head':
+                    (gitdir / 'locked').write_text('initializing\n')
                     (gitdir / 'HEAD').unlink()
                 elif state == 'zero head':
                     (gitdir / 'HEAD').write_text('0' * 40 + '\n')
                 elif state == 'empty head':
                     (gitdir / 'HEAD').write_text('')
                 else:
+                    (gitdir / 'locked').write_text('initializing\n')
                     (gitdir / 'index').unlink()
                     (w / 'notes.md').write_text('one\n')
                 code, text = self.sync()
@@ -307,6 +308,20 @@ class RefusedWorktree(Case):
                 self.assertFalse(w.exists())
                 self.assertEqual(list((self.common() / 'worktrees').glob('*')), [])
                 self.assertTrue(self.level())
+
+    def test_an_unrecorded_replay_worktree_git_finished_is_kept_and_blocks_nothing(self):
+        w = self.killed_setup('finished, unrecorded', record=False)
+        (w / 'notes.md').write_text('someone was here\n')
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        self.assertEqual((w / 'notes.md').read_text(), 'someone was here\n')
+
+    def test_the_session_start_keeps_a_waiting_replay_a_person_locked(self):
+        w = self.killed_setup('locked at session start')
+        testenv.sh(self.ws, 'git', 'worktree', 'lock', str(w))
+        code, text = self.sync('--session')
+        self.assertTrue(w.is_dir())
+        self.assertIn('locked (git worktree lock)', text)
 
     def test_a_lock_the_system_cannot_give_is_not_reported_as_another_sync(self):
         import errno
