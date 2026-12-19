@@ -734,10 +734,12 @@ def work_area(ws, worktree, item=None):
         other = Path(os.path.realpath(str(b.get('worktree'))))
         # the item's own earlier binding is the one dispatch replaces, once its checkout is gone: until then it is the
         # only record of where the item's unshared commits are
+        # A binding from before git folders were recorded may name a checkout dispatch now refuses, so it never holds its
+        # own item back: the upgrade note sends that item to be dispatched again.
         if item and b.get('item') == item and os.path.realpath(str(b.get('workspace'))) == str(ws):
-            if other != tree and other.is_dir():
+            if other != tree and other.is_dir() and isinstance(b.get('git'), list):
                 raise Refused(f'{item} is still bound to {other}, which may hold commits not yet shared: dispatch it there, '
-                              f'or remove that checkout once its work is shared')
+                              f'or remove that checkout once its work is shared, or its binding from {common.config_dir() / "bound"}')
             continue
         held = f'Once that worker is done, a person removes its binding from {common.config_dir() / "bound"}'
         if other == tree:

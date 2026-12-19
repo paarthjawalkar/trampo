@@ -1617,5 +1617,14 @@ class GitFolders(Caches):
         bound.assert_not_called()
 
 
+    def test_an_item_bound_before_git_folders_were_recorded_can_be_dispatched_again_elsewhere(self):
+        self.ready()
+        self.go()
+        self.forget_git(self.code)
+        again = Path(self.tmp.name) / 'code-again'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'again', str(again))
+        self.assertEqual(run.work_area(self.ws, again, 'W-1'), again.resolve())
+
+
 if __name__ == '__main__':
     unittest.main()
