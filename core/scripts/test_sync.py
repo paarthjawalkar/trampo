@@ -4,6 +4,7 @@ losing anyone's uncommitted work, and a conflict stops, waits or is stranded. Sl
 import contextlib
 import io
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -251,44 +252,78 @@ class RefusedWorktree(Case):
                 self.assertEqual(code, 0, text)
                 self.assertTrue(self.level())
 
-    def killed_setup(self, checkout, tag=''):
-        """The state a hard kill leaves between the record write and the replay: a registered worktree at the team's copy."""
-        self.commit(self.ws, f'mine {checkout}{tag}', **{'notes.md': f'one\n{checkout}{tag}\n'})
+    def killed_setup(self, tag='', record=True):
+        """The state a hard kill leaves after setup and before the first pick: the team's copy checked out, recorded."""
+        self.commit(self.ws, f'mine {tag}', **{'notes.md': f'one\n{tag}\n'})
         testenv.sh(self.ws, 'git', 'fetch', '-q', 'origin')
-        w = Path(tempfile.mkdtemp(dir=self.tmp.name))
-        testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(w), 'origin/main')
-        if checkout:
-            testenv.sh(w, 'git', 'checkout', '-q')
-        common = Path(testenv.sh(self.ws, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
-        (common / sync.NAME).write_text(f'worktree={w}\nhead={self.rev("HEAD")}\n')
+        w = Path(tempfile.mkdtemp(prefix=f'{sync.NAME}.'))
+        self.addCleanup(shutil.rmtree, w, True)
+        testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '--detach', '--force', str(w), 'origin/main')
+        if record:
+            (self.common() / sync.NAME).write_text(f'worktree={w}\nhead={self.rev("HEAD")}\n')
         return w
 
-    def test_a_setup_killed_before_or_after_checkout_leaves_no_waiting_replay(self):
-        for checkout in (False, True):
-            with self.subTest(checkout=checkout):
-                w = self.killed_setup(checkout)
+    def common(self):
+        return Path(testenv.sh(self.ws, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
+
+    def test_a_setup_killed_before_the_first_pick_leaves_no_waiting_replay(self):
+        w = self.killed_setup()
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        self.assertIn('cleared the record', text)
+        self.assertFalse(w.exists())
+        self.assertTrue(self.level())
+
+    def test_the_record_is_written_only_once_the_replay_is_set_up(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        seen = []
+        real = sync.Sync.set_up_worktree
+
+        def set_up(s):
+            seen.append(s.state.exists())
+            real(s)
+        with unittest.mock.patch.object(sync.Sync, 'set_up_worktree', set_up):
+            code, text = self.sync()
+        self.assertEqual((code, seen), (0, [False]), text)
+
+    def test_a_setup_killed_inside_git_leaves_a_worktree_the_next_sync_clears(self):
+        # git writes its lock first and a placeholder head before the real one, and a kill can land on any of them
+        for state in ('locked, no head', 'zero head', 'empty head', 'half checked out'):
+            with self.subTest(state=state):
+                w = self.killed_setup(state, record=False)
+                gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
+                (gitdir / 'locked').write_text('initializing\n')
+                if state == 'locked, no head':
+                    (gitdir / 'HEAD').unlink()
+                elif state == 'zero head':
+                    (gitdir / 'HEAD').write_text('0' * 40 + '\n')
+                elif state == 'empty head':
+                    (gitdir / 'HEAD').write_text('')
+                else:
+                    (gitdir / 'index').unlink()
+                    (w / 'notes.md').write_text('one\n')
                 code, text = self.sync()
                 self.assertEqual(code, 0, text)
-                self.assertIn('cleared the record', text)
                 self.assertFalse(w.exists())
+                self.assertEqual(list((self.common() / 'worktrees').glob('*')), [])
                 self.assertTrue(self.level())
 
-    def test_a_setup_killed_inside_checkout_or_before_head_leaves_no_waiting_replay(self):
-        for state in ('half checked out', 'no head'):
-            with self.subTest(state=state):
-                w = self.killed_setup(False, state)
-                gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
-                if state == 'half checked out':
-                    (w / 'notes.md').write_text('one\n')
-                else:
-                    (gitdir / 'HEAD').unlink()
-                code, text = self.sync()
-                self.assertEqual(code, 0, text)
-                self.assertFalse(w.exists())
-                self.assertTrue(self.level())
+    def test_worktrees_that_are_no_replay_leftover_are_kept(self):
+        waiting = self.killed_setup('waiting')
+        (waiting / 'notes.md').write_text('resolved by hand\n')
+        elsewhere = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        os.rmdir(elsewhere)
+        testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '--detach', str(elsewhere), 'origin/main')
+        named = Path(tempfile.mkdtemp(prefix='person.'))
+        self.addCleanup(shutil.rmtree, named, True)
+        testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '--detach', '--force', str(named), 'origin/main')
+        code, text = self.sync()
+        self.assertIn('already waiting', text)
+        self.assertEqual((waiting / 'notes.md').read_text(), 'resolved by hand\n')
+        self.assertTrue(elsewhere.is_dir() and named.is_dir())
 
     def test_a_recorded_worktree_with_a_cherry_pick_under_way_is_kept(self):
-        w = self.killed_setup(True)
+        w = self.killed_setup()
         gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
         (gitdir / 'CHERRY_PICK_HEAD').write_text(self.rev('HEAD') + '\n')
         code, text = self.sync()
@@ -297,14 +332,14 @@ class RefusedWorktree(Case):
         self.assertTrue(w.exists())
 
     def test_a_recorded_worktree_with_a_replayed_commit_is_kept(self):
-        w = self.killed_setup(True)
+        w = self.killed_setup()
         testenv.sh(w, 'git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'replayed')
         code, text = self.sync()
         self.assertNotEqual(code, 0)
         self.assertIn('already waiting', text)
 
     def test_a_recorded_worktree_holding_uncommitted_work_is_kept(self):
-        w = self.killed_setup(True)
+        w = self.killed_setup()
         (w / 'notes.md').write_text('resolved by hand\n')
         code, text = self.sync()
         self.assertNotEqual(code, 0)

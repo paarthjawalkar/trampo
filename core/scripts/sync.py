@@ -367,38 +367,44 @@ class Sync:
         self.restore_carried()
 
     def abandoned(self, folder):
-        """Whether a recorded replay never started: its folder is gone or empty, or it is this repository's linked worktree
-        with no pick under way, holding no work of a person's, whose head is missing or already on the team's copy. That is
-        all a setup killed before the replay leaves, at any point of it."""
+        """Whether a recorded replay never started: its folder is gone or empty, or it is this repository's worktree with
+        no pick under way, holding no work of a person's, whose head is already on the team's copy."""
         try:
             if not folder.is_dir() or not any(folder.iterdir()):
                 return True
-            # read by hand, not by git: a worktree killed before its HEAD was written is no repository to git
-            pointer = (folder / '.git').read_text(encoding='utf-8').strip() if (folder / '.git').is_file() else ''
         except OSError:
             return False
-        if not pointer.startswith('gitdir: '):
+        code, shared = run(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        top = run(folder, 'rev-parse', '--show-toplevel')[1].strip()
+        if code or not top or os.path.realpath(shared.strip()) != os.path.realpath(self.common_dir) or \
+                os.path.realpath(top) != os.path.realpath(folder):
             return False
-        gitdir = Path(os.path.realpath(folder / pointer[len('gitdir: '):]))
-        try:
-            back = (gitdir / 'gitdir').read_text(encoding='utf-8').strip()
-        except OSError:
+        gd = Path(out(folder, 'rev-parse', '--absolute-git-dir'))
+        if any((gd / n).exists() for n in ('CHERRY_PICK_HEAD', 'sequencer', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD')):
             return False
-        if gitdir.parent != Path(os.path.realpath(self.common_dir)) / 'worktrees' or \
-                os.path.realpath(gitdir / back) != os.path.realpath(folder / '.git'):
+        code, head = run(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}')
+        if code or not ok(self.ws, 'merge-base', '--is-ancestor', head.strip(), self.origin):
             return False
-        if any((gitdir / n).exists() for n in ('CHERRY_PICK_HEAD', 'sequencer', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD')):
-            return False
-        code, head = run(folder, 'rev-parse', '-q', '--verify', 'HEAD')
-        if code:
-            return not (gitdir / 'HEAD').exists()
-        if not ok(self.ws, 'merge-base', '--is-ancestor', head.strip(), self.origin):
-            return False
-        # with no index, git never finished a checkout here, so whatever the folder holds is git's own half-written copy
-        if not (gitdir / 'index').exists():
-            return True
         code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
         return not code and not said.strip()
+
+    # A sync killed while it set up its replay wrote no record, and git may have left its worktree locked or half
+    # written. Under the lock no other sync of this repository is setting one up, so every replay folder of ours that
+    # no record names is such a leftover.
+    def clear_leftovers(self):
+        tmp = Path(os.path.realpath(tempfile.gettempdir()))
+        waiting = os.path.realpath(self.w) if self.w else None
+        for entry in sorted((self.common_dir / 'worktrees').glob('*')):
+            try:
+                folder = Path(os.path.realpath(entry / (entry / 'gitdir').read_text(encoding='utf-8').strip())).parent
+            except OSError:
+                continue
+            if folder.parent != tmp or not folder.name.startswith(f'{NAME}.') or str(folder) == waiting:
+                continue
+            (entry / 'locked').unlink(missing_ok=True)
+            shutil.rmtree(folder, ignore_errors=True)
+            say(f'cleared the worktree of a replay setup that was killed: {folder}')
+        run(self.ws, 'worktree', 'prune')
 
     def set_up_worktree(self):
         out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(self.w), self.origin)
@@ -410,10 +416,11 @@ class Sync:
         out(self.w, 'checkout', '-q')
 
     def start_replay(self):
+        self.clear_leftovers()
         if self.w and self.abandoned(self.w):
             gone = self.w
             self.remove_worktree()
-            say(f'cleared the record of a replay whose worktree is gone or empty: {gone}')
+            say(f'cleared the record of a replay that never started: {gone}')
         if self.w:
             raise Stop(2, f'a replay is already waiting in {self.w}\nsync: run --continue or --abort')
         self.fetch()
@@ -426,12 +433,12 @@ class Sync:
         if not self.local:
             return
         self.w = Path(tempfile.mkdtemp(prefix=f'{NAME}.'))
-        self.state.write_text(f'worktree={self.w}\nhead={self.start}\n')
         try:
             self.set_up_worktree()
         except BaseException:
             self.remove_worktree()
             raise
+        self.state.write_text(f'worktree={self.w}\nhead={self.start}\n')
         say(f'replaying {len(self.local)} local commit(s) onto {self.origin}')
         if self.strand:
             self.replay_or_strand()
