@@ -471,8 +471,45 @@ def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None):
     real = Path(worktree).resolve()
     f = common.config_dir() / 'bound' / hashlib.sha256(str(real).encode()).hexdigest()[:24]
     f.parent.mkdir(parents=True, exist_ok=True)
+    # the gate reads the first binding naming the item, so an earlier one, elsewhere or from an older version, goes
+    for old in f.parent.glob('*'):
+        try:
+            b = json.loads(old.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if old != f and isinstance(b, dict) and b.get('item') == item and \
+                os.path.realpath(str(b.get('workspace'))) == os.path.realpath(ws):
+            old.unlink(missing_ok=True)
+    # the worktree's .git file is in the worker's own folder, so what git says later is the worker's to steer
     f.write_text(json.dumps({'worktree': str(real), 'workspace': str(Path(ws).resolve()), 'run': run, 'item': item,
-                             'hosts': list(hosts), 'ports': list(ports), 'controller': controller}), encoding='utf-8')
+                             'hosts': list(hosts), 'ports': list(ports), 'controller': controller,
+                             'git': git_folders(real)}), encoding='utf-8')
+
+
+def git_folders(tree):
+    """[the checkout's own git folder, the repository's shared one]: a linked worktree's folder under the shared one's
+    worktrees/, or a lone clone's one folder twice. [] when git cannot name them, the git folder the worktree's .git
+    file names does not point back at it, or other worktrees share the clone's git folder."""
+    ok, gitdir = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')
+    ok2, shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    if not (ok and ok2 and gitdir and shared):
+        return []
+    gitdir, shared = os.path.realpath(gitdir), os.path.realpath(shared)
+    if gitdir == shared:
+        alone = gitdir == os.path.realpath(Path(tree) / '.git') and not any((Path(shared) / 'worktrees').glob('*'))
+        return [gitdir, shared] if alone else []
+    try:
+        back = (Path(gitdir) / 'gitdir').read_text(encoding='utf-8').strip()
+    except OSError:
+        return []
+    if Path(gitdir).parent != Path(shared) / 'worktrees' or \
+            os.path.realpath(Path(gitdir) / back) != os.path.realpath(Path(tree) / '.git'):
+        return []
+    return [gitdir, shared]
+
+
+# what a person's later git in a clone reads and runs: its config and hooks, its submodules' git folders, and pointers
+CLONE_GIT_DENIED = ('worktrees', 'config', 'hooks', 'info', 'commondir', 'config.worktree', 'modules')
 
 
 def worker_config(ws):
@@ -574,14 +611,21 @@ def item_hosts(run, item):
     return None
 
 
-def sandbox(ws, item, tree, hosts=()):
+def sandbox(ws, item, tree, hosts=(), git=None):
     """The sandbox a worker on this item runs in. The spawn check compares a start's settings with this, so a file
-    edited after dispatch wrote it starts nothing."""
+    edited after dispatch wrote it starts nothing. `git` is the binding's record of git_folders; None asks git."""
     ws, tree = Path(ws).resolve(), Path(tree)
     keys = common.listed(worker_config(ws), 'credential_dirs')
-    ok, gitdir = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')
-    ok2, shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-    git_paths = [gitdir, *(f'{shared}/{d}' for d in ('objects', 'refs', 'logs'))] if ok and ok2 else []
+    git = git_folders(tree) if git is None else git
+    gitdir, shared = git if len(git) == 2 else (None, None)
+    git_paths = [gitdir, *(f'{shared}/{d}' for d in ('objects', 'refs', 'logs'))] if gitdir else []
+    # a lone clone's git folder is the worker's own, but a worktree added to it later is someone else's
+    # what a person's later git in the checkout reads and runs stays theirs: a clone's config, hooks and info and any
+    # worktree added to it later, and a linked worktree's pointers to its git folders
+    if gitdir and gitdir == shared:
+        git_deny = [f'{shared}/{f}' for f in CLONE_GIT_DENIED]
+    else:
+        git_deny = [str(tree / '.git'), *(f'{gitdir}/{f}' for f in ('commondir', 'gitdir', 'config.worktree'))] if gitdir else []
     # A worker opens its own session and files under it: the ledger and the sitting's state, never the records a yes is read
     # from, and never the runbooks every later session reads (its close-out stages facts in its session for promotion)
     state = common.state_dir(ws)
@@ -589,7 +633,8 @@ def sandbox(ws, item, tree, hosts=()):
     box = {'enabled': True, 'autoAllowBashIfSandboxed': True, 'allowUnsandboxedCommands': False,
            'filesystem': {'allowWrite': [str(tree), str(ws / 'sessions' / item), *git_paths, str(ws / 'telemetry' / 'events'), str(state),
                                          *writable_dirs(cfg, keys, ws)],
-                          'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), str(common.proof_dir(ws)), *keys], 'denyRead': keys},
+                          'denyWrite': ['~/.ssh', str(state / 'ask'), str(state / 'items'), str(common.proof_dir(ws)), *git_deny, *keys],
+                          'denyRead': keys},
            'network': {'strictAllowlist': True, 'allowLocalBinding': True, 'allowedDomains': list(hosts)}}
     sockets = [os.path.expanduser(s) for s in common.listed(cfg, 'unix_sockets')]
     if sockets:
@@ -628,21 +673,17 @@ def writable_dirs(cfg, keys, ws):
 WORKER_ENV = 'TRAMPO_WORKER'
 
 
-def worker_cache(tree):
-    """Where a worker's rebuildable tool caches go: a folder in its linked worktree's own git folder, which its sandbox
-    already lets it write, and which goes when the worktree does. None for a main checkout, whose git folder every worker
-    on it shares, or when git cannot name the folder."""
-    ok, gitdir = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')
-    ok2, shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-    if not (ok and ok2 and gitdir) or os.path.realpath(gitdir) == os.path.realpath(shared):
-        return None
-    return str(Path(gitdir) / 'trampo-cache')
+def worker_cache(tree, git=None):
+    """Where a worker's rebuildable tool caches go: a folder in its checkout's own git folder, which its sandbox already
+    lets it write, and which goes when the worktree or clone does. None when git cannot name the folders."""
+    git = git_folders(tree) if git is None else git
+    return str(Path(git[0]) / 'trampo-cache') if len(git) == 2 else None
 
 
-def settings(ws, item, tree, hosts=(), ports=(), controller=None):
+def settings(ws, item, tree, hosts=(), ports=(), controller=None, git=None):
     """The whole settings file of a worker's start. The spawn check compares the file with this, key for key."""
     env = {**credential_env(worker_config(ws))[0], **ported(ports), WORKER_ENV: item}
-    cache = worker_cache(tree)
+    cache = worker_cache(tree, git)
     if cache:
         env['XDG_CACHE_HOME'] = cache
         env['PIP_CACHE_DIR'] = str(Path(cache) / 'pip')
@@ -651,7 +692,7 @@ def settings(ws, item, tree, hosts=(), ports=(), controller=None):
     # messages between sessions of different permission modes, and the controller prompts while the worker does not;
     # it has no setting that accepts one sender only, so a worker with a controller to hear accepts every session's
     # (owner's decision) and its goal names the one it follows
-    out = {'sandbox': sandbox(ws, item, tree, hosts), 'permissions': {'deny': outward.denied(ws)}, 'env': env,
+    out = {'sandbox': sandbox(ws, item, tree, hosts, git), 'permissions': {'deny': outward.denied(ws)}, 'env': env,
            'worktree': {'bgIsolation': 'none'}}
     if controller:
         out['crossSessionInbound'] = 'accept'
@@ -664,9 +705,9 @@ def dispatcher():
     return me if re.fullmatch(r'/[\w./-]+', me) else None
 
 
-def work_area(ws, worktree):
-    """The folder a worker may be bound to: the top of a git worktree of a repository the team declared. A binding makes
-    a folder count as the workspace's for the gate, so a broad folder is never one."""
+def work_area(ws, worktree, item=None):
+    """The folder a worker on the item may be bound to: the top of a git worktree of a repository the team declared. A
+    binding makes a folder count as the workspace's for the gate, so a broad folder is never one."""
     tree, ws, home = Path(os.path.realpath(worktree)), Path(os.path.realpath(ws)), Path(os.path.realpath(Path.home()))
     if tree == Path(tree.anchor):
         raise Refused('the file system root is never a work area')
@@ -679,6 +720,51 @@ def work_area(ws, worktree):
     ok, top = common.git(tree, 'rev-parse', '--path-format=absolute', '--show-toplevel') if tree.is_dir() else (False, '')
     if not ok or Path(os.path.realpath(top)) != tree:
         raise Refused(f'{worktree} is not a git worktree (its top folder): make one first (git worktree add)')
+    git = git_folders(tree)
+    if not git and (tree / '.git').is_file() and common.git(tree, 'rev-parse', '--git-dir')[1] and \
+            os.path.realpath(common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')[1]) == \
+            os.path.realpath(common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1]):
+        raise Refused(f'{tree} keeps its git folder elsewhere (a submodule or a --separate-git-dir clone), so which git folder is '
+                      'its own cannot be told: a worker works in a plain clone of its own or a linked worktree (git worktree add)')
+    if not git and (tree / '.git').is_dir():
+        raise Refused(f'{tree} is a repository\'s main checkout that other worktrees share: a worker works in a linked worktree '
+                      'of its own (git worktree add) or a clone of its own, and git worktree prune clears entries of removed ones')
+    if not git:
+        raise Refused(f'the git folder {tree}/.git names does not point back at {tree}: make the worktree again (git worktree add)')
+    for b in common.bindings():
+        other = Path(os.path.realpath(str(b.get('worktree'))))
+        # the item's own earlier binding is the one dispatch replaces, once its checkout is gone: until then it is the
+        # only record of where the item's unshared commits are
+        # A binding from before git folders were recorded may name a checkout dispatch now refuses, so it never holds its
+        # own item back: the upgrade note sends that item to be dispatched again.
+        if item and b.get('item') == item and os.path.realpath(str(b.get('workspace'))) == str(ws):
+            if other != tree and other.is_dir() and isinstance(b.get('git'), list):
+                raise Refused(f'{item} is still bound to {other}, which may hold commits not yet shared: dispatch it there, '
+                              f'or remove that checkout once its work is shared, or its binding from {common.config_dir() / "bound"}')
+            # the worker could have swapped the checkout's .git while it ran, so dispatch again takes only what it recorded
+            if other == tree and isinstance(b.get('git'), list) and b.get('git') != git:
+                raise Refused(f'{tree} no longer uses the git folders recorded when {item} was dispatched there: a person checks '
+                              f'its .git before {item} is dispatched again')
+            continue
+        held = f'Once that worker is done, a person removes its binding from {common.config_dir() / "bound"}'
+        if other == tree:
+            raise Refused(f'{tree} is already bound to {b.get("item")}: each item has a worktree of its own. {held}')
+        if not other.is_dir():
+            continue
+        ok, top = common.git(other, 'rev-parse', '--path-format=absolute', '--show-toplevel')
+        if not ok or Path(os.path.realpath(top)) != other:
+            continue
+        if other in tree.parents or tree in other.parents:
+            raise Refused(f'{tree} sits inside or holds {other}, another worker\'s worktree: a worktree is a folder of its own. {held}')
+        theirs = b.get('git') if isinstance(b.get('git'), list) and len(b.get('git')) == 2 else None
+        if not theirs:
+            # a binding from before git folders were recorded: its worker's sandbox opened what git names for it now
+            ok1, gd = common.git(other, 'rev-parse', '--path-format=absolute', '--git-dir')
+            ok2, sh = common.git(other, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+            theirs = [os.path.realpath(gd), os.path.realpath(sh)] if ok1 and ok2 else None
+        if theirs and theirs[1] == git[1] and (theirs[0] == theirs[1] or git[0] == git[1]):
+            raise Refused(f'{tree} shares the git folder {git[1]} with {other}, another worker\'s clone or checkout: each worker '
+                          f'has a clone of its own, or a linked worktree of a checkout no worker holds. {held}')
     shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1]
     repo = Path(os.path.realpath(shared))
     folder = repo.parent if repo.name == '.git' else repo
@@ -743,7 +829,7 @@ def dispatch(run, item, brief, worktree):
     if loose:
         raise Refused(f'the brief still says "{loose.group(0)}": a worker cannot ask, so every open point is settled in the '
                       'readiness record before it starts')
-    tree = work_area(run.ws, worktree)
+    tree = work_area(run.ws, worktree, item)
     unproven = credentials_unproven(run.ws)
     if unproven:
         raise Refused('; '.join(unproven))
@@ -751,6 +837,8 @@ def dispatch(run, item, brief, worktree):
     if ports is None:
         raise Refused(f'no block of ports under run: ports is free and shared for {item} yet: dispatch it again once one is')
     controller = dispatcher()
+    # worked out before the binding, which replaces the item's running one, so a refusal here leaves that one as it was
+    start = settings(run.ws, item, tree, hosts, ports, controller)
     bind(tree, run.ws, run.name, item, hosts, ports, controller)
     work = run.dir / 'workers'
     work.mkdir(parents=True, exist_ok=True)
@@ -759,7 +847,7 @@ def dispatch(run, item, brief, worktree):
     told, why = keep_item(run.ws, item, item_text(run.ws, item))
     if not told:
         print(f'{item}: the worker gets no copy of its item, because {why}: put what it needs in the brief', file=sys.stderr)
-    (work / f'{item}.settings.json').write_text(json.dumps(settings(run.ws, item, tree, hosts, ports, controller), indent=1), encoding='utf-8')
+    (work / f'{item}.settings.json').write_text(json.dumps(start, indent=1), encoding='utf-8')
     goal = (f'/goal Read {Path(brief).resolve()} as a file and do what it says. Done when the end state under "Done when" in '
             'that file is stated in this conversation with its evidence, or a clean park is stated: what is missing, who owns '
             'it, and the observable condition that resumes it. A refused command is a park: name the exact command, and never reach '

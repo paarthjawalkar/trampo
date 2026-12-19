@@ -1403,5 +1403,253 @@ class Caches(DispatchWorld):
         self.assertIsNone(run.worker_cache(Path(self.tmp.name)))
 
 
+
+class GitFolders(Caches):
+    def bindings(self):
+        return sorted((common.config_dir() / 'bound').glob('*'))
+
+    def test_a_worker_that_rewrites_its_git_file_is_still_fenced_to_the_git_folder_dispatch_recorded(self):
+        other = self.repo(Path(self.tmp.name) / 'code2', Path(self.tmp.name) / 'code-w2')
+        theirs = testenv.sh(other, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip()
+        mine = testenv.sh(self.tree, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip()
+        self.ready()
+        self.go()
+        (self.tree / '.git').write_text(f'gitdir: {theirs}\n')
+        self.assertIn('outside what its sandbox', self.write_as_worker(Path(theirs) / 'HEAD'))
+        self.assertEqual(self.write_as_worker(Path(mine) / 'trampo-cache' / 'uv' / 'x'), '')
+
+    def test_a_worktree_whose_git_folder_does_not_point_back_at_it_is_not_dispatched(self):
+        other = Path(self.tmp.name) / 'code-w2'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'w2', str(other))
+        theirs = testenv.sh(other, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip()
+        (self.tree / '.git').write_text(f'gitdir: {theirs}\n')
+        self.ready()
+        self.assertIn('does not point back', self.go(status=1))
+
+    def test_a_worktree_made_with_relative_paths_is_dispatched(self):
+        rel = Path(self.tmp.name) / 'code-rel'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '--relative-paths', '-b', 'rel', str(rel))
+        self.assertTrue(run.git_folders(rel))
+
+    def test_a_binding_whose_worktree_is_gone_does_not_hold_a_new_one(self):
+        self.ready()
+        self.go()
+        testenv.sh(self.code, 'git', 'worktree', 'remove', '--force', str(self.tree))
+        inner = self.tree / 'inner'
+        self.tree.mkdir()
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'inner', str(inner))
+        self.assertEqual(run.work_area(self.ws, inner), inner.resolve())
+
+    def test_a_refusal_for_a_held_worktree_names_the_binding_to_remove(self):
+        self.ready()
+        self.go()
+        nested = self.tree / 'inner2'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'inner2', str(nested))
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, nested)
+        self.assertIn(str(common.config_dir() / 'bound'), str(said.exception))
+
+    def test_file_tools_never_write_the_worktrees_git_file_in_any_spelling(self):
+        self.ready()
+        self.go()
+        for name in ('.git', '.GIT', '.Git'):
+            self.assertIn('outside what its sandbox', self.write_as_worker(self.tree / name), name)
+
+    def declare(self, folder):
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().replace(f'  - {self.code.resolve()}\n', f'  - {self.code.resolve()}\n  - {folder.resolve()}\n'))
+
+    def clone(self, name='lone'):
+        lone = Path(self.tmp.name) / name
+        testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', str(self.code), str(lone))
+        self.declare(lone)
+        return lone
+
+    def test_a_clone_made_for_one_worker_is_dispatched_with_its_git_folder_its_own(self):
+        lone = self.clone()
+        self.ready()
+        self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(lone), run_name='export')
+        for rel in ('config', 'hooks/pre-push', 'info/exclude', 'commondir', 'config.worktree', 'CONFIG.WORKTREE', 'Worktrees/x/HEAD',
+                    'modules/lib/hooks/pre-commit'):
+            self.assertIn('outside what its sandbox', self.write_as_worker(lone / '.git' / rel, item='W-3'), rel)
+        self.assertEqual(self.write_as_worker(lone / '.git' / 'trampo-cache' / 'x', item='W-3'), '')
+        self.assertEqual(self.write_as_worker(lone / 'src' / 'app.py', item='W-3'), '')
+        self.assertIn('outside what its sandbox', self.write_as_worker(lone / '.git' / 'worktrees' / 'x' / 'HEAD', item='W-3'))
+        box = json.loads((self.ws / 'sessions/export/workers/W-3.settings.json').read_text())
+        for rel in run.CLONE_GIT_DENIED:
+            self.assertIn(f'{(lone / ".git").resolve()}/{rel}', box['sandbox']['filesystem']['denyWrite'])
+        self.assertEqual(box['env']['XDG_CACHE_HOME'], f'{(lone / ".git").resolve()}/trampo-cache')
+
+    def test_a_worktree_of_another_workers_clone_is_not_dispatched(self):
+        lone = self.clone()
+        self.ready()
+        self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(lone), run_name='export')
+        added = Path(self.tmp.name) / 'lone-w3'
+        testenv.sh(lone, 'git', 'worktree', 'add', '-q', '-b', 'w3', str(added))
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, added)
+        self.assertIn('shares the git folder', str(said.exception))
+
+    def test_a_worktree_kept_under_the_shared_git_folder_writes_its_own_files(self):
+        under = self.code / '.git' / 'wt' / 'W-1'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'under', str(under))
+        self.tree = under
+        self.ready()
+        self.go()
+        self.assertEqual(self.write_as_worker(under / 'src' / 'app.py'), '')
+        self.assertIn('outside what its sandbox', self.write_as_worker(self.code / '.git' / 'refs' / 'heads' / 'main'))
+
+    def test_a_shared_git_folder_of_any_name_is_closed_to_file_tools(self):
+        self.ready()
+        self.go()
+        bare = Path(self.tmp.name) / 'repo.git'
+        testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', '--bare', str(self.code), str(bare))
+        w = Path(self.tmp.name) / 'bare-w'
+        testenv.sh(bare, 'git', 'worktree', 'add', '-q', '-b', 'bw', str(w))
+        for f in self.bindings():
+            b = json.loads(f.read_text())
+            b['worktree'], b['git'] = str(w.resolve()), run.git_folders(w)
+            f.write_text(json.dumps(b))
+        self.assertEqual(run.git_folders(w)[1], str(bare.resolve()))
+        self.assertIn('outside what its sandbox', self.write_as_worker(bare / 'refs' / 'heads' / 'main'))
+        self.assertEqual(self.write_as_worker(w / 'src' / 'app.py'), '')
+
+    def test_a_main_checkout_is_never_a_work_area(self):
+        self.ready()
+        said = self.cmd('dispatch', 'W-1', '--brief', self.brief(BRIEF), '--worktree', str(self.code), run_name='export', status=1)
+        self.assertIn('main checkout', said)
+
+    def test_a_worktree_inside_or_holding_another_bound_one_is_not_dispatched(self):
+        self.ready()
+        self.go()
+        nested = self.repo(Path(self.tmp.name) / 'code3', self.tree / 'inner')
+        line = f'  - {(Path(self.tmp.name) / "code3").resolve()}\n'
+        cfg = self.ws / 'workspace.yaml'
+        cfg.write_text(cfg.read_text().replace(f'  - {self.code.resolve()}\n', f'  - {self.code.resolve()}\n{line}'))
+        said = self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(nested), run_name='export', status=1)
+        self.assertIn('another worker', said)
+
+    def test_file_tools_never_write_a_git_folder_but_the_workers_own(self):
+        shared = testenv.sh(self.code, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir').strip()
+        self.ready()
+        self.go()
+        for rel in ('hooks/pre-commit', 'config', 'worktrees/other/HEAD'):
+            self.assertIn('outside what its sandbox', self.write_as_worker(Path(shared) / rel), rel)
+        self.assertIn('outside what its sandbox', self.write_as_worker(self.tree / '.git'))
+
+    def forget_git(self, worktree=None):
+        for f in self.bindings():
+            b = json.loads(f.read_text())
+            b.pop('git', None)
+            if worktree:
+                b['worktree'] = str(worktree.resolve())
+            f.write_text(json.dumps(b))
+
+    def test_a_binding_from_before_git_folders_were_recorded_lets_its_file_tools_write_nothing(self):
+        self.ready()
+        self.go()
+        self.forget_git()
+        self.assertIn('dispatches it again', self.write_as_worker(self.tree / 'src' / 'app.py'))
+
+    def test_a_binding_from_before_git_folders_were_recorded_still_holds_a_worktree_inside_it(self):
+        self.ready()
+        self.go()
+        self.forget_git(self.code)
+        inner = self.code / '.worktrees' / 'W-2'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'w2', str(inner))
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, inner)
+        self.assertIn('another worker', str(said.exception))
+
+    def test_dispatching_an_item_again_drops_its_earlier_binding(self):
+        self.ready()
+        self.go()
+        old = common.config_dir() / 'bound' / 'from-an-older-version'
+        old.write_text(json.dumps({'worktree': str(self.code.resolve()), 'workspace': str(self.ws.resolve()), 'run': 'export',
+                                   'item': 'W-1', 'hosts': [], 'ports': [], 'controller': None}))
+        run.bind(self.tree, self.ws, 'export', 'W-1')
+        self.assertFalse(old.exists())
+        self.assertEqual(self.write_as_worker(self.tree / 'src' / 'app.py'), '')
+
+    def test_a_checkout_keeping_its_git_folder_elsewhere_is_refused_with_its_cause(self):
+        apart = Path(self.tmp.name) / 'apart'
+        testenv.sh(Path(self.tmp.name), 'git', 'clone', '-q', '--separate-git-dir', str(Path(self.tmp.name) / 'apart.git'),
+                   str(self.code), str(apart))
+        self.declare(apart)
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, apart)
+        self.assertIn('keeps its git folder elsewhere', str(said.exception))
+
+    def test_neither_tool_rewrites_which_git_folder_a_linked_worktree_reads(self):
+        mine = testenv.sh(self.tree, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip()
+        self.ready()
+        self.go()
+        deny = json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())['sandbox']['filesystem']['denyWrite']
+        for f in (str(self.tree.resolve() / '.git'), f'{mine}/commondir', f'{mine}/gitdir', f'{mine}/config.worktree'):
+            self.assertIn(f, deny)
+            self.assertIn('outside what its sandbox', self.write_as_worker(Path(f)), f)
+        self.assertIn('outside what its sandbox', self.write_as_worker(Path(mine) / 'CONFIG.WORKTREE'))
+
+
+    def test_a_worktree_bound_to_one_item_is_not_dispatched_for_another(self):
+        self.ready()
+        self.go()
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, self.tree, 'W-3')
+        self.assertIn('already bound to W-1', str(said.exception))
+
+    def test_a_binding_from_before_git_folders_were_recorded_still_holds_its_git_folder(self):
+        self.ready()
+        self.go()
+        self.forget_git(self.code)
+        apart = Path(self.tmp.name) / 'code-apart'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'apart', str(apart))
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, apart, 'W-3')
+        self.assertIn('shares the git folder', str(said.exception))
+
+    def test_an_item_is_dispatched_again_elsewhere_only_once_its_earlier_checkout_is_gone(self):
+        self.ready()
+        self.go()
+        again = Path(self.tmp.name) / 'code-again'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'again', str(again))
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, again, 'W-1')
+        self.assertIn('still bound to', str(said.exception))
+        testenv.sh(self.code, 'git', 'worktree', 'remove', '--force', str(self.tree))
+        self.assertEqual(run.work_area(self.ws, again, 'W-1'), again.resolve())
+
+
+    def test_a_dispatch_refused_while_its_settings_are_worked_out_keeps_the_running_binding(self):
+        self.ready()
+        self.go()
+        with mock.patch.object(run, 'settings', side_effect=run.Refused('run: writable_dirs lists x, which is not a full path')), \
+                mock.patch.object(run, 'bind') as bound:
+            said = self.go(status=1)
+        self.assertIn('writable_dirs', said)
+        bound.assert_not_called()
+
+
+    def test_an_item_bound_before_git_folders_were_recorded_can_be_dispatched_again_elsewhere(self):
+        self.ready()
+        self.go()
+        self.forget_git(self.code)
+        again = Path(self.tmp.name) / 'code-again'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'again', str(again))
+        self.assertEqual(run.work_area(self.ws, again, 'W-1'), again.resolve())
+
+
+    def test_an_item_is_not_dispatched_again_to_a_clone_whose_git_folder_was_swapped(self):
+        lone = self.clone()
+        other = self.clone('other-lone')
+        self.ready()
+        self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(lone), run_name='export')
+        (lone / '.git').rename(lone / 'old-git')
+        (lone / '.git').symlink_to(other / '.git')
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, lone, 'W-3')
+        self.assertIn('no longer uses the git folders recorded', str(said.exception))
+
+
 if __name__ == '__main__':
     unittest.main()

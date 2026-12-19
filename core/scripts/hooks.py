@@ -684,7 +684,8 @@ def settings_why(value, ws, cwd, cmd=''):
     if folder != 'workers' or item == name or not tree:
         return wrote
     import run
-    if have != run.settings(top, item, tree, bound.get('hosts') or [], bound.get('ports') or [], bound.get('controller')):
+    git = bound.get('git') if isinstance(bound.get('git'), list) else None
+    if have != run.settings(top, item, tree, bound.get('hosts') or [], bound.get('ports') or [], bound.get('controller'), git):
         return f'settings that are the ones dispatch wrote: {value} differs from what dispatch writes for {item}'
     # ponytail: a command-reading check; the file can still change between this read and the runtime's own
     if shellread.shell_write(cmd, [name]) or re.search(rf'(?<![\w-])(?:rm|touch|chmod|unlink)\b[^;&|\n]*{re.escape(name)}', cmd):
@@ -767,11 +768,29 @@ def worker_reach_why(ws, data, path):
     if not bound:
         return (f'no dispatch binding for {item} names this workspace on this machine, so what its sandbox allows cannot '
                 'be worked out and its file tools write nothing: park and say so')
+    git = bound.get('git')
+    if not (isinstance(git, list) and len(git) == 2):
+        return (f'the binding of the worker on {item} was written before dispatch recorded its git folders, so its file tools '
+                'write nothing: park and say so; a person dispatches it again')
     try:
-        box = run.sandbox(ws or Path(str(bound.get('workspace'))), item, bound['worktree'], bound.get('hosts') or [])['filesystem']
+        box = run.sandbox(ws or Path(str(bound.get('workspace'))), item, bound['worktree'], bound.get('hosts') or [], git)['filesystem']
     except run.Refused as e:
         return f'the sandbox of the worker on {item} cannot be worked out ({e}), so its file tools write nothing'
-    if any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
+    # git writes a git folder through the shell sandbox fixed at start; a file tool has no business in one but its own,
+    # nor in the .git file that tells git which one that is
+    own, shared = git
+
+    # a name that does not exist yet matches no other spelling on disk, yet a case-blind disk creates it as that name
+    def under(top):
+        mine, theirs = ([p.casefold() for p in Path(os.path.realpath(x)).parts] for x in (path, top))
+        return inside(path, top) or mine[:len(theirs)] == theirs
+    if own == shared:
+        in_git = any(under(os.path.join(shared, f)) for f in run.CLONE_GIT_DENIED)
+    else:
+        tree = str(bound['worktree'])
+        in_git = inside(path, shared) and not inside(path, own) and not inside(path, tree) or \
+            any(under(p) for p in (os.path.join(tree, '.git'), *(os.path.join(own, f) for f in ('commondir', 'gitdir', 'config.worktree'))))
+    if not in_git and any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
             not any(inside(path, os.path.expanduser(top)) for top in box['denyWrite']):
         return None
     return (f'{path} is outside what its sandbox allows the worker on {item} to write: its worktree, sessions/{item}/ and '
