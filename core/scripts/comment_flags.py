@@ -1,135 +1,140 @@
 #!/usr/bin/env python3
 """The std-01 flags on the comments a diff adds, for a reviewer to confirm or dismiss.
 
-  comment_flags.py DIFF
+  comment_flags.py DIFF --worktree DIR
 
-Prints one line per flag, each a MINOR finding of class std-01, and always exits 0: a flag never blocks. An added comment
-is flagged when it runs over 2 lines (`long`), holds a number with a unit, s, ms, MiB, GiB or % (`unit`), or is a docstring
-that names 3 or more constants its module defines in the diff (`constants`). Only Python, shell, TypeScript and JavaScript
-are read, and only a comment that fills its line: a comment after code, a heredoc body and a quoted path are left out. A
-diff it cannot read gives no flag. The diff is someone else's text: it is read, never run, and quoted only as data: a path
-with any character beyond letters, digits and `./@+-_` is printed in quotes, as the comment always is.
+Prints one line per flag, each a MINOR finding of class std-01, and always exits 0: a flag never blocks. A comment the
+diff adds to is flagged when its added lines run over 2 (`long`), hold a number with a unit, s, ms, MiB, GiB or % (`unit`),
+or are a docstring that names 3 or more of its module's constants (`constants`). A hunk can start inside a string, so the
+diff alone cannot tell a comment from a string's body: each file is read whole at the head, from the worktree, and
+Python's own tokenizer and parser say which lines are comments and docstrings. Only Python is read. A comment after code
+on its line, another language, a file the worktree does not hold as a plain file, a file Python cannot parse, and a diff
+it cannot read give no flag. The diff and the files are someone else's text: they are read, never run, and a path with
+any character beyond letters, digits and `./@+-_` is printed in quotes, as the comment always is.
 """
+import argparse
+import ast
+import io
 import json
+import os
 import re
 import sys
+import tokenize
 from collections import namedtuple
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from untrusted import read_held, walked  # noqa: E402
 
 Flag = namedtuple('Flag', 'path line rule text')
 LONG = 2
-LANGUAGES = {'.py': 'python', '.sh': 'shell', '.bash': 'shell', '.ts': 'script', '.tsx': 'script', '.js': 'script',
-             '.jsx': 'script', '.mjs': 'script', '.cjs': 'script'}
+FILE_MAX = 8 * 1024 * 1024
+HUNK = re.compile(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@')
+PREFIX = re.compile(r'^[a-z]/')
 PLAIN_PATH = re.compile(r'[\w./@+-]+')
-HUNK = re.compile(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@')
 UNIT = re.compile(r'(?<![\w.])\d+(?:\.\d+)?\s?(?:ms|s|MiB|GiB|%)(?![\w%])')
-TRIPLE = re.compile(r'^\s*[rRuU]?("""|\'\'\')')
-HEREDOC = re.compile(r'<<(-?)\s*[\'"]?([A-Za-z_]\w*)[\'"]?')
-CONSTANT = {'python': re.compile(r'^([A-Z][A-Z0-9_]+)\s*(?::[^=]*)?=(?!=)'),
-            'script': re.compile(r'^(?:export\s+)?const\s+([A-Z][A-Z0-9_]+)\b')}
+CONSTANT = re.compile(r'[A-Z][A-Z0-9_]+')
 SAYS = {'long': 'an added comment of {n} lines', 'unit': 'an added comment holds a measure ({m})',
         'constants': 'a docstring names {n} constants of its module ({m})'}
 
 
-def files(diff):
-    """{path: [(line at head, text, added)]} of each new-side line the hunks show, for a path the diff names plainly."""
-    out, path, at = {}, None, 0
+def added_lines(diff):
+    """{path: {line at head}} of the lines the diff adds. A header is read only where a file's headers stand, so an added
+    line that starts with `++ ` stays an added line."""
+    out, path, at, left, before = {}, None, 0, 0, ''
     for line in diff.split('\n'):
-        if line.startswith('+++ '):
-            name = line[4:].split('\t')[0]
-            path = name[2:] if name[:2] == 'b/' else None if name.startswith('"') or name == '/dev/null' else name
-            if path:
-                out.setdefault(path, [])
-        elif line.startswith('--- ') or line.startswith('diff '):
-            continue
-        elif m := HUNK.match(line):
-            at = int(m[1])
-        elif path and line[:1] in ('+', ' '):
-            out[path].append((at, line[1:], line[0] == '+'))
-            at += 1
+        line = line.removesuffix('\r')
+        if left <= 0 and line.startswith('+++ ') and before.startswith('--- '):
+            old, name = before[4:].split('\t')[0], line[4:].split('\t')[0]
+            path = None if name.startswith('"') or name == '/dev/null' else name
+            if path and PREFIX.match(path) and (PREFIX.match(old) or old == '/dev/null'):
+                path = path[2:]
+        elif left <= 0 and (m := HUNK.match(line)):
+            at, left = int(m[1]), int(m[2] if m[2] is not None else 1)
+        elif left > 0 and line[:1] in ('+', ' '):
+            if path and line[0] == '+':
+                out.setdefault(path, set()).add(at)
+            at, left = at + 1, left - 1
+        before = line
     return out
 
 
-def comments(lang, lines):
-    """[[(line, text, added)]] of each run of comment lines, a docstring or block comment counted whole."""
-    runs, run, inside, heredoc = [], [], None, None
-    previous = ''
+def head_text(tree, path):
+    """The file's text at the head, or None for a path that climbs out, passes through a link, is not a plain file, is over
+    FILE_MAX or is not UTF-8."""
+    parts = PurePosixPath(path).parts
+    if not parts or parts[0] == '/' or '..' in parts:
+        return None
+    try:
+        fd = walked(tree, parts[:-1])
+    except (OSError, ValueError):
+        return None
+    try:
+        raw, why = read_held(fd, parts[-1], FILE_MAX)
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+    try:
+        return None if why else raw.decode('utf-8')
+    except UnicodeDecodeError:
+        return None
 
-    def close():
-        nonlocal run
-        if run:
-            runs.append(run)
-        run = []
 
-    last = None
-    for at, text, added in lines:
-        stripped = text.strip()
-        if last is not None and at != last + 1:
-            inside, heredoc, previous = None, None, ''
-            close()
-        last = at
-        if heredoc:
-            if (text.lstrip('\t') if heredoc[0] else text) == heredoc[1]:
-                heredoc = None
-            previous = text
-            continue
-        if inside:
-            run.append((at, text, added))
-            if inside in text:
-                inside = None
-                close()
-            continue
-        if lang == 'python' and (m := TRIPLE.match(text)) and (at == 1 or previous.rstrip().endswith(':')):
-            close()
-            run = [(at, text, added)]
-            if text.count(m[1]) < 2:
-                inside = m[1]
-            else:
-                close()
-        elif lang in ('python', 'shell') and stripped.startswith('#') and not (at == 1 and stripped.startswith('#!')):
-            run.append((at, text, added))
-        elif lang == 'script' and stripped.startswith('//'):
-            run.append((at, text, added))
-        elif lang == 'script' and (stripped.startswith('/*') or stripped.startswith('{/*')):
-            close()
-            run = [(at, text, added)]
-            if '*/' not in stripped[2:]:
-                inside = '*/'
-            else:
-                close()
+def python_comments(text):
+    """([([line], is a docstring)] of each run of whole-line comments and each docstring, {module constant}), or None when
+    Python cannot read the text."""
+    try:
+        tree = ast.parse(text)
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (SyntaxError, ValueError, tokenize.TokenError):
+        return None
+    alone = sorted(t.start[0] for t in tokens if t.type == tokenize.COMMENT and not t.line[:t.start[1]].strip()
+                   and not (t.start[0] == 1 and t.string.startswith('#!')))
+    runs = []
+    for n in alone:
+        if runs and runs[-1][-1] + 1 == n:
+            runs[-1].append(n)
         else:
-            close()
-            if lang == 'shell' and (h := HEREDOC.search(text)):
-                heredoc = (h[1] == '-', h[2])
-        if stripped:
-            previous = text
-    close()
-    return runs
+            runs.append([n])
+    docs = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                docs.append(list(range(first.lineno, first.end_lineno + 1)))
+    constants = set()
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        constants |= {t.id for t in targets if isinstance(t, ast.Name) and CONSTANT.fullmatch(t.id)}
+    return [(r, False) for r in runs] + [(d, True) for d in docs], constants
 
 
-def flags(diff):
-    """[Flag] of every added comment that breaks one of the std-01 signals, in the order the diff shows them."""
+def flags(diff, tree):
+    """[Flag] of every comment the diff adds to that breaks one of the std-01 signals, by path and line."""
     out = []
-    for path, lines in files(diff).items():
-        lang = LANGUAGES.get(Path(path).suffix.lower())
-        if not lang:
+    for path, added in sorted(added_lines(diff).items()):
+        if Path(path).suffix.lower() != '.py':
             continue
-        constants = {m[1] for _, t, _ in lines if lang in CONSTANT and (m := CONSTANT[lang].match(t))}
-        for run in comments(lang, lines):
-            added = [(at, t) for at, t, a in run if a]
-            if not added:
+        text = head_text(tree, path)
+        read = python_comments(text) if text is not None else None
+        if read is None:
+            continue
+        lines, (runs, constants) = text.splitlines(), read
+        for run, doc in sorted(runs, key=lambda r: r[0][0]):
+            mine = [n for n in run if n in added and n <= len(lines)]
+            if not mine:
                 continue
-            first, body = added[0][0], '\n'.join(t for _, t in added)
-            quoted = next((t.strip() for _, t in added if t.strip() not in ('', '"""', "'''", '/**', '/*', '*/')), '')
-            if len(added) > LONG:
-                out.append(Flag(path, first, 'long', SAYS['long'].format(n=len(added)) + f': {quoted}'))
+            body = '\n'.join(lines[n - 1] for n in mine)
+            quoted = next((lines[n - 1].strip() for n in mine if lines[n - 1].strip().strip('"\'rRuUbBfF')), '')
+            if len(mine) > LONG:
+                out.append(Flag(path, mine[0], 'long', SAYS['long'].format(n=len(mine)) + f': {quoted}'))
             if m := UNIT.search(body):
-                out.append(Flag(path, first, 'unit', SAYS['unit'].format(m=m[0]) + f': {quoted}'))
-            opener = run[0][1].strip()
-            if opener.startswith(('"""', "'''", 'r"""', '/**')) or TRIPLE.match(run[0][1]):
+                out.append(Flag(path, mine[0], 'unit', SAYS['unit'].format(m=m[0]) + f': {quoted}'))
+            if doc:
                 named = sorted(c for c in constants if re.search(rf'\b{re.escape(c)}\b', body))
                 if len(named) >= 3:
-                    out.append(Flag(path, first, 'constants',
+                    out.append(Flag(path, mine[0], 'constants',
                                     SAYS['constants'].format(n=len(named), m=', '.join(named[:5])) + f': {quoted}'))
     return out
 
@@ -143,15 +148,15 @@ def render(found):
 
 
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1:
-        print('usage: comment_flags.py DIFF', file=sys.stderr)
-        return 2
+    p = argparse.ArgumentParser(prog='comment_flags.py')
+    p.add_argument('diff')
+    p.add_argument('--worktree', required=True)
+    a = p.parse_args(argv)
     try:
-        text = Path(argv[0]).read_bytes().decode('utf-8')
+        text = Path(a.diff).read_bytes().decode('utf-8')
     except (OSError, UnicodeDecodeError):
         return 0
-    print(render(flags(text)), end='')
+    print(render(flags(text, a.worktree)), end='')
     return 0
 
 
