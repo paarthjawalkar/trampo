@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-19
+
 ### Added
 - A key in a runbook watch entry reads the same plain, in bold, in italics, in code or with spaces before its colon, so a decorated `security` line still marks a security check and a decorated `run` line is still the command. The local monitor bounds each read of a check's output by the check's own end (and half a second after its process group is stopped), so a detached writer cannot hold a call past its limit, and a check that prints more than the output cap and exits 0 still passes. A check named by its slug or its title finds the same entry.
 - The release watch and the close rule hold up against odd input. The local monitor never waits past its time budget, even on a process that left its group holding the output pipe; a command that could not be started, a row with a state other than `failing`, and a definition with no systems are unknown, never a FAIL; an alarm the monitor reports `unknown` stays open. A revert is drafted once per item and its request needs a real review id. `runbook` and `alert` check forms resolve only against live Production watch entries (fences and comments stripped), the security flag fails closed for every spelling, a ledger keeps the kind of its start record, and every README that names the ledger is held to the close rule. Test names match by whole word and a review check is a `std-<n>` id or its exact heading.
