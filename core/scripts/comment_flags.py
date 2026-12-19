@@ -28,7 +28,8 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from untrusted import read_held, walked  # noqa: E402
 
-Flag = namedtuple('Flag', 'path line rule text')
+Flag = namedtuple('Flag', 'path line rule text lines', defaults=((),))
+Measure = namedtuple('Measure', 'added comments flags')
 LONG = 2
 FILE_MAX = 8 * 1024 * 1024
 HUNK = re.compile(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@')
@@ -79,7 +80,8 @@ def head_text(tree, path):
     finally:
         os.close(fd)
     try:
-        return None if why else raw.decode('utf-8')
+        # the parser's columns leave out a leading byte order mark, so the lines must too
+        return None if why else raw.decode('utf-8').removeprefix('\ufeff')
     except UnicodeDecodeError:
         return None
 
@@ -126,34 +128,47 @@ def own_text(line, n, span):
     return raw[start:end].decode('utf-8', errors='replace')
 
 
-def flags(diff, tree):
-    """[Flag] of every comment the diff adds to that breaks one of the std-01 signals, by path and line."""
-    out = []
+def measure(diff, tree, budget=None):
+    """Measure(added lines, comment and docstring lines among them, [Flag]) over the Python files the diff adds to that
+    can be read: a file that gives no flag because it cannot be read is left out of the counts too. None once the files
+    read hold more than `budget` characters."""
+    added_total, comment_total, out, spent = 0, 0, [], 0
     for path, added in sorted(added_lines(diff).items()):
         if Path(path).suffix.lower() != '.py':
             continue
         text = head_text(os.path.realpath(tree), path)
+        spent += len(text or '')
+        if budget is not None and spent > budget:
+            return None
         read = python_comments(text) if text is not None else None
         if read is None:
             continue
         lines, (runs, constants) = [l.removesuffix('\r') for l in text.split('\n')], read
+        added = {n for n in added if n <= len(lines)}
+        added_total += len(added)
+        comment_total += len(added & {n for run, _ in runs for n in run})
         for run, doc in sorted(runs, key=lambda r: r[0][0]):
-            mine = [n for n in run if n in added and n <= len(lines)]
+            mine = [n for n in run if n in added]
             if not mine:
                 continue
             own = {n: own_text(lines[n - 1], n, doc) for n in mine}
             body = '\n'.join(own.values())
             quoted = next((own[n].strip() for n in mine if own[n].strip().strip('"\'rRuUbBfF')), '')
+            flag = lambda rule, said: out.append(Flag(path, mine[0], rule, said + f': {quoted}', tuple(mine)))
             if len(mine) > LONG and not doc:
-                out.append(Flag(path, mine[0], 'long', SAYS['long'].format(n=len(mine)) + f': {quoted}'))
+                flag('long', SAYS['long'].format(n=len(mine)))
             if m := UNIT.search(body):
-                out.append(Flag(path, mine[0], 'unit', SAYS['unit'].format(m=m[0]) + f': {quoted}'))
+                flag('unit', SAYS['unit'].format(m=m[0]))
             if doc:
                 named = sorted(c for c in constants if re.search(rf'\b{re.escape(c)}\b', body))
                 if len(named) >= 3:
-                    out.append(Flag(path, mine[0], 'constants',
-                                    SAYS['constants'].format(n=len(named), m=', '.join(named[:5])) + f': {quoted}'))
-    return out
+                    flag('constants', SAYS['constants'].format(n=len(named), m=', '.join(named[:5])))
+    return Measure(added_total, comment_total, out)
+
+
+def flags(diff, tree):
+    """[Flag] of every comment the diff adds to that breaks one of the std-01 signals, by path and line."""
+    return measure(diff, tree).flags
 
 
 def shown(path):

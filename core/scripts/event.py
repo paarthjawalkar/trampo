@@ -46,6 +46,7 @@ OWN_WRITER = {'approve': "the gate hook, when it reads an approver's own yes", '
               'spend': 'slot.py, when a merge uses an approver\'s yes',
               'settle': 'the rule book, when an approved rule settles findings or a rule runs dry (findings_rules.py)',
               'finding': 'the review agent, from what it posted and what people said of it (review_agent.py)',
+              'comments': "the review agent, from the code host's diff of a change it reviewed (review_agent.py)",
               'promoted': 'the review agent, on the day its daily pass first reads a candidate as accepted (review_agent.py)',
               'replay': 'the review agent, when a person has it replay the held-out set (review_judge.py)',
               'judged': 'the review agent, when a person has it judge a reviewer change (review_judge.py)',
@@ -240,6 +241,16 @@ def write_promoted(ws, sid, category, form):
     if form not in FORMS or category_of(category) != category:
         raise ValueError(f'a promotion is a class name and one of {", ".join(FORMS)}, got {category!r} and {form!r}')
     return append(ws, sid, {'kind': 'review', 'ev': 'promoted', 'subject': category, 'note': form, 'who': identity(ws) or None})
+
+
+COUNTS = ('added', 'comments', 'flags', 'confirmed', 'std01')
+
+
+def write_comments(ws, sid, subject, review, head, counts):
+    """The one place a comments line is written: the Python lines a reviewed change adds at one head, the comment and
+    docstring lines among them, its std-01 flags, the flags a posted std-01 finding confirmed, and its posted std-01 findings."""
+    return append(ws, sid, {'kind': 'review', 'ev': 'comments', 'subject': subject, 'review': review, 'head': head,
+                            'usage': {k: counts[k] for k in COUNTS}, 'who': identity(ws) or None})
 
 
 def write_replay(ws, sid, run, role, fp, refs, usage, outcome, note):
@@ -1153,6 +1164,31 @@ def gap_line(everything, since, until):
     return ('review findings missed by: ' + ', '.join(f'{g} {got[g]}' for g in GAPS)) if got else None
 
 
+COMMENT_ROWS = 20
+
+
+def comment_lines(everything, since, until):
+    """The comment measure of the window, each change counted at the last head measured in it: the total, then one line
+    per change, newest first, past COMMENT_ROWS counted and not listed. No line when no change was measured."""
+    last = {}
+    for e in everything:
+        if e.get('ev') == 'comments' and in_window(e, since, until):
+            last.pop(e.get('subject'), None)
+            last[e.get('subject')] = e
+    if not last:
+        return []
+    count = lambda e, k: v if isinstance(u := e.get('usage'), dict) and type(v := u.get(k)) is int and v >= 0 else 0
+    sum_of = lambda k: sum(count(e, k) for e in last.values())
+    rate = lambda c, a: f'{round(1000 * c / a)} per 1,000 ({c:,} of {a:,})' if a else 'none added'
+    share = lambda c, f: f'flags confirmed {c} of {f}' + (f' ({round(100 * c / f)}%)' if f else '')
+    rows = list(reversed(last.values()))
+    out = [f"comments in added Python lines: {rate(sum_of('comments'), sum_of('added'))}, std-01 findings posted {sum_of('std01')}, "
+           f"{share(sum_of('confirmed'), sum_of('flags'))}, changes {len(rows)}"]
+    out += [f"  {shown(e.get('subject'), 60)} at {shown(e.get('head'), 40)[:7]}: {rate(count(e, 'comments'), count(e, 'added'))}, "
+            f"std-01 {count(e, 'std01')}, flags confirmed {count(e, 'confirmed')} of {count(e, 'flags')}" for e in rows[:COMMENT_ROWS]]
+    return out + ([f'  and {len(rows) - COMMENT_ROWS} more'] if len(rows) > COMMENT_ROWS else [])
+
+
 def report(ws, since=None, until=None):
     everything = load_events(ws)[0]
     events = [e for e in everything if e.get('ev') != 'usage' and in_window(e, since, until)]
@@ -1199,6 +1235,7 @@ def report(ws, since=None, until=None):
         out.append('review findings posted by rank: ' + ', '.join(f'{r} {ranked[r]}' for r in severity.RANKS))
     out += [l for l in (gap_line(everything, since, until), label_check_line(everything, since, until),
                         escape_line(everything, since, until)) if l]
+    out += comment_lines(everything, since, until)
     if repeats:
         out += [f'repeats, one failure class in more than one session ({DATA}):', *repeats]
     lines = [green_line(everything, since, until), review_line(ws, since, until)]

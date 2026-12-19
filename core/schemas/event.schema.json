@@ -61,13 +61,14 @@
         "spend",
         "settle",
         "finding",
+        "comments",
         "promoted",
         "replay",
         "judged",
         "escape",
         "labelcheck"
       ],
-      "description": "approve is written only by the gate hook; write and remove only by the journal; spend only by the slot runner, when a merge uses an approver's yes; settle only by the rule book; finding, promoted, replay and judged only by the review agent; escape only by the release monitor's tick; labelcheck only by the label check, run by a person"
+      "description": "approve is written only by the gate hook; write and remove only by the journal; spend only by the slot runner, when a merge uses an approver's yes; settle only by the rule book; finding, comments, promoted, replay and judged only by the review agent; escape only by the release monitor's tick; labelcheck only by the label check, run by a person"
     },
     "subject": {
       "type": "string",
