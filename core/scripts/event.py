@@ -953,18 +953,18 @@ def measured(e):
 
 
 def item_moves(ws):
-    """({item: [(at, to)]} from every run's phase log in time order, the folders left out). A worker may write
-    sessions/<item>/, so run.trusted_runs decides which folders are runs and which are in conflict; a folder in conflict is
-    left out and counted."""
+    """({item: [(at, to)]} from every run's phase log in time order, the folders left out, the records that could not be
+    read). A worker may write sessions/<item>/, so run.trusted_runs decides which folders are runs and which are in
+    conflict; a folder in conflict is left out and counted."""
     import run
     got = {}
-    trusted, conflicts, _ = run.trusted_runs(ws)
+    trusted, conflicts, unread = run.trusted_runs(ws)
     for r in trusted:
         if r.name in conflicts:
             continue
         for at, item, _, to, _ in run.held_moves(ws, r.name):
             got.setdefault(item, []).append((at, to))
-    return {i: sorted(m, key=lambda m: m[0]) for i, m in got.items()}, len(conflicts)
+    return {i: sorted(m, key=lambda m: m[0]) for i, m in got.items()}, len(conflicts), unread
 
 
 def pushes(moves):
@@ -1005,21 +1005,24 @@ def escapes(ws, items):
 
 
 def review_rounds(ws, since=None, until=None):
-    """({item: rounds after its first push up to its last move to Ready for release in the window}, phase logs left out)."""
-    rounds, (all_moves, out) = {}, item_moves(ws)
+    """({item: rounds after its first push up to its last move to Ready for release in the window}, phase logs left out,
+    records that could not be read)."""
+    rounds, (all_moves, out, unread) = {}, item_moves(ws)
     for item, moves in all_moves.items():
         reached = [at for at, to in moves if to == 'Ready for release' and in_window({'ts': at}, since, until)]
         if reached:
             rounds[item] = max(pushes([m for m in moves if m[0] <= reached[-1]]) - 1, 0)
-    return rounds, out
+    return rounds, out, unread
 
 
 def review_line(ws, since=None, until=None):
     """The review measure, per item that reached Ready for release in the window, counted once at its last such move there:
     the rounds after its first push up to that move, across every run that holds it, and its important escapes."""
-    rounds, out = review_rounds(ws, since, until)
+    rounds, out, unread = review_rounds(ws, since, until)
     left = (f'; {out} phase logs left out: each folder holds a run ledger and is also named as an item, so a worker may have '
             'written it') if out else ''
+    left += (f"; {', '.join(unread)} could not be read, so a folder they name as an item may be counted as a run"
+             if unread else '')
     if not rounds:
         return 'review: none in this window' + left
     got, unknown = escapes(ws, rounds)

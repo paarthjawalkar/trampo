@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Fixed
+- The review measure says when the hand-over record or an agent's state could not be read (`; the hand-over record could not be read, so a folder they name as an item may be counted as a run`). It used to drop that silently, and count a worker's folder as a run.
+
 ## [0.10.2] - 2026-12-19
 
 ### Added
