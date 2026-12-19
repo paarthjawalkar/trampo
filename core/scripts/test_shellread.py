@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The one reader of shell command text: what it sees as running, as a write onto a guarded file, and as a push
 that skips git's hooks. The cases under Ceilings pass on purpose: they are what a text reader cannot see."""
+import random
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -159,6 +161,99 @@ class Ceilings(unittest.TestCase):
     def test_another_language_hides_the_push(self):
         self.assertFalse(sr.push_bypass("python3 -c \"import subprocess as s; s.run(['git','pu'+'sh','--no-'+'verify'])\""))
 
+
+
+class MAIN:
+    """The reader as main had it before it followed bash's quoting, frozen here as the floor the reader may not read under."""
+
+    @staticmethod
+    def segments(text):
+        out, cur, quote = [], '', None
+        for ch in text:
+            if quote:
+                quote = None if ch == quote else quote
+                cur += ch
+            elif ch in '"\'':
+                quote, cur = ch, cur + ch
+            elif ch in sr.SEPARATORS and not (ch in '|&' and cur.endswith(('>', '<')) and not cur.endswith(('\\>', '\\<'))):
+                out.append(cur)
+                cur = ''
+            else:
+                cur += ch
+        return [*out, cur]
+
+    @staticmethod
+    def uncommented(seg):
+        quote, prev, escaped = None, ' ', False
+        for i, ch in enumerate(seg):
+            if escaped:
+                escaped, ch = False, 'x'
+            elif ch == '\\' and quote != "'":
+                escaped = True
+            elif quote:
+                quote = None if ch == quote else quote
+            elif ch in '"\'':
+                quote = ch
+            elif ch == '#' and prev.isspace():
+                return seg[:i]
+            prev = ch
+        return seg
+
+    @staticmethod
+    def words(cmd):
+        out = []
+        for seg in MAIN.segments(cmd):
+            try:
+                toks = sr.shlex.split(MAIN.uncommented(seg))
+            except ValueError:
+                toks = []
+                for t in seg.split():
+                    if t.startswith('#'):
+                        break
+                    toks.append(t.strip('"\''))
+            if toks:
+                out.append(toks)
+        return out
+
+
+QUOTE_FORMS = ["echo \\' ; git push --force", 'echo "a\\"" ; git push --force', "echo $'x\\'' ; git push --force",
+               'echo `a #b` ; git push --force', "echo $'a\\' #b' x; git push --force"]
+
+
+class Quoting(unittest.TestCase):
+    """The reader follows bash's quoting: a backslash outside single quotes, $'...' strings and backticks."""
+
+    def test_bash_runs_the_command_after_each_form(self):
+        for cmd in QUOTE_FORMS:
+            with self.subTest(cmd):
+                said = subprocess.run(['bash', '-c', cmd.replace('git push --force', 'echo RUNS')], capture_output=True,
+                                      text=True).stdout
+                self.assertIn('RUNS', said)
+
+    def test_the_reader_sees_the_push_after_each_form(self):
+        for cmd in QUOTE_FORMS:
+            with self.subTest(cmd):
+                self.assertIn(['git', 'push', '--force'], sr.words(cmd))
+
+    def test_a_comment_is_cut_only_where_both_readings_find_one(self):
+        self.assertEqual(sr.uncommented("echo $'a\\' #b' c"), "echo $'a\\' #b' c")
+        self.assertEqual(sr.uncommented('echo `a #b` c'), 'echo `a #b` c')
+        self.assertEqual(sr.uncommented('echo a #b'), 'echo a ')
+
+    def test_the_reader_splits_where_either_reading_finds_a_separator_outside_quotes(self):
+        self.assertEqual(sr.segments("echo $'a\\'; b' c"), ["echo $'a\\'", " b' c"])
+        self.assertEqual(sr.segments('a `b; git push` c'), ['a `b', ' git push` c'])
+        self.assertEqual(sr.feeds_a_pipe("echo \\| a | b"), [True, True, False])
+
+    def test_a_random_sample_of_short_commands_never_reads_fewer_words_or_parts_than_main(self):
+        pieces = ['a', 'b', ' ', ' ', ';', '|', '&', '"', "'", '\\', '#', '`', '$', '(', ')', '\n']
+        rng = random.Random(64)
+        for _ in range(400):
+            cmd = ''.join(rng.choice(pieces) for _ in range(rng.randint(1, 10)))
+            with self.subTest(cmd=cmd):
+                self.assertGreaterEqual(sum(map(len, sr.words(cmd))), sum(map(len, MAIN.words(cmd))))
+                self.assertGreaterEqual(len(sr.segments(cmd)), len(MAIN.segments(cmd)))
+                self.assertEqual(len(sr.feeds_a_pipe(cmd)), len(sr.segments(cmd)))
 
 if __name__ == '__main__':
     unittest.main()

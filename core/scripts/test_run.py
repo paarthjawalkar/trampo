@@ -1356,6 +1356,25 @@ class ReviewNamesRepository(Case):
         cfg.write_text(cfg.read_text().replace('  - git@host.invalid:team/docs.git\n', '  - git@host.invalid:team/site.git\n'))
         self.assertIn(f'docs#7 does not name its repository: {self.SAID}', self.cmd('confirm', 'W-1', status=1))
 
+    def test_validate_refuses_a_bare_id_written_before_the_second_repository(self):
+        self.review('7')
+        self.two()
+        self.assertIn(f'7 does not name its repository: {self.SAID}', self.cmd('validate', '7', status=1))
+
+    def shared(self):
+        cfg = self.ws / 'workspace.yaml'
+        line = f'  - {self.code.resolve()}\n'
+        cfg.write_text(cfg.read_text().replace(line, line + '  - git@host.invalid:other-team/code.git\n'))
+
+    def test_an_id_naming_a_short_name_two_repositories_share_is_refused(self):
+        self.shared()
+        self.assertIn('two declared repositories are named code', self.review('code#7', status=1))
+
+    def test_the_doctor_warns_when_two_repositories_share_a_short_name(self):
+        import doctor
+        self.shared()
+        self.assertTrue(any('repositories share the short name code' in w for w in doctor.check(self.ws)[1]))
+
     def test_a_merge_of_a_bare_id_is_refused_before_any_yes_is_read(self):
         import slot
         self.two()
