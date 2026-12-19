@@ -93,6 +93,10 @@ def find_workspace(start):
     return None
 
 
+# dispatch names each binding by a hash of its worktree's path, so a file of another name was never a binding
+BINDING_NAME = re.compile(r'[0-9a-f]{24}')
+
+
 def binding_files():
     """The bindings folder's files, less dot files: a binding is named by a hash, and a dot file is a write under way or
     the file system's own."""

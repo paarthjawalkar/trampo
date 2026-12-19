@@ -360,6 +360,29 @@ class Stopped(Base):
         self.tick(now + then)
         self.assertFalse(self.stopped.exists())
 
+    def test_a_worker_with_no_binding_is_stopped_while_a_stray_file_sits_in_the_bindings_folder(self):
+        now = time.time()
+        first, then = self.end(now)
+        stray = common.config_dir() / 'bound' / 'notes.txt'
+        stray.parent.mkdir(parents=True, exist_ok=True)
+        stray.write_text('not a binding')
+        self.addCleanup(stray.unlink)
+        self.tick(now + then)
+        self.assertEqual(self.stopped.read_text().splitlines(), [f'-- {first}'])
+
+    def test_an_unreadable_binding_holds_an_unbound_worker_and_is_named_once(self):
+        now = time.time()
+        first, then = self.end(now)
+        f = common.config_dir() / 'bound' / ('a' * 24)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('{"item": ')
+        self.addCleanup(f.unlink)
+        self.tick(now + then)
+        self.tick(now + then + 900)
+        self.assertFalse(self.stopped.exists())
+        told = [n['text'] for n in run.slot_rows(self.lead, 'ask', 'sim-notes') if 'binding on this machine cannot be read' in n['text']]
+        self.assertEqual(len(told), 1)
+
     def test_the_worker_is_stopped_and_the_row_cleared_once_its_commits_are_shared(self):
         now = time.time()
         first, then = self.end(now)

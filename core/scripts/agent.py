@@ -591,9 +591,17 @@ def let_go(ws, name, cfg, units, now, skip=()):
     before = json.dumps(held, sort_keys=True)
     log = lambda ev, **fields: wrote.append(diary(ws, name, cfg['kind'], now, ev, **fields))
     open_rows = {k.partition(':')[2] for k, b in held.items() if k.startswith('unshared:') and not b['cleared']}
+    unread = [f for f in common.unread_bindings() if common.BINDING_NAME.fullmatch(f.name)]
     for unit in sorted((set(units) | open_rows) - set(skip)):
         tree = bound_tree(ws, unit)
-        n = unshared(tree) if tree else (None if common.unread_bindings() else 0)
+        if not tree and unread:
+            # the binding that cannot be read may be this unit's own record of where its unshared commits are
+            tell(ws, name, [f'unread-binding:{f.name}' for f in unread],
+                 'Finished workers with no readable binding are not stopped while a dispatch binding on this machine '
+                 'cannot be read: a dispatch names the file, and a person checks it and removes it.', now,
+                 every=float('inf'), research='\n'.join(map(str, unread)))
+            continue
+        n = unshared(tree) if tree else 0
         key = f'unshared:{unit}'
         if n is None:
             continue
