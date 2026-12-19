@@ -973,6 +973,7 @@ GREP_QUIET = set('cqlL')
 # rg reads -L as follow links, not as grep's files-without-match
 RG_QUIET = set('cql')
 EXPANDS = re.compile(r'[$*?\[{`~\\(]|^=')
+PLAIN_PATTERN = re.compile(r'[A-Za-z0-9_\-.:/@,+% ][A-Za-z0-9_\-.:/=@,+% ]*')
 # options a grep or rg call may carry for its first word to be read as the pattern: each takes no value in either tool,
 # so no word is shifted into the pattern's place; -R and rg's -L follow links, which the walk below does not
 PATTERN_SAFE = set('rnilwHhFcvosxIq') | {'--line-number', '--ignore-case', '--recursive', '--count', '--word-regexp',
@@ -1100,9 +1101,9 @@ def search_reads_secret(said, toks, cwd):
         return None
     at = next(i for i, t in enumerate(toks[1:], 1) if t == '--' or not t.startswith('-') or t == '-')
     at += toks[at] == '--'
-    # the words come after quote removal, so a pattern the shell may still expand into file names keeps the old check,
-    # quoted or not
-    if EXPANDS.search(toks[at]):
+    # the words come after quote removal, so a pattern holding anything the shell acts on (a redirect, an expansion,
+    # an operator) may read a file, quoted or not, and keeps the old check
+    if not PLAIN_PATTERN.fullmatch(toks[at]):
         return None
     rest = said[:len(said) - len(toks)] + toks[:at] + toks[at + 1:]
     if names_secret_file(' '.join(rest), rest[1:], cwd):

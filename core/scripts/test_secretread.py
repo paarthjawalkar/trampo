@@ -2,6 +2,7 @@
 """The secret-read check: a call whose text would print a credential is refused before it runs. It reads the text of the
 call, never what it prints, so it narrows the commonest leaks and is no sandbox."""
 import json
+import string
 import subprocess
 import sys
 import tempfile
@@ -240,7 +241,18 @@ NAMED_AND_READ = (
     "grep -rn '.env'* docs",
     "grep =(cat .env) docs/a.md",
     "grep '.env'(.) docs/a.md",
+    "grep PORT<.env",
+    "grep -n PORT<.env",
+    "grep 'PORT'<.env",
+    "grep \"PORT\"<.env",
+    "grep PORT<>.env",
+    "grep PORT<.env.local",
+    "grep -r PORT<.env e",
+    "grep PORT<.env>out",
+    "grep PORT>out<.env",
 )
+PLAIN_PATTERN = string.ascii_letters + string.digits + '_-.:/@,+% ='
+SECRET_REDIRECTS = ('<.env', '<>.env', '<.env>out', '>out<.env', '0<.env', '<.env.local')
 
 
 QUOTED_BUILTINS = (
@@ -329,6 +341,34 @@ class SecretRead(unittest.TestCase):
         for cmd in NAMED_AND_READ:
             with self.subTest(cmd):
                 self.assertTrue(self.call('Bash', {'command': cmd}))
+
+    def test_a_redirect_stuck_to_the_pattern_is_still_a_read(self):
+        (self.ws / '.env').write_text('PORT=1\n')
+        (self.ws / 'docs').mkdir(exist_ok=True)
+        (self.ws / 'docs' / 'a.md').write_text('x\n')
+        for opts in ('', '-n ', '-rn ', '-- '):
+            for pattern in ('PORT', "'PORT'", '"PORT"', '.env', 'a-b'):
+                for redirect in SECRET_REDIRECTS:
+                    cmd = f'grep {opts}{pattern}{redirect} docs/a.md'
+                    with self.subTest(cmd):
+                        self.assertTrue(self.call('Bash', {'command': cmd}))
+
+    def test_a_pattern_is_set_aside_only_when_every_character_is_plain(self):
+        (self.ws / 'docs').mkdir(exist_ok=True)
+        (self.ws / 'docs' / 'a.md').write_text('x\n')
+        cwd = str(self.ws)
+        for c in sorted(set(string.printable) - set(PLAIN_PATTERN)) + ['\u00e9']:
+            toks = ['grep', '-n', f'a{c}b', 'docs/a.md']
+            with self.subTest(repr(c)):
+                self.assertIsNone(hooks.search_reads_secret(toks, toks, cwd))
+        for c in PLAIN_PATTERN:
+            toks = ['grep', '-n', f'a{c}b', 'docs/a.md']
+            with self.subTest(repr(c)):
+                self.assertIs(hooks.search_reads_secret(toks, toks, cwd), False)
+        for pattern in ('=a', ''):
+            toks = ['grep', '-n', pattern, 'docs/a.md']
+            with self.subTest(repr(pattern)):
+                self.assertIsNone(hooks.search_reads_secret(toks, toks, cwd))
 
     def test_ordinary_work_runs(self):
         (self.ws / '.env').write_text('PORT=1\n')
