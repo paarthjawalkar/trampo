@@ -128,14 +128,18 @@ def own_text(line, n, span):
     return raw[start:end].decode('utf-8', errors='replace')
 
 
-def measure(diff, tree):
+def measure(diff, tree, budget=None):
     """Measure(added lines, comment and docstring lines among them, [Flag]) over the Python files the diff adds to that
-    can be read: a file that gives no flag because it cannot be read is left out of the counts too."""
-    added_total, comment_total, out = 0, 0, []
+    can be read: a file that gives no flag because it cannot be read is left out of the counts too. None once the files
+    read hold more than `budget` characters."""
+    added_total, comment_total, out, spent = 0, 0, [], 0
     for path, added in sorted(added_lines(diff).items()):
         if Path(path).suffix.lower() != '.py':
             continue
         text = head_text(os.path.realpath(tree), path)
+        spent += len(text or '')
+        if budget is not None and spent > budget:
+            return None
         read = python_comments(text) if text is not None else None
         if read is None:
             continue

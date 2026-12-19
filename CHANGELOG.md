@@ -7,10 +7,10 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Added
-- The review tick measures the comments each reviewed change adds, from the code host's diff and the worktree at the head: the Python lines added, the comment and docstring lines among them, the `std-01` flags, and the flags a posted `std-01` finding sits on. `event.py report` prints `comments in added Python lines: N per 1,000 (C of A), std-01 findings posted S, flags confirmed X of Y (P%), changes K`, then one line per change at its last head in the window, newest first, the first 20 listed. A change the code host gives no diff for is not measured. Python only, like the flags.
+- The review tick measures the comments each reviewed change adds, from the code host's diff and the worktree at the head: the Python lines added, the comment and docstring lines among them, the `std-01` flags, and the flags a posted `std-01` finding sits on. `event.py report` prints `comments in added Python lines: N per 1,000 (C of A), std-01 findings posted S, flags confirmed X of Y (P%), changes K`, then one line per change at its last head in the window, newest first, the first 20 listed. The files are read from the worktree at the head, as the evidence rules read them. A change the code host gives no diff for, or whose Python files hold over 8,000,000 characters, is not measured. Python only, like the flags.
 
 ### Fixed
-- A Python file that starts with a byte order mark lost the last characters of its module docstring's first line to `comment_flags.py`, so a measure at its end gave no `unit` flag.
+- `comment_flags.py` now reads a Python file that starts with a byte order mark. Python's parser refused it, so none of its comments was flagged.
 
 ## [0.10.3] - 2026-12-19
 

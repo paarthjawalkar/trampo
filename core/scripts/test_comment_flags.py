@@ -138,8 +138,13 @@ class Flags(unittest.TestCase):
         text = self.change('app.py', '', '# a\n# b\n# c\n')
         self.assertEqual([f.rule for f in comment_flags.flags(text, str(link))], ['long'])
 
-    def test_a_module_docstring_after_a_byte_order_mark_is_read_whole(self):
-        self.assertEqual(self.rules('app.py', '\ufeff"""took 7 s"""\n'), [('app.py', 1, 'unit')])
+    def test_a_file_that_starts_with_a_byte_order_mark_is_read(self):
+        self.assertEqual(self.rules('app.py', '\ufeff"""took 7 s"""\n# a\n# b\n# c\n'), [('app.py', 1, 'unit'), ('app.py', 2, 'long')])
+
+    def test_past_its_budget_the_measure_is_none(self):
+        diff = self.change('a.py', '', '# a\n') + self.change('b.py', '', '# b\n')
+        self.assertIsNone(comment_flags.measure(diff, str(self.tree), budget=5))
+        self.assertEqual(comment_flags.measure(diff, str(self.tree), budget=8).comments, 2)
 
     def measured(self, *changes):
         diff = ''.join(self.change(p, before, after) for p, before, after in changes)

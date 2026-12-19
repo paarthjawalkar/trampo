@@ -79,6 +79,8 @@ QA_PASS_CHARS, CI_CHARS, RUNBOOK_CHARS, RUNBOOKS_MAX = 4000, 1000, 3000, 5
 EVIDENCE = 'review-evidence.md'
 GAP = event.TICK_CATEGORY
 STD01 = 'std-01'
+# the tick runs outside the sandbox and reads for every change in turn, so one change's files cannot hold up the others
+MEASURE_MAX = 8_000_000
 HEAD = re.compile(r'[0-9a-fA-F]{7,64}')
 NO_ITEM = 'No item names this change, so no verification evidence was read.'
 
@@ -672,13 +674,15 @@ def without(value, secrets):
 
 
 def comment_counts(tree, hosted, kept):
-    """The comment measure of a change, from the code host's diff and the worktree at its head, or None without that diff.
-    A flag is confirmed when a posted std-01 finding sits on one of its comment's lines."""
+    """The comment measure of a change, from the code host's diff and the worktree at its head, or None without that diff
+    or past MEASURE_MAX characters of Python files. A flag is confirmed when a posted std-01 finding sits on one of its comment's lines."""
     if hosted is None:
         return None
     try:
-        m = comment_flags.measure(hosted, tree)
+        m = comment_flags.measure(hosted, tree, MEASURE_MAX)
     except Exception:  # a measure that breaks on someone else's files must not cost the change its review
+        return None
+    if m is None:
         return None
     mine = [f for f in kept if str(f.get('category')).strip().lower() == STD01]
     on = lambda flag: any(f.get('path') == flag.path and f.get('line') in flag.lines for f in mine)

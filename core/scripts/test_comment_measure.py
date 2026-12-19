@@ -59,6 +59,14 @@ class Tick(TickWorld):
             self.reviewed(self.changes[0])
         self.assertEqual(self.measures(), [])
 
+    def test_a_change_past_the_read_budget_is_not_measured_and_still_reviewed(self):
+        self.changed(ADDED)
+        self.go()
+        with mock.patch.object(review_agent, 'MEASURE_MAX', 10):
+            self.reviewed(self.changes[0])
+        self.assertEqual(self.measures(), [])
+        self.assertIn('Posted 0 of 0 findings', self.comments(self.changes[0])[0]['text'])
+
     def test_nobody_writes_the_line_by_hand(self):
         self.assertIn('comments', event.OWN_WRITER)
 
