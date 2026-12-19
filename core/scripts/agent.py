@@ -583,16 +583,37 @@ def unshared(tree):
     return int(out) if ok and out.isdigit() else None
 
 
-def let_go(ws, name, cfg, units, now, skip=()):
+def let_go(ws, name, cfg, units, now, skip=(), released=()):
     """Stop each ended worker in `units` through the launch program's `stop`, unless its checkout holds commits its upstream
     does not: those are never removed, a blocker row names the item and the count, and a person is told once. A row clears,
-    and the worker is stopped, once the commits are shared. (the ledger and record files written, the notes)"""
+    and the worker is stopped, once the commits are shared. A worker with no readable binding is held under its own row
+    while a file named as a binding cannot be read. A held worker is let go only on evidence: its checkout reads again, or
+    a person's word through `let-go` (the units in `released`); a binding that went away proves nothing about its commits.
+    (the ledger and record files written, the notes)"""
     held, day, wrote, notes = load(ws, name, 'blockers'), stamp(now)[:10], [], []
     before = json.dumps(held, sort_keys=True)
     log = lambda ev, **fields: wrote.append(diary(ws, name, cfg['kind'], now, ev, **fields))
-    open_rows = {k.partition(':')[2] for k, b in held.items() if k.startswith('unshared:') and not b['cleared']}
-    for unit in sorted((set(units) | open_rows) - set(skip)):
+    # a held unit is seen again only through its open row: an ended unit reaches here once
+    open_rows = {k.partition(':')[2] for k, b in held.items() if k.startswith(('unshared:', 'unread:')) and not b['cleared']}
+    unread = [f for f in common.unread_bindings() if common.BINDING_NAME.fullmatch(f.name)]
+    for unit in sorted((set(units) | open_rows | set(released)) - set(skip)):
         tree = bound_tree(ws, unit)
+        if not tree and unit not in released and unread:
+            # the binding that cannot be read may be this unit's own record of where its unshared commits are
+            records.block(held, f'unread:{unit}', 'direction', day, log,
+                          missing=f'{unit}: a dispatch binding on this machine cannot be read, so whether its worker left '
+                                  'commits unshared cannot be told', items=unit, owner='a person',
+                          resume='the binding is removed or reads again')
+            tell(ws, name, [f'unread-binding:{f.name}' for f in unread],
+                 'Finished workers with no readable binding are not stopped while a dispatch binding on this machine '
+                 'cannot be read: a dispatch names the file. A person shares or drops any commits in that binding\'s '
+                 'worktree, removes the file, then lets each held worker go with the agent\'s let-go command, which the '
+                 'research line gives.', now, every=float('inf'),
+                 research='\n'.join([*map(str, unread), f'agent.py --ws <workspace> let-go {name} <item>']))
+            continue
+        if not tree and unit not in released and unit in open_rows:
+            continue
+        records.clear(held, f'unread:{unit}', day, log)
         n = unshared(tree) if tree else 0
         key = f'unshared:{unit}'
         if n is None:
@@ -618,6 +639,23 @@ def let_go(ws, name, cfg, units, now, skip=()):
         mark(ws, name, 'blockers', json.dumps(held))
         wrote += records.write(ws, name, {'blockers.md': records.blockers(held, name)})
     return wrote, notes
+
+
+def let_go_held(ws, name, item, now):
+    """A person's word that the held worker of `item` has no commits left to keep: its hold rows clear and it is stopped.
+    Refused when nothing holds it, or when its checkout reads and still holds commits its upstream does not."""
+    held = load(ws, name, 'blockers')
+    if not any(k in held and not held[k]['cleared'] for k in (f'unread:{item}', f'unshared:{item}')):
+        return f'there is no hold on {shown(item, 60)} to let go'
+    tree = bound_tree(ws, item)
+    n = unshared(tree) if tree else 0
+    if n:
+        return f'{item}: its checkout still holds {plural(n, "commit")} its upstream does not: share or drop them first'
+    if n is None:
+        return f'{item}: git cannot say what its checkout holds, so it is not let go'
+    cfg = spec(ws, name)
+    wrote, notes = let_go(ws, name, cfg, [], now, released=(item,))
+    return None, notes
 
 
 def plural(n, noun):
@@ -2321,7 +2359,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog='agent.py')
     p.add_argument('--ws', default='.')
     p.add_argument('verb', choices=('run', 'new', 'tick', 'monitor', 'release', 'review', 'reviewed', 'not-reviewed', 'wait', 'close-watch',
-                                    'handover', 'pause', 'resume', 'last', 'questions', 'recover', *JUDGING))
+                                    'handover', 'pause', 'resume', 'last', 'questions', 'recover', 'let-go', *JUDGING))
     p.add_argument('name')
     p.add_argument('rest', nargs='*', help='new: KIND; wait: ITEM KEY; handover: ITEM; reviewed: REVIEW; not-reviewed: REVIEW WHY')
     for flag in ('--findings', '--diff'):
@@ -2335,6 +2373,21 @@ def main(argv=None):
     who = not_the_monitor(ws) if a.verb in STARTS + JUDGING else None
     if a.verb in JUDGING and not who and os.environ.get(AGENT_ENV):
         who = f'the agent {os.environ[AGENT_ENV]}'
+    if a.verb == 'let-go' and not who and (os.environ.get(AGENT_ENV) or os.environ.get(WORKER_ENV)):
+        who = f'the agent {os.environ[AGENT_ENV]}' if os.environ.get(AGENT_ENV) else 'a worker'
+    if a.verb == 'let-go' and who:
+        print(f'agent.py: letting a held worker go says its commits are shared or dropped, which is a person\'s, and this '
+              f'session is {who}', file=sys.stderr)
+        return 2
+    if a.verb == 'let-go':
+        if len(a.rest) != 1:
+            p.error('let-go takes NAME ITEM')
+        said = let_go_held(ws, a.name, a.rest[0], time.time())
+        if isinstance(said, str):
+            print(said)
+            return 1
+        print('\n'.join(said[1]) or f'let {a.rest[0]} go')
+        return 0
     if a.verb == 'close-watch' and not who and os.environ.get(AGENT_ENV):
         who = f'the agent {os.environ[AGENT_ENV]}'
     if who:
