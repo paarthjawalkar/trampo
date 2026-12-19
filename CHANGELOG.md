@@ -6,6 +6,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-19
+
 ### Added
 - `comment_flags.py DIFF --worktree DIR` flags the comments a change adds to in Python files against `std-01`: over 2 added lines of a comment that is not a docstring, a number with a unit (s, ms, MiB, GiB, %), or a docstring that names 3 or more of its module's constants. It reads each file whole at the head with Python's tokenizer, so a `#` line inside a string is never a comment. Other languages, a file it cannot parse or read as a plain file in the worktree, and a diff it cannot read give no flag. The review worker runs it and confirms or dismisses each flag as a MINOR finding; a flag never blocks. (new)
 
