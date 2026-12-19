@@ -230,6 +230,16 @@ NAMED_AND_READ = (
     "grep '.env' notes",
     "grep -r '.env' cfglink",
     "grep -n e e",
+    "grep {API,.env}",
+    "grep {API,.env.local}",
+    "grep .env*",
+    "grep -n .env*",
+    "grep '{API,.env}' docs/a.md",
+    "grep \\{API,.env\\} docs/a.md",
+    "grep $'.env' docs/a.md",
+    "grep -rn '.env'* docs",
+    "grep =(cat .env) docs/a.md",
+    "grep '.env'(.) docs/a.md",
 )
 
 

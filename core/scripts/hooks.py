@@ -972,6 +972,7 @@ GREP_VALUED = set('efmABCdDgtTjM')
 GREP_QUIET = set('cqlL')
 # rg reads -L as follow links, not as grep's files-without-match
 RG_QUIET = set('cql')
+EXPANDS = re.compile(r'[$*?\[{`~\\(]|^=')
 # options a grep or rg call may carry for its first word to be read as the pattern: each takes no value in either tool,
 # so no word is shifted into the pattern's place; -R and rg's -L follow links, which the walk below does not
 PATTERN_SAFE = set('rnilwHhFcvosxIq') | {'--line-number', '--ignore-case', '--recursive', '--count', '--word-regexp',
@@ -1099,6 +1100,10 @@ def search_reads_secret(said, toks, cwd):
         return None
     at = next(i for i, t in enumerate(toks[1:], 1) if t == '--' or not t.startswith('-') or t == '-')
     at += toks[at] == '--'
+    # the words come after quote removal, so a pattern the shell may still expand into file names keeps the old check,
+    # quoted or not
+    if EXPANDS.search(toks[at]):
+        return None
     rest = said[:len(said) - len(toks)] + toks[:at] + toks[at + 1:]
     if names_secret_file(' '.join(rest), rest[1:], cwd):
         return True
@@ -1109,7 +1114,7 @@ def search_reads_secret(said, toks, cwd):
             continue
         path = normal_path(raw, cwd)
         # a word the shell would still expand, or a path not there, is judged as before: by its text
-        if not path or re.search(r'[$*?\[{`~]', raw) or not os.path.exists(path):
+        if not path or EXPANDS.search(raw) or not os.path.exists(path):
             return None
         real = os.path.realpath(path)
         if secret_path(real) or walks and os.path.isdir(real) and secrets_under(real):
