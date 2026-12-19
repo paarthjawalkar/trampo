@@ -111,13 +111,15 @@ def ledger_of(text):
 
 
 def trusted_runs(ws, hand=None, read=None):
-    """(the runs whose ledgers may be read, the folders in conflict, the records that could not be read: the hand-over record or the state of an agent). A worker
-    may write anything in sessions/<item>/, run-ledger.md included, so a ledger decides nothing about any folder but its own
-    rows. Only records no worker can write say that a folder is an item and not a run: the hand-over record `hand`
-    (outward.json) and every agent's holds (agent.holds); a folder they name is never read as a run. A folder that holds a
-    ledger and is named as an item by any ledger or by those records is in conflict: it is told, and a caller that links
-    from ledgers still reads it (so a conflict can only add items), while one that counts moves leaves it out. An agent whose
-    state cannot be read bars nothing and is listed, and so is the hand-over record when it is read here and cannot be. `read(name)` gives a ledger's text, without following a link."""
+    """(the runs whose ledgers may be read, the folders in conflict, the records that could not be read: the hand-over
+    record or the state of an agent). A worker may write anything in sessions/<item>/, run-ledger.md included, so a
+    ledger decides nothing about any folder but its own rows. Only records no worker can write say that a folder is an
+    item and not a run: the hand-over record `hand` (outward.json) and every agent's holds (agent.holds); a folder they
+    name is never read as a run. A folder that holds a ledger and is named as an item by those records, or by any ledger
+    unless `plan` recorded it as a run, is in conflict: it is told, and a caller that links from ledgers still reads it
+    (so a conflict can only add items), while one that counts moves leaves it out. An agent whose state cannot be read
+    bars nothing and is listed, and so is the hand-over record when it is read here and cannot be. `read(name)` gives a
+    ledger's text, without following a link."""
     import agent
     damaged = []
     if hand is None:
@@ -141,9 +143,36 @@ def trusted_runs(ws, hand=None, read=None):
             continue
     text = read or (lambda name: held_text(ws, ('sessions', name, 'run-ledger.md'))[0] or '')
     named = {r.name: {i.casefold() for i in ledger_of(text(r.name))} for r in runs}
-    by_ledger = lambda r: any(r.name.casefold() in named[o.name] for o in runs if o is not r)
+    planned = recorded_runs(ws)
+    by_ledger = lambda r: r.name.casefold() not in planned and any(r.name.casefold() in named[o.name] for o in runs if o is not r)
     conflicts = sorted(r.name for r in runs if r.name.casefold() in recorded or by_ledger(r))
     return [r for r in runs if r.name.casefold() not in recorded], conflicts, damaged
+
+
+def runs_record(ws):
+    return common.proof_dir(ws) / 'runs'
+
+
+def record_run(ws, name):
+    """Record that `plan` made this run, where no worker can write: a ledger never takes a recorded run out of a measure."""
+    if not common.write_record(runs_record(ws) / name, ''):
+        raise Refused(f'the record of run {name} could not be written in {runs_record(ws)}: check that folder, then plan again')
+
+
+def recorded_runs(ws):
+    """{casefolded name} of every run `plan` recorded. A link or anything but a plain file is no record."""
+    try:
+        names = os.listdir(runs_record(ws))
+    except OSError:
+        return set()
+    out = set()
+    for name in names:
+        try:
+            if stat.S_ISREG(os.lstat(runs_record(ws) / name).st_mode) and not name.startswith('.'):
+                out.add(name.casefold())
+        except OSError:
+            continue
+    return out
 
 
 def held_moves(ws, name):
@@ -308,6 +337,8 @@ def apply(run, batch):
             ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update({k: cell(v) for k, v in given.items()})
         else:
             raise Refused(f'record {n}: op is one of block, edit, move, item')
+    if any(isinstance(r, dict) and r.get('op') == 'item' for r in batch['records']):
+        record_run(run.ws, run.name)
     return ledger, log, register
 
 
@@ -351,6 +382,8 @@ def collides(ws, item, agent=None, run=None):
         return f'sessions/{item}/ is named after the agent {item}'
     if item != run and (Path(ws) / 'sessions' / item / 'run-ledger.md').is_file():
         return f'sessions/{item}/ holds the records of a run'
+    if item != run and item.casefold() in recorded_runs(ws):
+        return f'{item} is the name of a run that plan recorded, so its folder is never read as an item\'s'
     return held(ws, item, agent, run)
 
 
@@ -362,7 +395,7 @@ def held(ws, item, agent, run):
         if f.stem == agent:
             continue
         try:
-            if item in agents.holds(ws, f.stem):
+            if item.casefold() in {str(u).casefold() for u in agents.holds(ws, f.stem)}:
                 return f'sessions/{item}/ belongs to the agent {f.stem}, whose worker writes it'
         except agents.Damaged:
             return f'sessions/{item}/ may belong to the agent {f.stem}, whose state cannot be read'
@@ -371,7 +404,9 @@ def held(ws, item, agent, run):
             other = Run(ws, f.parent.name)
         except Refused:
             continue
-        if other.name != run and item in other.ledger() and other.phases().get(item, 'Open') not in ('Open', 'Abandoned', *PERSONS):
+        phases = other.phases()
+        same = [i for i in other.ledger() if i.casefold() == item.casefold()]
+        if other.name != run and any(phases.get(i, 'Open') not in ('Open', 'Abandoned', *PERSONS) for i in same):
             return f'sessions/{item}/ belongs to the run {other.name}, whose worker writes it'
     return None
 
@@ -401,6 +436,7 @@ def plan(run, items):
             raise Refused(f'{item} could not be read from the tracker slot: fill the slot, or write its ledger row with an item record')
         ledger.setdefault(item, dict.fromkeys(LEDGER_CELLS, '')).update(
             title=cell(shown(rows[0].get('title'), 80)), needs=' '.join(str(n) for n in rows[0].get('needs') or []))
+    record_run(run.ws, run.name)
     run.save(ledger, [l for l in run.text('phase-log').splitlines() if MOVE.match(l)], run.blockers(), f'run {run.name}: plan')
     return lanes(ledger)
 
