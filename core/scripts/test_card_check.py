@@ -219,6 +219,210 @@ class Round2(Case):
     def test_the_touches_field_keeps_none_as_its_value(self):
         self.assertEqual([], self.gaps(record('none')))
 
+    def test_money_and_personal_data_are_known_answers_that_need_no_misuse_table(self):
+        for word in ('money', 'personal-data', 'money, personal-data'):
+            self.assertEqual([], self.gaps(record(word)), word)
+
+    def test_a_security_surface_beside_money_still_needs_its_table(self):
+        self.assertEqual(['misuse'], self.gaps(record('money, gate')))
+
+    def test_the_proof_reason_names_the_touched_word_or_the_bug(self):
+        for word in ('money', 'personal-data', 'gate'):
+            (self.ws / '.trampo/state/proof/card-check/X-1.json').unlink(missing_ok=True)
+            self.put(record(word, misuse=[REFUSAL]))
+            self.assertEqual(f'Touches: {word}', card_check.mutation_reason(self.ws, 'X-1'), word)
+        (self.ws / '.trampo/state/proof/card-check/X-1.json').unlink(missing_ok=True)
+        self.put(record('none'))
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+        (self.ws / '.trampo/state/proof/card-check/X-1.json').unlink(missing_ok=True)
+        self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | Bug |'))
+        self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'))
+        (self.ws / '.trampo/state/proof/card-check/X-1.json').unlink(missing_ok=True)
+        self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | <bug, or task> |'))
+        self.assertEqual('Kind is not set', card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-9'))
+
+    def reason(self, touches='none', kind=None):
+        text = record(touches, misuse=[REFUSAL] if touches == 'gate' else None)
+        if kind is not None:
+            text = text.replace('| Card | X-1 |', f'| Card | X-1 |\n| Kind | {kind} |')
+        self.put(text)
+        return card_check.mutation_reason(self.ws, 'X-1')
+
+    def test_spellings_of_the_proved_words_still_need_the_proof(self):
+        for touches in ('personal data', 'personal_data', 'Personal Data', '`money`', '**money**', "'money'", 'money?', 'money.', 'gate, personal data'):
+            ws = tempfile.TemporaryDirectory()
+            self.ws = Path(ws.name)
+            self.assertIn('Touches:', self.reason(touches if 'gate' not in touches else 'money, personal data') or '', touches)
+            ws.cleanup()
+
+    def test_the_spellings_are_known_words_for_the_card_check_too(self):
+        for touches in ('personal data', 'personal_data', '`money`', 'money?'):
+            self.assertEqual([], self.gaps(record(touches)), touches)
+
+    def test_an_unknown_touches_word_is_a_reason(self):
+        self.assertEqual('Touches: pii is not a known word', self.reason('pii'))
+
+    def test_a_bug_is_any_kind_word_that_starts_with_bug_or_is_defect(self):
+        for kind in ('bug', 'Bug', '**bug**', '`bug`', 'bug, task', 'bugfix', 'defect', 'a bug'):
+            ws = tempfile.TemporaryDirectory()
+            self.ws = Path(ws.name)
+            self.assertEqual('bug item', self.reason('none', kind), kind)
+            ws.cleanup()
+
+    def test_a_task_is_no_reason(self):
+        self.assertIsNone(self.reason('none', 'task'))
+        self.assertIsNone(self.reason('none', 'debug'))
+
+    def test_a_kind_that_is_empty_or_unedited_is_a_reason(self):
+        for kind in ('', '<bug, or task>', 'n/a'):
+            ws = tempfile.TemporaryDirectory()
+            self.ws = Path(ws.name)
+            self.assertEqual('Kind is not set', self.reason('none', kind), kind)
+            ws.cleanup()
+
+    def test_a_record_with_neither_row_is_unchanged(self):
+        self.put(record(None))
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_the_first_check_records_the_reason_and_it_sticks(self):
+        self.assertEqual('Touches: money', self.reason('money'))
+        self.assertEqual('Touches: money', self.reason('none', 'task'))
+        self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_the_card_check_itself_records_it(self):
+        self.put(record('personal-data'))
+        card_check.check(self.ws, 'X-1')
+        self.put(record('none'))
+        self.assertEqual('Touches: personal-data', card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_a_snapshot_holds_the_check_and_the_first_one_stays(self):
+        self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'))
+        self.put(record('money', kind=None) if False else record('money').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | task |'))
+        snap = card_check.snapshot(self.ws, 'X-1')
+        self.assertEqual({'code', 'reasons', 'touches', 'kind', 'at'}, set(snap))
+        self.assertEqual((0, ['money'], ['task']), (snap['code'], snap['touches'], snap['kind']))
+        self.assertEqual({**snap, 'firm': 'Touches: money'}, json.loads((self.ws / '.trampo/state/proof/card-check/X-1.json').read_text()))
+        self.put(record('none'))
+        self.assertEqual(snap, {k: v for k, v in card_check.snapshot(self.ws, 'X-1').items() if k in snap})
+        self.assertEqual(snap['at'], card_check.snapshot_of(self.ws, 'X-1')['at'])
+
+    def test_a_snapshot_lists_the_gaps_and_a_record_that_cannot_be_read_is_not_kept(self):
+        self.put(record('gate'))
+        self.assertEqual(['misuse'], card_check.snapshot(self.ws, 'X-1')['reasons'])
+        self.assertEqual(2, card_check.snapshot(self.ws, 'X-9')['code'])
+        self.assertIsNone(card_check.snapshot_of(self.ws, 'X-9'))
+
+    def test_the_reason_reads_the_snapshot_before_the_record(self):
+        self.put(record('personal data'))
+        card_check.snapshot(self.ws, 'X-1')
+        self.put(record('none'))
+        self.assertEqual('Touches: personal-data', card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_a_firm_reason_added_after_a_snapshot_with_none_still_counts(self):
+        self.put(record('none'))
+        card_check.snapshot(self.ws, 'X-1')
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+        self.put(record('money'))
+        self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+        (self.ws / '.trampo/state/proof/card-check/X-1.json').unlink()
+        self.put(record('none').replace('| Card | X-1 |', '| Card | X-1 |\n| Kind | bug |'))
+        self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'))
+
+    def test_a_read_records_the_firm_reason_in_any_context_and_sets_no_result(self):
+        from unittest import mock
+        self.put(record('money'))
+        with mock.patch.dict('os.environ', {'TRAMPO_AGENT': '1'}):
+            card_check.check(self.ws, 'X-1')
+        self.put(record('none'))
+        self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'))
+        card_check.snapshot(self.ws, 'X-1')
+        self.assertEqual(0, card_check.snapshot_of(self.ws, 'X-1')['code'])
+        self.assertEqual('Touches: money', json.loads((self.ws / '.trampo/state/proof/card-check/X-1.json').read_text())['firm'])
+
+    def test_a_state_holding_only_a_snapshot_still_gives_its_firm_reason(self):
+        f = self.ws / '.trampo/state/proof/card-check/X-1.json'
+        f.parent.mkdir(parents=True)
+        f.write_text(json.dumps({'code': 0, 'reasons': [], 'touches': ['money'], 'kind': None, 'at': 'x'}))
+        self.put(record('none'))
+        self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertEqual('Touches: money', json.loads(f.read_text())['firm'])
+
+    def test_the_writer_raises_firm_from_the_snapshot_it_writes(self):
+        card_check.put_state(self.ws, 'X-1', {'code': 0, 'touches': ['none'], 'kind': ['bugfix']})
+        self.assertEqual('bug item', card_check.state_of(self.ws, 'X-1')['firm'])
+
+    def test_a_record_file_that_is_a_link_is_neither_read_nor_written_through(self):
+        target = self.ws / 'elsewhere.json'
+        target.write_text(json.dumps({'code': 0, 'touches': ['money'], 'kind': None, 'firm': 'Touches: money'}))
+        before = target.read_text()
+        f = self.ws / '.trampo/state/proof/card-check/X-1.json'
+        f.parent.mkdir(parents=True)
+        f.symlink_to(target)
+        self.put(record('none'))
+        self.assertIsNone(card_check.mutation_reason(self.ws, 'X-1'))
+        self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'))
+        card_check.snapshot(self.ws, 'X-1')
+        self.assertEqual(before, target.read_text())
+
+    def test_a_record_with_the_wrong_shape_is_no_snapshot_and_raises_nothing(self):
+        f = self.ws / '.trampo/state/proof/card-check/X-1.json'
+        f.parent.mkdir(parents=True)
+        self.put(record('personal-data'))
+        for bad in ('{"code":0,"touches":5}', '{"code":7,"touches":[]}', '{"code":0,"touches":["a",1]}', '{"code":0,"firm":"anything"}',
+                    '{"code":0,"kind":"bug"}', '[1,2]', 'not json', '{"code":true}', '\x00' * 10, 'x' * 70000):
+            f.write_text(bad)
+            self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'), bad[:20])
+            self.assertEqual('Touches: personal-data', card_check.mutation_reason(self.ws, 'X-1'), bad[:20])
+            card_check.snapshot(self.ws, 'X-1')
+            f.write_text(bad)
+
+    def test_a_fifo_for_the_record_returns_at_once(self):
+        import os
+        import subprocess
+        d = self.ws / 'sessions' / 'X-1'
+        d.mkdir(parents=True)
+        os.mkfifo(d / 'session.md')
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); import card_check; '
+                'print(card_check.mutation_reason(sys.argv[2], "X-1"), card_check.facts(sys.argv[2], "X-1"))')
+        try:
+            done = subprocess.run([sys.executable, '-B', '-c', code, str(Path(__file__).resolve().parent), str(self.ws)],
+                                  capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            self.fail('reading a FIFO as the record hung')
+        self.assertEqual('None None', done.stdout.strip(), done.stderr)
+
+    def test_a_row_label_reads_the_same_however_it_is_decorated(self):
+        for label in ('**Touches**', '`Touches`', 'Touches:', '*Touches*', 'Tou\u200bches', 'TOUCHES', '"Touches"'):
+            ws = tempfile.TemporaryDirectory()
+            self.ws = Path(ws.name)
+            self.put(record(None).replace('| Card | X-1 |', f'| Card | X-1 |\n| {label} | money |'))
+            self.assertEqual('Touches: money', card_check.mutation_reason(self.ws, 'X-1'), label)
+            ws.cleanup()
+        for label in ('**Kind**', '`Kind`', 'Kind:', '*Kind*', 'Ki\u200bnd'):
+            ws = tempfile.TemporaryDirectory()
+            self.ws = Path(ws.name)
+            self.put(record(None).replace('| Card | X-1 |', f'| Card | X-1 |\n| {label} | bug |'))
+            self.assertEqual('bug item', card_check.mutation_reason(self.ws, 'X-1'), label)
+            ws.cleanup()
+
+    def test_nothing_is_kept_inside_a_worker_or_an_agent(self):
+        from unittest import mock
+        self.put(record('money'))
+        for env in ('TRAMPO_WORKER', 'TRAMPO_AGENT'):
+            with mock.patch.dict('os.environ', {env: '1'}):
+                self.assertEqual(['money'], card_check.snapshot(self.ws, 'X-1')['touches'])
+            self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'), env)
+        with mock.patch('telemetry.in_worker', return_value=True):
+            card_check.snapshot(self.ws, 'X-1')
+        self.assertIsNone(card_check.snapshot_of(self.ws, 'X-1'))
+
+    def test_an_unknown_word_is_not_recorded(self):
+        self.assertEqual('Touches: pii is not a known word', self.reason('pii'))
+        self.assertIsNone(self.reason('none'))
+
     def test_an_expected_size_is_one_plain_integer_of_at_least_one(self):
         for size, kinds in (('120', []), ('120 lines', []), ('1 line', []), ('200', []), ('1,200', ['oversize']), ('1,200 lines', ['oversize']),
                             ('1.5k', ['no-size']), ('10 (maybe 900)', ['no-size']), ('0', ['no-size']), ('1,20', ['no-size']),

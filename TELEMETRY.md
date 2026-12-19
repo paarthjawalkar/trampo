@@ -2,8 +2,8 @@
 
 Trampo sends nothing on its own. It makes no network call unless a team turns telemetry on, and then only to the
 team's own collector. The project runs no collector and no server that receives anything. The one way data reaches
-the project is a report a person reads and then posts themselves: the issue reporter's file, or an export from
-`reports/telemetry-sent/` a team chooses to share in a pull request.
+the project is a report a person reads and then posts themselves: the issue reporter's file, the measures export of
+`telemetry.py . share`, or an export from `reports/telemetry-sent/` a team chooses to share in a pull request.
 
 ## The issue reporter
 
@@ -88,6 +88,32 @@ to `reports/telemetry-sent/<week>.json`. The doctor's first line, and `telemetry
 - `DO_NOT_TRACK=1` in the environment
 
 Each deletes what waits to be sent and the team id.
+
+## The measures export, shared by a person
+
+`python3 -B core/scripts/telemetry.py . share` is for a team with telemetry on (an endpoint in `workspace.yaml`, none of the
+four switches below set). It writes the export to `reports/telemetry-sent/share-<date>.json`, prints it in full, and prints a
+prefilled issue link for the public repository and the same text to paste. It makes no network call and nothing is sent
+unless the person opens the link or pastes the text and submits it. A worker or an agent cannot run it, and with telemetry
+off it writes nothing. It reads the last 28 days.
+
+| Field | What it is | Why |
+| --- | --- | --- |
+| `trampo_version` | the Trampo version | to tell which release the measures belong to |
+| `window_days` | 28, the days read | so a band is read against its window |
+| `precision_band` | the share of findings with a known outcome that were fixed or accepted, as a band of 10 points such as `70-79`, or `too-few` under 20 findings | whether reviews find what people act on, without a count that could name a small team |
+| `ignored_share_band` | the share of labelled findings nobody answered, as a band, or `too-few` under 20 | whether findings are read at all |
+| `label_agreement_band` | the share of inferred labels a person confirmed in the label check, as a band, `too-few` under 10 checked, or `none` | whether the inferred outcomes can be trusted |
+| `qa_verdicts` | QA reports with a pass dated in the window, counted by `PASS`, `FAIL`, `CANNOT-VERIFY` and `SKIPPED` | how often QA proves a change |
+| `gate_refusals` | checks that refused or would have refused, counted by the check's name from a fixed list (`gate`, `sync-gate`, `needs-you`, `session-sync`, `prepush`, `worker-guard`, `secret-read`, `agent-launch`, `push-check`, else `other`) | which checks do the work |
+| `escapes` | for each of `review` and `qa`, the share of the window's released changes that escaped that stage (a failed release watch, or a fix within 14 days on lines the release changed, counted against a stage only when it passed the change), as a band of 10 points whose top band is `90-100`, or `too-few` under 5 released changes. The number of released changes is not in the export | whether review and QA let faults through |
+| `review_rounds` | the median and the most rounds after the first push, of items that reached Ready for release | how much rework review causes |
+| `review_minutes_median` | the median minutes of a review worker's session, to the nearest 5 | what a review costs in time |
+| `review_cost_median` | the median cost of a review worker's session, to the nearest 0.10 of the team's currency, when prices are set | what a review costs in money |
+
+No subject, note, name, path, repository, item key or free text is read into it: the keys above are fixed and a hook or a
+verdict word outside its list is counted as `other` or not at all. A test fills the ledger with all of these and checks that
+none is in the file or in the text.
 
 ## What else leaves the machine
 
