@@ -348,6 +348,18 @@ class Stopped(Base):
         self.assertEqual(len(self.told(first)), 1)
         self.assertFalse(self.stopped.exists())
 
+    def test_a_worker_whose_binding_cannot_be_read_is_not_stopped(self):
+        now = time.time()
+        first, then = self.end(now)
+        self.tree(first, 2)
+        f = next((common.config_dir() / 'bound').glob('*'))
+        b = json.loads(f.read_text())
+        b['pad'] = 'x' * (common.RECORD_CAP + 1)
+        f.write_text(json.dumps(b))
+        self.addCleanup(f.unlink)
+        self.tick(now + then)
+        self.assertFalse(self.stopped.exists())
+
     def test_the_worker_is_stopped_and_the_row_cleared_once_its_commits_are_shared(self):
         now = time.time()
         first, then = self.end(now)

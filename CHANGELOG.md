@@ -13,6 +13,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ### Added
 - `docs/supported.md` says where Trampo runs and is tested: macOS and Linux, Python 3.12 and later, git 2.31 and later, Claude Code and Pi, `git` and `files` storage. Windows and older versions are not supported; code that handles them stays, and nothing is added for them. A review judges a change against this page for portability and edge cases; security findings and existing guards are judged as before. (new)
 
+### Fixed
+- Dispatch bindings have one reader (issue #118). `run.py write` closing an item read a binding with a 64 KiB cap and no link, while dispatch, the agent and the hooks read it whole and through a link, so an oversized binding was never removed yet kept refusing its worktree, without a word. Every reader now reads a binding the same way: never through a link, a regular file of at most 64 KiB holding a JSON object. One that cannot be read is named: closing an item prints it for a person, and dispatch is refused naming it. The agent does not stop a finished worker whose item has no readable binding while one cannot be read, since that binding may be the record of its unshared commits. The hooks read it as no binding, so a worker's file tools write nothing. A link that used to be followed as a binding is no longer read. Dispatch now writes a binding through a new file and a rename, so it no longer writes through a link in its place.
+
 ## [0.10.5] - 2026-12-19
 
 ### Fixed

@@ -520,39 +520,33 @@ def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None):
     f = common.config_dir() / 'bound' / hashlib.sha256(str(real).encode()).hexdigest()[:24]
     f.parent.mkdir(parents=True, exist_ok=True)
     # the gate reads the first binding naming the item, so an earlier one, elsewhere or from an older version, goes
-    for old in f.parent.glob('*'):
-        try:
-            b = json.loads(old.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            continue
-        if old != f and isinstance(b, dict) and b.get('item') == item and \
-                os.path.realpath(str(b.get('workspace'))) == os.path.realpath(ws):
+    for old in common.binding_files():
+        b = common.read_binding(old)
+        if old != f and b and b.get('item') == item and os.path.realpath(str(b.get('workspace'))) == os.path.realpath(ws):
             old.unlink(missing_ok=True)
     # the worktree's .git file is in the worker's own folder, so what git says later is the worker's to steer
-    f.write_text(json.dumps({'worktree': str(real), 'workspace': str(Path(ws).resolve()), 'run': run, 'item': item,
-                             'hosts': list(hosts), 'ports': list(ports), 'controller': controller,
-                             'git': git_folders(real)}), encoding='utf-8')
+    if not common.write_record(f, json.dumps({'worktree': str(real), 'workspace': str(Path(ws).resolve()), 'run': run,
+                                              'item': item, 'hosts': list(hosts), 'ports': list(ports),
+                                              'controller': controller, 'git': git_folders(real)})):
+        raise Refused(f'the dispatch binding {f} could not be written')
 
 
 def unbind(ws, run_name, item):
-    """Remove the item's dispatch bindings that this run made for this workspace on this machine, and return those that
-    could not be removed. Until its item closes a binding is the record of where its unshared commits are; after that it
-    would only refuse the next item its worktree or repository is given to. Another run may hold the same item, so its
-    bindings stay. A link or anything that is not a plain file is left as it is, without a word."""
-    folder, here, left = common.config_dir() / 'bound', os.path.realpath(ws), []
-    for f in sorted(folder.glob('*')) if folder.is_dir() else []:
-        text = common.read_record(f)
-        try:
-            b = json.loads(text) if text else None
-        except ValueError:
-            continue
-        if (isinstance(b, dict) and b.get('item') == item and b.get('run') == run_name
-                and os.path.realpath(str(b.get('workspace'))) == here):
+    """Remove the item's dispatch bindings that this run made for this workspace on this machine, and return (those that
+    could not be removed, those that cannot be read). Until its item closes a binding is the record of where its unshared
+    commits are; after that it would only refuse the next item its worktree or repository is given to. Another run may
+    hold the same item, so its bindings stay. One that cannot be read may be this item's, so it stays for a person."""
+    here, left, unread = os.path.realpath(ws), [], []
+    for f in common.binding_files():
+        b = common.read_binding(f)
+        if b is None:
+            unread.append(f)
+        elif b.get('item') == item and b.get('run') == run_name and os.path.realpath(str(b.get('workspace'))) == here:
             try:
                 f.unlink()
             except OSError:
                 left.append(f)
-    return left
+    return left, unread
 
 
 def git_folders(tree):
@@ -800,6 +794,10 @@ def work_area(ws, worktree, item=None):
                       'of its own (git worktree add) or a clone of its own, and git worktree prune clears entries of removed ones')
     if not git:
         raise Refused(f'the git folder {tree}/.git names does not point back at {tree}: make the worktree again (git worktree add)')
+    unread = common.unread_bindings()
+    if unread:
+        raise Refused('a dispatch binding cannot be read, so whether it is the only record of an item\'s unshared commits '
+                      'cannot be told: a person checks and removes ' + ', '.join(map(str, unread)))
     for b in common.bindings():
         other = Path(os.path.realpath(str(b.get('worktree'))))
         # the item's own earlier binding is the one dispatch replaces, once its checkout is gone: until then it is the
@@ -1311,8 +1309,11 @@ def main(argv=None):
                     outward.release(run.ws, item=str(r['item']))
             for item in dict.fromkeys(str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] in CLOSED):
                 if run.phases().get(item) in CLOSED:
-                    for f in unbind(run.ws, run.name, item):
+                    left, unread = unbind(run.ws, run.name, item)
+                    for f in left:
                         print(f'the dispatch binding of {item} could not be removed: a person removes {f}')
+                    for f in unread:
+                        print(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {f}')
             print(f"wrote {len(batch['records'])} records to sessions/{run.name}/")
         elif a.cmd == 'validate':
             print(validate(run, a.review))

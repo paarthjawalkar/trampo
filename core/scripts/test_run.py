@@ -4,6 +4,7 @@ refuses a worker the run is not ready for, and the checks that follow a worker i
 import contextlib
 import io
 import json
+import shutil
 import os
 import re
 import sys
@@ -1725,10 +1726,83 @@ class Unbind(DispatchWorld):
         outside.write_text(json.dumps({'item': 'W-1', 'workspace': str(self.ws.resolve()), 'worktree': str(self.tree)}))
         link = common.config_dir() / 'bound' / 'link'
         link.symlink_to(outside)
+        self.addCleanup(link.unlink)
         self.close('W-1', 'Done')
         self.assertTrue(link.is_symlink())
         self.assertTrue(outside.is_file())
 
+
+class UnreadBinding(DispatchWorld):
+    """Every reader of a binding agrees whether it can be read, and one none can read is named (#118)."""
+
+    def setUp(self):
+        super().setUp()
+        self.ready()
+        self.go()
+        self.file = next(b for b in common.binding_files() if common.read_binding(b) and common.read_binding(b).get('worktree') == str(self.tree.resolve()))
+        self.addCleanup(self.clear)
+
+    def clear(self):
+        for f in common.unread_bindings():
+            shutil.rmtree(f) if f.is_dir() and not f.is_symlink() else f.unlink()
+
+    def oversize(self, f=None):
+        f = f or self.file
+        b = json.loads(f.read_text())
+        b['pad'] = 'x' * (common.RECORD_CAP + 1)
+        f.write_text(json.dumps(b))
+
+    def test_an_oversized_binding_is_read_by_no_reader(self):
+        self.oversize()
+        self.assertEqual(common.bindings(), [])
+        self.assertEqual(common.unread_bindings(), [self.file])
+
+    def test_a_link_binding_is_read_by_no_reader(self):
+        outside = Path(self.tmp.name) / 'elsewhere.json'
+        self.file.rename(outside)
+        self.file.symlink_to(outside)
+        self.assertEqual(common.bindings(), [])
+        self.assertEqual(common.unread_bindings(), [self.file])
+
+    def test_an_empty_or_broken_binding_is_named(self):
+        for text in ('', '{"item": ', '["W-1"]'):
+            self.file.write_text(text)
+            self.assertEqual(common.unread_bindings(), [self.file], text)
+
+    def test_a_folder_in_the_bindings_folder_is_named(self):
+        folder = self.file.parent / 'a-folder'
+        folder.mkdir()
+        self.assertEqual(common.unread_bindings(), [folder])
+
+    def test_a_dot_file_in_the_bindings_folder_is_not_a_binding(self):
+        for name in ('.DS_Store', f'.{self.file.name}.123.tmp'):
+            (self.file.parent / name).write_text('{"item": ')
+            self.addCleanup((self.file.parent / name).unlink)
+        self.assertEqual(common.unread_bindings(), [])
+        self.assertEqual(run.work_area(self.ws, self.tree, 'W-1'), self.tree.resolve())
+
+    def test_closing_an_item_names_a_binding_that_cannot_be_read(self):
+        self.oversize()
+        said = self.write({'op': 'move', 'item': 'W-1', 'to': 'Done', 'why': 'closed'})
+        self.assertIn(f'a dispatch binding cannot be read, so it was not removed: a person checks and removes {self.file}', said)
+        self.assertTrue(self.file.exists())
+
+    def test_dispatch_is_refused_while_a_binding_cannot_be_read_and_names_it(self):
+        self.oversize()
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, self.tree, 'W-3')
+        self.assertIn(str(self.file), str(said.exception))
+        self.assertIn('cannot be read', str(said.exception))
+
+    def test_bind_replaces_a_link_rather_than_writing_through_it(self):
+        outside = Path(self.tmp.name) / 'elsewhere.json'
+        outside.write_text('kept\n')
+        self.file.unlink()
+        self.file.symlink_to(outside)
+        run.bind(self.tree, self.ws, 'export', 'W-1')
+        self.assertEqual(outside.read_text(), 'kept\n')
+        self.assertFalse(self.file.is_symlink())
+        self.assertEqual([b['item'] for b in common.bindings()], ['W-1'])
 
 if __name__ == '__main__':
     unittest.main()

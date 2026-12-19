@@ -93,17 +93,31 @@ def find_workspace(start):
     return None
 
 
+def binding_files():
+    """The bindings folder's files, less dot files: a binding is named by a hash, and a dot file is a write under way or
+    the file system's own."""
+    folder = config_dir() / 'bound'
+    return sorted(f for f in folder.iterdir() if not f.name.startswith('.')) if folder.is_dir() else []
+
+
+def read_binding(f):
+    """A dispatch binding as a dict, or None when it is not one every reader can read: the one reader of them all."""
+    text = read_record(f)
+    try:
+        b = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return b if isinstance(b, dict) else None
+
+
 def bindings():
     """What `run.py dispatch` tied to a workspace on this machine: [{worktree, workspace, run, item}]."""
-    out = []
-    for f in sorted((config_dir() / 'bound').glob('*')):
-        try:
-            b = json.loads(f.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            continue
-        if isinstance(b, dict) and (Path(str(b.get('workspace'))) / 'workspace.yaml').exists():
-            out.append(b)
-    return out
+    return [b for b in map(read_binding, binding_files()) if b and (Path(str(b.get('workspace'))) / 'workspace.yaml').exists()]
+
+
+def unread_bindings():
+    """The binding files no reader can read, which only a person can tell the meaning of."""
+    return [f for f in binding_files() if read_binding(f) is None]
 
 
 def bound_workspace(start):
