@@ -517,6 +517,21 @@ class ProofRecords(unittest.TestCase):
         for words in ('a finding with no verdict', 'in the history of the pushed head', 'not checked'):
             self.assertIn(words, doc)
 
+    def test_the_run_brief_names_the_self_review_record_and_its_verdict_rule(self):
+        import event
+        import pushcheck
+        brief = self.flat('modules/mode-run/templates/brief.md')
+        self.assertIn(f'more than {pushcheck.FIXED_MAX} fixed commits', brief)
+        self.assertIn(f'over {event.SELF_REVIEW_CAP // (1024 * 1024)} MiB', brief)
+        for words in ('sessions/<item>/self-review.md', "the card mode's `templates/self-review.md`", '`modes/card.md` section 3',
+                      'every finding ends in its verdict', 'in the history of the pushed head', 'push-proof: block',
+                      'its own section', 'sessions/<item>/review-findings.md', 'a link, over', 'or not text'):
+            self.assertIn(words, brief)
+        self.assertNotIn('## Self review <n>', brief)
+        self.assertIn('## 3. Full check', (ROOT / self.CARD).read_text())
+        self.assertTrue((ROOT / 'modules/mode-card/templates/self-review.md').is_file())
+        self.assertIn('The run brief names the self-review record', self.flat('docs/review-and-qa.md'))
+
     def test_the_qa_template_records_what_the_helper_was_given_and_who_wrote_it(self):
         text = (ROOT / 'modules/mode-card/templates/qa-report.md').read_text()
         for words in ('Given:', 'Written by:', 'Mutation: <file> | <what was removed> | applied: <yes or no> | <test> | <failed or passed>'):
