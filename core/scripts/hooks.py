@@ -770,7 +770,8 @@ def worker_reach_why(ws, data, path):
         in_git = inside(path, os.path.join(shared, 'worktrees'))
     else:
         tree = str(bound['worktree'])
-        in_git = inside(path, shared) and not inside(path, own) and not inside(path, tree) or inside(path, os.path.join(tree, '.git'))
+        in_git = inside(path, shared) and not inside(path, own) and not inside(path, tree) or \
+            any(inside(path, p) for p in (os.path.join(tree, '.git'), os.path.join(own, 'commondir'), os.path.join(own, 'gitdir')))
     if not in_git and any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
             not any(inside(path, os.path.expanduser(top)) for top in box['denyWrite']):
         return None

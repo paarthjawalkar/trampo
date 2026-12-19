@@ -471,6 +471,15 @@ def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None):
     real = Path(worktree).resolve()
     f = common.config_dir() / 'bound' / hashlib.sha256(str(real).encode()).hexdigest()[:24]
     f.parent.mkdir(parents=True, exist_ok=True)
+    # the gate reads the first binding naming the item, so an earlier one, elsewhere or from an older version, goes
+    for old in f.parent.glob('*'):
+        try:
+            b = json.loads(old.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if old != f and isinstance(b, dict) and b.get('item') == item and \
+                os.path.realpath(str(b.get('workspace'))) == os.path.realpath(ws):
+            old.unlink(missing_ok=True)
     # the worktree's .git file is in the worker's own folder, so what git says later is the worker's to steer
     f.write_text(json.dumps({'worktree': str(real), 'workspace': str(Path(ws).resolve()), 'run': run, 'item': item,
                              'hosts': list(hosts), 'ports': list(ports), 'controller': controller,
@@ -607,7 +616,12 @@ def sandbox(ws, item, tree, hosts=(), git=None):
     gitdir, shared = git if len(git) == 2 else (None, None)
     git_paths = [gitdir, *(f'{shared}/{d}' for d in ('objects', 'refs', 'logs'))] if gitdir else []
     # a lone clone's git folder is the worker's own, but a worktree added to it later is someone else's
-    git_deny = [f'{shared}/worktrees'] if gitdir and gitdir == shared else []
+    # a lone clone's git folder is the worker's own, but a worktree added to it later is someone else's; a linked
+    # worktree's pointers decide which git folder a person's later git in it reads
+    if gitdir and gitdir == shared:
+        git_deny = [f'{shared}/worktrees']
+    else:
+        git_deny = [str(tree / '.git'), f'{gitdir}/commondir', f'{gitdir}/gitdir'] if gitdir else []
     # A worker opens its own session and files under it: the ledger and the sitting's state, never the records a yes is read
     # from, and never the runbooks every later session reads (its close-out stages facts in its session for promotion)
     state = common.state_dir(ws)
@@ -702,16 +716,20 @@ def work_area(ws, worktree):
     if not ok or Path(os.path.realpath(top)) != tree:
         raise Refused(f'{worktree} is not a git worktree (its top folder): make one first (git worktree add)')
     git = git_folders(tree)
+    if not git and (tree / '.git').is_file() and common.git(tree, 'rev-parse', '--git-dir')[1] and \
+            os.path.realpath(common.git(tree, 'rev-parse', '--path-format=absolute', '--git-dir')[1]) == \
+            os.path.realpath(common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1]):
+        raise Refused(f'{tree} keeps its git folder elsewhere (a submodule or a --separate-git-dir clone), so which git folder is '
+                      'its own cannot be told: a worker works in a plain clone of its own or a linked worktree (git worktree add)')
     if not git and (tree / '.git').is_dir():
         raise Refused(f'{tree} is a repository\'s main checkout that other worktrees share: a worker works in a linked worktree '
                       'of its own (git worktree add) or a clone of its own, and git worktree prune clears entries of removed ones')
     if not git:
         raise Refused(f'the git folder {tree}/.git names does not point back at {tree}: make the worktree again (git worktree add)')
-    # a binding from before dispatch recorded git folders is left out: its worker is dispatched again after an upgrade
     for b in common.bindings():
         other = Path(os.path.realpath(str(b.get('worktree'))))
         theirs = b.get('git') if isinstance(b.get('git'), list) and len(b.get('git')) == 2 else None
-        if not theirs or other == tree or not other.is_dir():
+        if other == tree or not other.is_dir():
             continue
         ok, top = common.git(other, 'rev-parse', '--path-format=absolute', '--show-toplevel')
         if not ok or Path(os.path.realpath(top)) != other:
@@ -719,7 +737,7 @@ def work_area(ws, worktree):
         held = f'Once that worker is done, a person removes its binding from {common.config_dir() / "bound"}'
         if other in tree.parents or tree in other.parents:
             raise Refused(f'{tree} sits inside or holds {other}, another worker\'s worktree: a worktree is a folder of its own. {held}')
-        if theirs[1] == git[1] and (theirs[0] == theirs[1] or git[0] == git[1]):
+        if theirs and theirs[1] == git[1] and (theirs[0] == theirs[1] or git[0] == git[1]):
             raise Refused(f'{tree} shares the git folder {git[1]} with {other}, another worker\'s clone: each worker has a '
                           f'clone of its own, or a linked worktree of a checkout no worker holds. {held}')
     shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1]
