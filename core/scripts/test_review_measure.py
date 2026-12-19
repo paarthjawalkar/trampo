@@ -190,6 +190,11 @@ class Line(unittest.TestCase):
         self.assertIn('run', run.collides(self.ws, 'w-7'))
         self.assertIsNone(run.collides(self.ws, 'W-7', run='W-7'))
 
+    def test_the_refusal_names_the_record_a_person_may_remove_and_removes_nothing(self):
+        run.record_run(self.ws, 'W-7')
+        self.assertIn("'.trampo/state/proof/runs/W-7'", run.collides(self.ws, 'w-7'))
+        self.assertEqual(run.recorded_runs(self.ws), {'w-7'})
+
     def test_a_ledger_built_from_item_records_records_its_run(self):
         run.apply(run.Run(self.ws, 'sprint'), {'message': 'm', 'records': [{'op': 'item', 'item': 'W-1', 'set': {'next': 'start'}}]})
         self.assertEqual(run.recorded_runs(self.ws), {'sprint'})

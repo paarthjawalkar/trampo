@@ -449,6 +449,15 @@ class Share(Case):
         self.assertEqual((doc['review_minutes_median'], doc['review_cost_median']), (20, 1.5))
         self.assertNotIn('14', json.dumps({k: v for k, v in doc.items() if k.startswith('precision')}))
 
+    def test_the_export_counts_what_the_review_measure_could_not_read_and_names_none_of_it(self):
+        with mock.patch.object(telemetry.event, 'review_rounds', return_value=({}, 2, ['the hand-over record', f'the state of {NAMES[4]}'])):
+            doc = self.doc()
+        self.assertEqual(doc['review_unread'], {'phase_logs_left_out': 2, 'records_unread': 2})
+        self.assertNotIn(NAMES[4], json.dumps(doc))
+
+    def test_with_everything_read_the_unread_counts_are_zero(self):
+        self.assertEqual(self.doc()['review_unread'], {'phase_logs_left_out': 0, 'records_unread': 0})
+
     def usage(self, kind='review', n=0, **fields):
         common.append(self.ws, 'x', {'kind': kind, 'ev': 'usage', 'refs': [f'{NAMES[8]}:u{n}'], 'usage': fields}, ts='2026-12-05T10:00:00Z')
 
