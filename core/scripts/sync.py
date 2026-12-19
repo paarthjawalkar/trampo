@@ -13,7 +13,6 @@ Local commits are replayed onto origin's branch in a throwaway worktree and push
 itself is never pulled, stashed or rebased: several sessions share it, and each of those would move or hide another
 session's uncommitted files. The checkout moves only by `reset --keep`, which refuses to overwrite a local edit.
 """
-import errno
 import fnmatch
 import os
 import shutil
@@ -22,11 +21,6 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
-try:
-    import fcntl
-except ImportError:
-    fcntl = None
-    import msvcrt
 from pathlib import Path
 
 import common
@@ -47,17 +41,9 @@ def say(text):
     print(f'sync: {text}', flush=True)
 
 
-# Each git call holds the sync lock with it: a sync killed mid-call frees the lock only once that git has exited too
-HELD = []
-
-
-def held_fds():
-    return {'pass_fds': tuple(HELD)} if fcntl else {}
-
-
 def run(cwd, *args, binary=False):
     """(exit status, stdout) of one git call. Large files are never fetched on the way: this only moves text."""
-    r = subprocess.run([*common.GIT, '-C', str(cwd), *args], capture_output=True, **held_fds(),
+    r = subprocess.run([*common.GIT, '-C', str(cwd), *args], capture_output=True,
                        env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_EDITOR': 'true', 'LC_ALL': 'C'})
     return r.returncode, r.stdout if binary else r.stdout.decode('utf-8', 'replace')
 
@@ -82,6 +68,7 @@ def blob(cwd, name):
 ADDING = 'initializing'
 # the sync's own lock on its replay worktree until setup is done, so a kill at any step of it leaves a sign
 SETTING_UP = 'trampo-sync setup'
+LEFTOVER_AGE = 3600
 
 
 def lock_reason(entry):
@@ -104,7 +91,7 @@ class Sync:
         self.strand = strand
         self.common_dir = Path(out(self.ws, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
         self.state = self.common_dir / NAME
-        self.lock, self.lock_fd = self.common_dir / f'{NAME}.flock', None
+        self.lock = self.common_dir / f'{NAME}.lock'
         self.list = self.common_dir / f'{NAME}-stranded.txt'
         self.w, self.start, self.local, self.stranded = None, '', [], []
         self.carry, self.keep, self.picking = None, None, False
@@ -118,33 +105,21 @@ class Sync:
             time.sleep(2)
         raise Stop(1, 'fetch from origin failed 5 times')
 
-    # The system drops the lock when its holder exits, however it dies, so a lock is never stale and never taken over
     def take_lock(self):
-        try:
-            fd = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o644)
-        except OSError as e:
-            raise Stop(1, f'cannot open the sync lock {self.lock}: {e.strerror}')
-        try:
-            if fcntl:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            else:
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        except OSError as e:
-            os.close(fd)
-            if e.errno in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES, errno.EDEADLK):
-                raise Stop(3, 'another sync is running; nothing changed')
-            raise Stop(1, f'cannot lock {self.lock}: {e.strerror}')
-        self.lock_fd = fd
-        HELD[:] = [fd]
-
-    def drop_lock(self):
-        if self.lock_fd is not None:
-            if not fcntl:
-                # Windows may release a closed file's byte lock only later, and --session takes it again at once
-                msvcrt.locking(self.lock_fd, msvcrt.LK_UNLCK, 1)
-            os.close(self.lock_fd)
-            self.lock_fd = None
-            HELD.clear()
+        for _ in range(2):
+            try:
+                self.lock.mkdir()
+                (self.lock / 'pid').write_text(str(os.getpid()))
+                return
+            except FileExistsError:
+                try:
+                    owner = int((self.lock / 'pid').read_text().strip())
+                    os.kill(owner, 0)
+                except (OSError, ValueError):
+                    shutil.rmtree(self.lock, ignore_errors=True)
+                    continue
+                raise Stop(3, f'another sync is running (pid {owner}); nothing changed')
+        raise Stop(3, 'another sync took the lock; nothing changed')
 
     def read_state(self):
         if self.state.is_file():
@@ -289,8 +264,7 @@ class Sync:
 
     def push_worktree(self):
         for attempt in range(1, PUSH_ATTEMPTS + 1):
-            r = subprocess.run(['git', '-C', str(self.w), 'push', '-q', 'origin', f'HEAD:{self.branch}'], capture_output=True, text=True,
-                               **held_fds())
+            r = subprocess.run(['git', '-C', str(self.w), 'push', '-q', 'origin', f'HEAD:{self.branch}'], capture_output=True, text=True)
             if r.returncode == 0:
                 return
             if attempt == PUSH_ATTEMPTS:
@@ -453,21 +427,20 @@ class Sync:
         code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
         return not code and not said.strip()
 
-    # A sync killed while it set up its replay wrote no record. Only what setup left half made is cleared: a worktree
-    # git was still adding or the sync had not finished setting up, or one whose head git never wrote. Any other unrecorded worktree is left alone: it
-    # blocks nothing, and someone may be working in it.
+    # A sync killed while it set up its replay wrote no record, and its worktree still carries git's or the sync's own
+    # setup lock. It is cleared once that lock is an hour old: a leftover blocks nothing, and by then no git of the
+    # killed sync is still writing in it, whichever lock or file system the workspace has.
     def clear_leftovers(self):
-        tmp = Path(os.path.realpath(tempfile.gettempdir()))
         waiting = os.path.realpath(self.w) if self.w else None
         cleared = False
         for entry in sorted((self.common_dir / 'worktrees').glob('*')):
             try:
                 folder = Path(os.path.realpath(entry / (entry / 'gitdir').read_text(encoding='utf-8').strip())).parent
+                age = time.time() - (entry / 'locked').stat().st_mtime
             except (OSError, ValueError):
                 continue
-            if folder.parent != tmp or not folder.name.startswith(f'{NAME}.') or str(folder) == waiting or held(entry):
-                continue
-            if lock_reason(entry) not in (ADDING, SETTING_UP) and ok(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'):
+            if not folder.name.startswith(f'{NAME}.') or str(folder) == waiting or \
+                    lock_reason(entry) not in (ADDING, SETTING_UP) or age < LEFTOVER_AGE:
                 continue
             (entry / 'locked').unlink(missing_ok=True)
             shutil.rmtree(folder, ignore_errors=True)
@@ -482,7 +455,7 @@ class Sync:
         paths = sorted({'/' + p for c in self.local if ok(self.ws, 'rev-parse', '-q', '--verify', f'{c}~1')
                         for p in out(self.ws, 'diff', '--name-only', '--no-renames', f'{c}~1', c).splitlines()})
         subprocess.run(['git', '-C', str(self.w), 'sparse-checkout', 'set', '--no-cone', '--stdin'], input='\n'.join(paths) + '\n',
-                       text=True, capture_output=True, **held_fds())
+                       text=True, capture_output=True)
         out(self.w, 'checkout', '-q')
 
     def start_replay(self):
@@ -558,7 +531,7 @@ class Sync:
                 self.remove_worktree()
             raise
         finally:
-            self.drop_lock()
+            shutil.rmtree(self.lock, ignore_errors=True)
 
 
 def main(argv=None):

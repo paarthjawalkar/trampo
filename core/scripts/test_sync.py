@@ -5,9 +5,9 @@ import contextlib
 import io
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -85,10 +85,11 @@ class Plain(Case):
         self.assertEqual((self.ws / 'notes.md').read_text(), 'zero\none\ntwo\n')
 
     def test_it_serves_the_team_branch_only_and_one_run_at_a_time(self):
-        holder = sync.Sync(self.ws)
-        holder.take_lock()
+        lock = self.ws / '.git' / 'trampo-sync.lock'
+        lock.mkdir()
+        (lock / 'pid').write_text(str(os.getpid()))
         self.assertEqual(self.sync()[0], 3)
-        holder.drop_lock()
+        (lock / 'pid').write_text('999999999')
         self.assertEqual(self.sync()[0], 0)
         testenv.sh(self.ws, 'git', 'checkout', '-q', '-b', 'side')
         self.assertEqual(self.sync()[0], 1)
@@ -286,21 +287,27 @@ class RefusedWorktree(Case):
             code, text = self.sync()
         self.assertEqual((code, seen), (0, [False]), text)
 
-    def test_a_setup_killed_inside_git_leaves_a_worktree_the_next_sync_clears(self):
+    def left_over(self, tag, reason, age=2 * 3600):
+        """A setup killed inside git or before its record: an unrecorded worktree still under a setup lock."""
+        w = self.killed_setup(tag, record=False)
+        gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
+        (gitdir / 'locked').write_text(reason)
+        then = time.time() - age
+        os.utime(gitdir / 'locked', (then, then))
+        return w, gitdir
+
+    def test_a_setup_killed_inside_git_leaves_a_worktree_the_next_sync_clears_an_hour_later(self):
         # git writes its lock first and a placeholder head before the real one, and a kill can land on any of them
-        for state in ('locked, no head', 'zero head', 'empty head', 'set up half, checking out'):
+        for state in ('no head', 'zero head', 'empty head', 'checking out'):
             with self.subTest(state=state):
-                w = self.killed_setup(state, record=False)
-                gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
-                if state == 'locked, no head':
-                    (gitdir / 'locked').write_text('initializing\n')
+                w, gitdir = self.left_over(state, sync.SETTING_UP if state == 'checking out' else sync.ADDING)
+                if state == 'no head':
                     (gitdir / 'HEAD').unlink()
                 elif state == 'zero head':
                     (gitdir / 'HEAD').write_text('0' * 40 + '\n')
                 elif state == 'empty head':
                     (gitdir / 'HEAD').write_text('')
                 else:
-                    (gitdir / 'locked').write_text(sync.SETTING_UP)
                     (gitdir / 'index').unlink()
                     (w / 'notes.md').write_text('one\n')
                 code, text = self.sync()
@@ -308,6 +315,21 @@ class RefusedWorktree(Case):
                 self.assertFalse(w.exists())
                 self.assertEqual(list((self.common() / 'worktrees').glob('*')), [])
                 self.assertTrue(self.level())
+
+    def test_a_setup_left_over_for_less_than_an_hour_is_kept_and_blocks_nothing(self):
+        w, _ = self.left_over('young', sync.SETTING_UP, age=60)
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        self.assertTrue(w.is_dir())
+
+    def test_a_setup_left_over_under_another_temporary_folder_is_cleared(self):
+        tempfile.tempdir = self.tmp.name
+        self.addCleanup(setattr, tempfile, 'tempdir', None)
+        w, _ = self.left_over('elsewhere', sync.SETTING_UP)
+        tempfile.tempdir = None
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        self.assertFalse(w.exists())
 
     def test_the_replay_worktree_stays_locked_until_its_setup_is_done(self):
         self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
@@ -329,21 +351,6 @@ class RefusedWorktree(Case):
         code, text = self.sync()
         self.assertIn('already waiting', text)
         self.assertTrue(w.is_dir())
-
-    def test_every_git_call_of_a_sync_holds_its_lock(self):
-        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
-        calls, real = [], subprocess.run
-
-        def spy(cmd, *a, **k):
-            if cmd and 'git' in str(cmd[0]):
-                calls.append(k.get('pass_fds', ()))
-            return real(cmd, *a, **k)
-        with unittest.mock.patch.object(sync.subprocess, 'run', spy):
-            code, text = self.sync()
-        self.assertEqual(code, 0, text)
-        self.assertTrue(calls)
-        locked = calls[next(i for i, fds in enumerate(calls) if fds):]
-        self.assertTrue(len(locked) > len(calls) - 3 and all(len(fds) == 1 for fds in locked), calls)
 
     def test_an_unrecorded_replay_worktree_git_finished_is_kept_and_blocks_nothing(self):
         w = self.killed_setup('finished, unrecorded', record=False)
@@ -374,34 +381,6 @@ class RefusedWorktree(Case):
                 self.assertEqual(code, 0, text)
                 self.assertFalse(gitdir.exists())
                 self.assertEqual(self.sync()[0], 0)
-
-    def test_a_lock_the_system_cannot_give_is_not_reported_as_another_sync(self):
-        import errno
-        with unittest.mock.patch.object(sync.fcntl, 'flock', side_effect=OSError(errno.ENOLCK, 'No locks available')):
-            code, text = self.sync()
-        self.assertEqual(code, 1)
-        self.assertIn('No locks available', text)
-        lock = self.common() / f'{sync.NAME}.flock'
-        lock.touch()
-        lock.chmod(0)
-        try:
-            code, text = self.sync()
-        finally:
-            lock.chmod(0o644)
-        self.assertEqual(code, 1)
-        self.assertIn('cannot open the sync lock', text)
-
-    def test_a_sync_killed_while_holding_the_lock_leaves_no_stale_lock(self):
-        held = subprocess.Popen([sys.executable, '-c', 'import sys, sync, time; sync.Sync(sys.argv[1]).take_lock(); '
-                                 'print("held", flush=True); time.sleep(60)', str(self.ws)],
-                                cwd=Path(sync.__file__).parent, stdout=subprocess.PIPE, text=True)
-        self.addCleanup(held.kill)
-        self.assertEqual(held.stdout.readline().strip(), 'held')
-        self.assertEqual(self.sync()[0], 3)
-        held.kill()
-        held.wait()
-        code, text = self.sync()
-        self.assertEqual(code, 0, text)
 
     def test_a_waiting_replay_a_person_locked_is_kept(self):
         w = self.killed_setup('locked by hand')
