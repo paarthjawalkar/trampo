@@ -619,7 +619,7 @@ def sandbox(ws, item, tree, hosts=(), git=None):
     # what a person's later git in the checkout reads and runs stays theirs: a clone's config, hooks and info and any
     # worktree added to it later, and a linked worktree's pointers to its git folders
     if gitdir and gitdir == shared:
-        git_deny = [f'{shared}/{f}' for f in ('worktrees', 'config', 'hooks', 'info')]
+        git_deny = [f'{shared}/{f}' for f in ('worktrees', 'config', 'hooks', 'info', 'commondir', 'config.worktree')]
     else:
         git_deny = [str(tree / '.git'), *(f'{gitdir}/{f}' for f in ('commondir', 'gitdir', 'config.worktree'))] if gitdir else []
     # A worker opens its own session and files under it: the ledger and the sitting's state, never the records a yes is read

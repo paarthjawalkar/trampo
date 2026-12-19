@@ -766,12 +766,17 @@ def worker_reach_why(ws, data, path):
     # git writes a git folder through the shell sandbox fixed at start; a file tool has no business in one but its own,
     # nor in the .git file that tells git which one that is
     own, shared = git
+
+    # a name that does not exist yet matches no other spelling on disk, yet a case-blind disk creates it as that name
+    def under(top):
+        mine, theirs = ([p.casefold() for p in Path(os.path.realpath(x)).parts] for x in (path, top))
+        return inside(path, top) or mine[:len(theirs)] == theirs
     if own == shared:
-        in_git = any(inside(path, os.path.join(shared, f)) for f in ('worktrees', 'config', 'hooks', 'info'))
+        in_git = any(under(os.path.join(shared, f)) for f in ('worktrees', 'config', 'hooks', 'info', 'commondir', 'config.worktree'))
     else:
         tree = str(bound['worktree'])
         in_git = inside(path, shared) and not inside(path, own) and not inside(path, tree) or \
-            any(inside(path, p) for p in (os.path.join(tree, '.git'), *(os.path.join(own, f) for f in ('commondir', 'gitdir', 'config.worktree'))))
+            any(under(p) for p in (os.path.join(tree, '.git'), *(os.path.join(own, f) for f in ('commondir', 'gitdir', 'config.worktree'))))
     if not in_git and any(inside(path, os.path.expanduser(top)) for top in box['allowWrite']) and \
             not any(inside(path, os.path.expanduser(top)) for top in box['denyWrite']):
         return None

@@ -1458,13 +1458,13 @@ class GitFolders(Caches):
         lone = self.clone()
         self.ready()
         self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(lone), run_name='export')
-        for rel in ('config', 'hooks/pre-push', 'info/exclude'):
+        for rel in ('config', 'hooks/pre-push', 'info/exclude', 'commondir', 'config.worktree', 'CONFIG.WORKTREE', 'Worktrees/x/HEAD'):
             self.assertIn('outside what its sandbox', self.write_as_worker(lone / '.git' / rel, item='W-3'), rel)
         self.assertEqual(self.write_as_worker(lone / '.git' / 'trampo-cache' / 'x', item='W-3'), '')
         self.assertEqual(self.write_as_worker(lone / 'src' / 'app.py', item='W-3'), '')
         self.assertIn('outside what its sandbox', self.write_as_worker(lone / '.git' / 'worktrees' / 'x' / 'HEAD', item='W-3'))
         box = json.loads((self.ws / 'sessions/export/workers/W-3.settings.json').read_text())
-        for rel in ('worktrees', 'config', 'hooks', 'info'):
+        for rel in ('worktrees', 'config', 'hooks', 'info', 'commondir', 'config.worktree'):
             self.assertIn(f'{(lone / ".git").resolve()}/{rel}', box['sandbox']['filesystem']['denyWrite'])
         self.assertEqual(box['env']['XDG_CACHE_HOME'], f'{(lone / ".git").resolve()}/trampo-cache')
 
@@ -1576,6 +1576,7 @@ class GitFolders(Caches):
         for f in (str(self.tree.resolve() / '.git'), f'{mine}/commondir', f'{mine}/gitdir', f'{mine}/config.worktree'):
             self.assertIn(f, deny)
             self.assertIn('outside what its sandbox', self.write_as_worker(Path(f)), f)
+        self.assertIn('outside what its sandbox', self.write_as_worker(Path(mine) / 'CONFIG.WORKTREE'))
 
 
     def test_a_worktree_bound_to_one_item_is_not_dispatched_for_another(self):
