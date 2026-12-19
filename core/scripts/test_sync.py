@@ -309,14 +309,19 @@ class RefusedWorktree(Case):
                 self.assertTrue(self.level())
 
     def test_a_half_written_replay_an_older_sync_recorded_is_cleared(self):
-        for state in ('locked', 'no head', 'zero head'):
+        for state in ('locked, no head', 'zero head', 'no index', 'elsewhere'):
             with self.subTest(state=state):
                 w = self.killed_setup(f'old {state}')
                 gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
-                if state == 'locked':
+                if state == 'locked, no head':
                     (gitdir / 'locked').write_text('initializing\n')
-                elif state == 'no head':
                     (gitdir / 'HEAD').unlink()
+                elif state == 'no index':
+                    (gitdir / 'index').unlink()
+                elif state == 'elsewhere':
+                    (gitdir / 'HEAD').unlink()
+                    tempfile.tempdir = self.tmp.name
+                    self.addCleanup(setattr, tempfile, 'tempdir', None)
                 else:
                     (gitdir / 'HEAD').write_text('0' * 40 + '\n')
                 code, text = self.sync()
@@ -344,6 +349,32 @@ class RefusedWorktree(Case):
             except sync.Stop:
                 held = 'refused'
         self.assertEqual(sorted([held, second[0]]), ['held', 'refused'])
+
+    def test_a_waiting_replay_a_person_locked_is_kept(self):
+        w = self.killed_setup('locked by hand')
+        testenv.sh(self.ws, 'git', 'worktree', 'lock', str(w))
+        (w / 'notes.md').write_text('resolved by hand\n')
+        code, text = self.sync()
+        self.assertIn('already waiting', text)
+        self.assertEqual((w / 'notes.md').read_text(), 'resolved by hand\n')
+
+    def test_a_sync_with_nothing_to_clear_leaves_other_worktrees_alone(self):
+        away = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        os.rmdir(away)
+        testenv.sh(self.ws, 'git', 'worktree', 'add', '-q', '--detach', str(away), 'HEAD')
+        moved = away.with_name(away.name + '-unmounted')
+        away.rename(moved)
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
+        moved.rename(away)
+        self.assertTrue(testenv.sh(away, 'git', 'rev-parse', 'HEAD').strip())
+
+    def test_a_worktree_record_that_is_not_text_is_skipped(self):
+        bad = self.common() / 'worktrees' / 'bad'
+        bad.mkdir(parents=True)
+        (bad / 'gitdir').write_bytes(b'/tmp/\xff\xfe/.git\n')
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
 
     def test_worktrees_that_are_no_replay_leftover_are_kept(self):
         waiting = self.killed_setup('waiting')

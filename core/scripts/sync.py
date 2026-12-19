@@ -389,6 +389,9 @@ class Sync:
         code, head = run(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}')
         if code or not ok(self.ws, 'merge-base', '--is-ancestor', head.strip(), self.origin):
             return False
+        # with no index, git never checked anything out here: what the folder holds is git's own half-written copy
+        if not (gd / 'index').exists():
+            return True
         code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
         return not code and not said.strip()
 
@@ -398,23 +401,27 @@ class Sync:
     def clear_leftovers(self):
         tmp = Path(os.path.realpath(tempfile.gettempdir()))
         waiting = os.path.realpath(self.w) if self.w else None
+        cleared = False
         for entry in sorted((self.common_dir / 'worktrees').glob('*')):
             try:
                 folder = Path(os.path.realpath(entry / (entry / 'gitdir').read_text(encoding='utf-8').strip())).parent
-            except OSError:
-                continue
-            if folder.parent != tmp or not folder.name.startswith(f'{NAME}.'):
+            except (OSError, ValueError):
                 continue
             recorded = str(folder) == waiting
-            if recorded and not (entry / 'locked').exists() and ok(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'):
+            if recorded:
+                if ok(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'):
+                    continue
+            elif folder.parent != tmp or not folder.name.startswith(f'{NAME}.'):
                 continue
             (entry / 'locked').unlink(missing_ok=True)
             shutil.rmtree(folder, ignore_errors=True)
+            cleared = True
             if recorded:
                 self.state.unlink(missing_ok=True)
                 self.w = None
             say(f'cleared the worktree of a replay setup that was killed: {folder}')
-        run(self.ws, 'worktree', 'prune')
+        if cleared:
+            run(self.ws, 'worktree', 'prune')
 
     def set_up_worktree(self):
         out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(self.w), self.origin)
