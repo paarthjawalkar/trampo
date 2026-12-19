@@ -1079,6 +1079,118 @@ class SelfReviewRecord(Case):
         self.assertEqual(event.self_review_head(self.ws, 'item-12'), HEAD)
         self.assertIsNone(event.self_review_head(self.ws, 'item-13'))
 
+    def test_an_empty_record_is_no_review(self):
+        f = Path(self.ws) / 'sessions/item-12/self-review.md'
+        f.parent.mkdir(parents=True)
+        f.write_text('')
+        self.assertIsNone(event.self_review(self.ws, 'item-12'))
+
+    def test_a_record_over_the_cap_is_no_review(self):
+        f = Path(self.ws) / 'sessions/item-12/self-review.md'
+        f.parent.mkdir(parents=True)
+        f.write_text('\n'.join(SELF) + 'x' * event.SELF_REVIEW_CAP)
+        self.assertIsNone(event.self_review(self.ws, 'item-12'))
+        self.assertIsNone(event.self_review_head(self.ws, 'item-12'))
+
+    def test_a_linked_record_is_no_review(self):
+        real = Path(self.ws) / 'elsewhere.md'
+        real.write_text('\n'.join(SELF))
+        f = Path(self.ws) / 'sessions/item-12/self-review.md'
+        f.parent.mkdir(parents=True)
+        f.symlink_to(real)
+        self.assertIsNone(event.self_review(self.ws, 'item-12'))
+        self.assertIsNone(event.self_review_head(self.ws, 'item-12'))
+
+
+def section(*findings, inline=''):
+    """One self review section at HEAD that ran, with these lines in its Findings block."""
+    return ('## Self review 1, 2026-12-18 01:01 UTC, base 1234567 head ' + HEAD, '', 'Read: app/a.py', '',
+            f'Findings:{" " + inline if inline else ""}', *findings, '', 'Self review: ran', '')
+
+
+class SelfReviewVerdicts(Case):
+    """Every finding of the last self review that ran carries one verdict, and its fixed commits are listed for the push proof."""
+
+    def read(self, *lines):
+        return event.self_review_of('\n'.join(lines))
+
+    def answered(self, *lines):
+        got = self.read(*lines)
+        return got is not None and got.unanswered == 0
+
+    def test_bullets_with_verdicts_ran(self):
+        got = self.read(*section('- MAJOR a path escapes: fixed abc1234', '- MINOR a name: refuted (the name is local, a.py:12)',
+                                 '- MINOR a wording: asked', '- std-01 comments: pass', '- std-02 logs: not applicable, no log written'))
+        self.assertEqual((got.head, got.unanswered, got.fixed), (HEAD, 0, ('abc1234',)))
+
+    def test_plain_lines_are_items(self):
+        self.assertTrue(self.answered(*section('MAJOR a path escapes: fixed abc1234', 'MINOR a name: asked')))
+        self.assertEqual(self.read(*section('MAJOR a path escapes: fixed abc1234', 'MINOR a name has no answer')).unanswered, 1)
+
+    def test_a_wrapped_item_joins_its_bullet(self):
+        self.assertTrue(self.answered(*section('- MAJOR a path escapes when the folder', '  is a link: fixed abc1234')))
+        self.assertEqual(self.read(*section('- MAJOR a path escapes: fixed abc1234', '  and one more line with no verdict')).unanswered, 1)
+
+    def test_verdict_case_does_not_matter(self):
+        self.assertTrue(self.answered(*section('- a: FIXED ABC1234', '- b: Refuted (a trace)', '- c: Asked', '- d: PASS', '- e: N/A, docs')))
+        self.assertEqual(self.read(*section('- a: FIXED ABC1234')).fixed, ('abc1234',))
+
+    def test_no_findings_said_inline_ran(self):
+        for word in ('pass', 'none', 'nothing', 'None.', 'not applicable, docs only', 'n/a'):
+            self.assertTrue(self.answered(*section(inline=word)), word)
+
+    def test_an_empty_findings_block_is_unanswered(self):
+        self.assertFalse(self.answered(*section()))
+
+    def test_a_missing_findings_line_is_not_answered(self):
+        lines = [l for l in section('- a: fixed abc1234') if not l.startswith('Findings:')]
+        got = self.read(*lines)
+        self.assertEqual(got.head, HEAD)
+        self.assertGreater(got.unanswered, 0)
+
+    def test_one_finding_with_no_verdict_is_unanswered(self):
+        self.assertEqual(self.read(*section('- a: fixed abc1234', '- b is wrong', '- c: asked')).unanswered, 1)
+
+    def test_a_verdict_word_inside_the_text_is_no_verdict(self):
+        for item in ('- the gate should pass', '- this was asked about before', '- fixed abc1234 broke it', '- refuted (x)'):
+            self.assertEqual(self.read(*section(item)).unanswered, 1, item)
+
+    def test_refuted_needs_evidence(self):
+        for item in ('- a: refuted', '- a: refuted ()', '- a: refuted (no closing'):
+            self.assertEqual(self.read(*section(item)).unanswered, 1, item)
+
+    def test_fixed_needs_a_commit(self):
+        for item in ('- a: fixed', '- a: fixed it', '- a: fixed abc12', '- a: fixed <commit>'):
+            self.assertEqual(self.read(*section(item)).unanswered, 1, item)
+
+    def test_the_template_placeholder_is_unanswered(self):
+        self.assertFalse(self.answered(*section(inline='<one line per item that applies>')))
+        self.assertFalse(self.answered(*section('- <finding>: <verdict>')))
+
+    def test_only_the_last_run_is_judged(self):
+        earlier = [l.replace(HEAD, OTHER) for l in section('- a has no answer')]
+        got = self.read(*earlier, *section('- a: fixed abc1234'))
+        self.assertEqual((got.head, got.unanswered), (HEAD, 0))
+        later = [l.replace(HEAD, OTHER) for l in section('- a has no answer')]
+        got = self.read(*section('- a: fixed abc1234'), *later)
+        self.assertEqual((got.head, got.unanswered), (OTHER, 1))
+
+    def test_a_section_that_did_not_run_is_not_judged(self):
+        notrun = [l.replace(HEAD, OTHER).replace('Self review: ran', 'Self review: not run, the tool failed') for l in section('- a')]
+        got = self.read(*section('- a: fixed abc1234'), *notrun)
+        self.assertEqual((got.head, got.unanswered), (HEAD, 0))
+
+    def test_a_fenced_or_commented_verdict_does_not_answer(self):
+        self.assertEqual(self.read(*section('- a', '```', '- a: fixed abc1234', '```')).unanswered, 1)
+        self.assertEqual(self.read(*section('- a <!-- : fixed abc1234 -->')).unanswered, 1)
+
+    def test_every_fixed_commit_is_listed_once(self):
+        got = self.read(*section('- a: fixed abc1234', '- b: fixed ABC1234', '- c: fixed ' + OTHER))
+        self.assertEqual(got.fixed, ('abc1234', OTHER))
+
+    def test_the_head_reader_still_names_the_last_run(self):
+        self.assertEqual(event.self_review_head_of('\n'.join(section('- a has no answer'))), HEAD)
+
 
 class MutationProof(Case):
     """A PASS on an item that touches money, personal data or a security surface, or fixes a bug, shows a mutation that failed a test."""

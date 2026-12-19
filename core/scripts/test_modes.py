@@ -506,6 +506,17 @@ class ProofRecords(unittest.TestCase):
         self.assertIn('sessions/<item>/self-review.md', step)
         self.assertIn('the helper of the second self review writes its own section', step)
 
+    def test_the_records_state_the_verdict_rule_the_push_proof_checks(self):
+        template = self.flat('modules/mode-card/templates/self-review.md')
+        for words in (': fixed <commit>', ': refuted (<evidence>)', ': asked', ': pass', 'Findings: none', 'in the history of the pushed head'):
+            self.assertIn(words, template)
+        step = self.flat(self.CARD).split('3. **Before every push')[1].split('4. **One review round')[0]
+        for words in ('every finding ends in its verdict', 'in the history of the pushed head'):
+            self.assertIn(words, step)
+        doc = self.flat('docs/review-and-qa.md')
+        for words in ('a finding with no verdict', 'in the history of the pushed head', 'not checked'):
+            self.assertIn(words, doc)
+
     def test_the_qa_template_records_what_the_helper_was_given_and_who_wrote_it(self):
         text = (ROOT / 'modules/mode-card/templates/qa-report.md').read_text()
         for words in ('Given:', 'Written by:', 'Mutation: <file> | <what was removed> | applied: <yes or no> | <test> | <failed or passed>'):

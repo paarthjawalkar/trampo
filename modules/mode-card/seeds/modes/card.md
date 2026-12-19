@@ -155,9 +155,13 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
    finding, from this self review or from the review after the push (step 6), gets a row in
    `memory/review/findings.md`: its class, its severity, and whether it was caught by the self review. **Write the self
    review down** in `sessions/<item>/self-review.md` (template: `self-review.md`): one section per run, its heading naming
-   the base and the full head commit, `Read:` the files it read, each finding with its verdict, and a last line
-   `Self review: ran` or `Self review: not run, <reason>`. A section whose `Read:` names no file reads as not run. The
-   self review that ran at the head being pushed is what the push proof wants. The record is the implementer's own statement: the files it lists are not checked against the diff. Check every added comment against `std-01`: a fact about the running system is recorded as close-out item 6 (section 7) records runbook facts, and the comment is deleted or cut to one line of why that may name the runbook section. As a worker, write the rows to
+   the base and the full head commit, `Read:` the files it read, `Findings:` where every finding ends in its verdict
+   (`: fixed <commit>`, `: refuted (<evidence>)`, `: asked`; a standard `: pass` or `: not applicable, <why>`;
+   `Findings: none` when nothing was found), and a last line `Self review: ran` or `Self review: not run, <reason>`. A
+   section whose `Read:` names no file reads as not run. The push proof wants the last self review that ran to be at the
+   head being pushed, to leave no finding without a verdict, and to name each `fixed` commit in the history of the pushed
+   head. The record is the implementer's own statement: the files it lists are not checked against the diff, and a
+   `refuted` or `asked` is not checked against anything. Check every added comment against `std-01`: a fact about the running system is recorded as close-out item 6 (section 7) records runbook facts, and the comment is deleted or cut to one line of why that may name the runbook section. As a worker, write the rows to
    `sessions/<item>/review-findings.md` instead; the controller or the tick copies them over. **A large or exposed
    change gets a second self review:** when the base-to-head diff is over 400 changed lines (added plus removed, as
    `git diff --shortstat` counts them), or the item's colour questions answered yes to `personal-data` or
