@@ -1670,5 +1670,65 @@ class GitFolders(Caches):
         self.assertIn('no longer uses the git folders recorded', str(said.exception))
 
 
+class Unbind(DispatchWorld):
+    """A closed item's dispatch binding is removed, so its worktree and repository take the next item (#102)."""
+
+    def setUp(self):
+        super().setUp()
+        self.ready()
+
+    def bound(self):
+        return sorted(b['item'] for b in common.bindings() if os.path.realpath(b['workspace']) == os.path.realpath(self.ws))
+
+    def close(self, item, to):
+        self.write({'op': 'move', 'item': item, 'to': to, 'why': 'closed'})
+
+    def test_a_worktree_whose_item_is_done_takes_another_item(self):
+        self.go()
+        self.close('W-1', 'Done')
+        self.assertEqual(self.bound(), [])
+        self.assertEqual(run.work_area(self.ws, self.tree, 'W-3'), self.tree.resolve())
+
+    def test_an_abandoned_item_releases_its_worktree_too(self):
+        self.go()
+        self.close('W-1', 'Abandoned')
+        self.assertEqual(self.bound(), [])
+
+    def test_an_item_that_is_not_closed_keeps_its_binding(self):
+        self.go()
+        self.close('W-1', 'Merged')
+        self.assertEqual(self.bound(), ['W-1'])
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, self.tree, 'W-3')
+        self.assertIn('already bound to W-1', str(said.exception))
+
+    def test_only_the_closed_items_binding_goes(self):
+        self.go()
+        self.tree = Path(self.tmp.name) / 'code-w3'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'w3', str(self.tree))
+        self.go('W-3')
+        self.close('W-1', 'Done')
+        self.assertEqual(self.bound(), ['W-3'])
+
+    def test_another_runs_binding_of_the_same_item_stays(self):
+        self.go()
+        other = common.config_dir() / 'bound' / 'other-run'
+        other.write_text(json.dumps({'item': 'W-1', 'run': 'other', 'workspace': str(self.ws.resolve()),
+                                     'worktree': str(Path(self.tmp.name) / 'elsewhere')}))
+        self.close('W-1', 'Done')
+        self.assertTrue(other.is_file())
+        self.assertEqual([b.get('run') for b in common.bindings() if b['item'] == 'W-1'], ['other'])
+
+    def test_a_link_in_the_bindings_folder_is_neither_followed_nor_removed(self):
+        self.go()
+        outside = Path(self.tmp.name) / 'elsewhere.json'
+        outside.write_text(json.dumps({'item': 'W-1', 'workspace': str(self.ws.resolve()), 'worktree': str(self.tree)}))
+        link = common.config_dir() / 'bound' / 'link'
+        link.symlink_to(outside)
+        self.close('W-1', 'Done')
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(outside.is_file())
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -69,6 +69,7 @@ ROW = re.compile(r'^\| (\d+) \| ')
 MOVE = re.compile(r'^(\S+) (\S+) (.+?) -> (.+?)  (.*)$')
 # What a person, never an agent, moves an item to
 PERSONS = ('Merged', 'Released', 'Done')
+CLOSED = ('Done', 'Abandoned')
 # The tracker state each phase earns, by the first phase of each stretch; a team's own map goes under run: states:
 STATES = {'Intake': 'in progress', 'Review request': 'in review', 'Ready for release': 'ready for release'}
 BRIEF_SECTIONS = ('## Goal', '## Done when', '## Reads', '## Rails', '## Park', '## Report')
@@ -533,6 +534,27 @@ def bind(worktree, ws, run, item, hosts=(), ports=(), controller=None):
                              'git': git_folders(real)}), encoding='utf-8')
 
 
+def unbind(ws, run_name, item):
+    """Remove the item's dispatch bindings that this run made for this workspace on this machine, and return those that
+    could not be removed. Until its item closes a binding is the record of where its unshared commits are; after that it
+    would only refuse the next item its worktree or repository is given to. Another run may hold the same item, so its
+    bindings stay. A link or anything that is not a plain file is left as it is, without a word."""
+    folder, here, left = common.config_dir() / 'bound', os.path.realpath(ws), []
+    for f in sorted(folder.glob('*')) if folder.is_dir() else []:
+        text = common.read_record(f)
+        try:
+            b = json.loads(text) if text else None
+        except ValueError:
+            continue
+        if (isinstance(b, dict) and b.get('item') == item and b.get('run') == run_name
+                and os.path.realpath(str(b.get('workspace'))) == here):
+            try:
+                f.unlink()
+            except OSError:
+                left.append(f)
+    return left
+
+
 def git_folders(tree):
     """[the checkout's own git folder, the repository's shared one]: a linked worktree's folder under the shared one's
     worktrees/, or a lone clone's one folder twice. [] when git cannot name them, the git folder the worktree's .git
@@ -793,7 +815,8 @@ def work_area(ws, worktree, item=None):
                 raise Refused(f'{tree} no longer uses the git folders recorded when {item} was dispatched there: a person checks '
                               f'its .git before {item} is dispatched again')
             continue
-        held = f'Once that worker is done, a person removes its binding from {common.config_dir() / "bound"}'
+        held = (f'The binding goes when its item moves to Done or Abandoned; a person removes it by hand from '
+                f'{common.config_dir() / "bound"} only for an item no run will close')
         if other == tree:
             raise Refused(f'{tree} is already bound to {b.get("item")}: each item has a worktree of its own. {held}')
         if not other.is_dir():
@@ -1286,6 +1309,10 @@ def main(argv=None):
                     write_sheet(run, str(r['item']))
                 if r.get('op') == 'move' and (r['to'] in OFF_LADDER or LADDER.index(r['to']) >= LADDER.index('Ready')):
                     outward.release(run.ws, item=str(r['item']))
+            for item in dict.fromkeys(str(r['item']) for r in batch['records'] if r.get('op') == 'move' and r['to'] in CLOSED):
+                if run.phases().get(item) in CLOSED:
+                    for f in unbind(run.ws, run.name, item):
+                        print(f'the dispatch binding of {item} could not be removed: a person removes {f}')
             print(f"wrote {len(batch['records'])} records to sessions/{run.name}/")
         elif a.cmd == 'validate':
             print(validate(run, a.review))
