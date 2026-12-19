@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Added
+- `comment_flags.py DIFF --worktree DIR` flags the comments a change adds to in Python files against `std-01`: over 2 added lines of a comment that is not a docstring, a number with a unit (s, ms, MiB, GiB, %), or a docstring that names 3 or more of its module's constants. It reads each file whole at the head with Python's tokenizer, so a `#` line inside a string is never a comment. Other languages, a file it cannot parse or read as a plain file in the worktree, and a diff it cannot read give no flag. The review worker runs it and confirms or dismisses each flag as a MINOR finding; a flag never blocks. (new)
+
 ### Fixed
 - The hooks' command reader follows bash's quoting: a backslash outside single quotes, `$'...'` strings and backticks. After `echo \'`, `"a\""`, `$'x\''` or a `#` inside `$'...'`, the rest of the line used to be read as quoted or as a comment, so a later `git push --force` on the same line was not seen as a part; a `#` inside backticks dropped the rest of its own part's words. The reader now splits wherever either its old or its new reading finds a separator outside quotes, and cuts a comment only where both do, so it never reads fewer parts than before.
 - `run.py validate` refuses a review id that does not name its repository once two or more are declared, with the words `run.py confirm` uses. A review id naming a short name two declared repositories share is refused, and the doctor warns about the shared name.
