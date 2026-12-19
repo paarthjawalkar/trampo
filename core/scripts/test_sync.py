@@ -288,7 +288,7 @@ class RefusedWorktree(Case):
 
     def test_a_setup_killed_inside_git_leaves_a_worktree_the_next_sync_clears(self):
         # git writes its lock first and a placeholder head before the real one, and a kill can land on any of them
-        for state in ('locked, no head', 'zero head', 'empty head', 'locked, half checked out'):
+        for state in ('locked, no head', 'zero head', 'empty head', 'set up half, checking out'):
             with self.subTest(state=state):
                 w = self.killed_setup(state, record=False)
                 gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
@@ -300,7 +300,7 @@ class RefusedWorktree(Case):
                 elif state == 'empty head':
                     (gitdir / 'HEAD').write_text('')
                 else:
-                    (gitdir / 'locked').write_text('initializing\n')
+                    (gitdir / 'locked').write_text(sync.SETTING_UP)
                     (gitdir / 'index').unlink()
                     (w / 'notes.md').write_text('one\n')
                 code, text = self.sync()
@@ -308,6 +308,19 @@ class RefusedWorktree(Case):
                 self.assertFalse(w.exists())
                 self.assertEqual(list((self.common() / 'worktrees').glob('*')), [])
                 self.assertTrue(self.level())
+
+    def test_the_replay_worktree_stays_locked_until_its_setup_is_done(self):
+        self.commit(self.ws, 'mine', **{'notes.md': 'one\ntwo\n'})
+        seen, real = [], sync.out
+
+        def out(cwd, *args):
+            if args[:2] == ('checkout', '-q'):
+                entry = next((self.common() / 'worktrees').glob('*'))
+                seen.append(sync.lock_reason(entry))
+            return real(cwd, *args)
+        with unittest.mock.patch.object(sync, 'out', out):
+            code, text = self.sync()
+        self.assertEqual((code, seen), (0, [sync.SETTING_UP]), text)
 
     def test_an_unrecorded_replay_worktree_git_finished_is_kept_and_blocks_nothing(self):
         w = self.killed_setup('finished, unrecorded', record=False)

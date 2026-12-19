@@ -72,6 +72,8 @@ def blob(cwd, name):
 
 # the sync runs git in the C locale, so the lock git sets while it adds a sync's worktree always reads this
 ADDING = 'initializing'
+# the sync's own lock on its replay worktree until setup is done, so a kill at any step of it leaves a sign
+SETTING_UP = 'trampo-sync setup'
 
 
 def lock_reason(entry):
@@ -83,7 +85,7 @@ def lock_reason(entry):
 
 def held(entry):
     """Whether a person locked this worktree (git worktree lock)."""
-    return lock_reason(entry) not in (None, ADDING)
+    return lock_reason(entry) not in (None, ADDING, SETTING_UP)
 
 
 class Sync:
@@ -437,8 +439,8 @@ class Sync:
         code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
         return not code and not said.strip()
 
-    # A sync killed while it set up its replay wrote no record. Only what git itself left half made is cleared: a
-    # worktree it was still adding, or one whose head it never wrote. Any other unrecorded worktree is left alone: it
+    # A sync killed while it set up its replay wrote no record. Only what setup left half made is cleared: a worktree
+    # git was still adding or the sync had not finished setting up, or one whose head git never wrote. Any other unrecorded worktree is left alone: it
     # blocks nothing, and someone may be working in it.
     def clear_leftovers(self):
         tmp = Path(os.path.realpath(tempfile.gettempdir()))
@@ -451,7 +453,7 @@ class Sync:
                 continue
             if folder.parent != tmp or not folder.name.startswith(f'{NAME}.') or str(folder) == waiting or held(entry):
                 continue
-            if lock_reason(entry) != ADDING and ok(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'):
+            if lock_reason(entry) not in (ADDING, SETTING_UP) and ok(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'):
                 continue
             (entry / 'locked').unlink(missing_ok=True)
             shutil.rmtree(folder, ignore_errors=True)
@@ -461,13 +463,14 @@ class Sync:
             run(self.ws, 'worktree', 'prune')
 
     def set_up_worktree(self):
-        out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', str(self.w), self.origin)
+        out(self.ws, 'worktree', 'add', '-q', '--no-checkout', '--detach', '--force', '--lock', '--reason', SETTING_UP, str(self.w), self.origin)
         # a full checkout per sync fills the disk on a large workspace: only the paths the local commits touch are needed
         paths = sorted({'/' + p for c in self.local if ok(self.ws, 'rev-parse', '-q', '--verify', f'{c}~1')
                         for p in out(self.ws, 'diff', '--name-only', '--no-renames', f'{c}~1', c).splitlines()})
         subprocess.run(['git', '-C', str(self.w), 'sparse-checkout', 'set', '--no-cone', '--stdin'], input='\n'.join(paths) + '\n',
                        text=True, capture_output=True)
         out(self.w, 'checkout', '-q')
+        out(self.ws, 'worktree', 'unlock', str(self.w))
 
     def start_replay(self):
         self.clear_leftovers()
