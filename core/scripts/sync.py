@@ -13,6 +13,7 @@ Local commits are replayed onto origin's branch in a throwaway worktree and push
 itself is never pulled, stashed or rebased: several sessions share it, and each of those would move or hide another
 session's uncommitted files. The checkout moves only by `reset --keep`, which refuses to overwrite a local edit.
 """
+import fcntl
 import fnmatch
 import os
 import shutil
@@ -72,7 +73,7 @@ class Sync:
         self.strand = strand
         self.common_dir = Path(out(self.ws, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
         self.state = self.common_dir / NAME
-        self.lock = self.common_dir / f'{NAME}.lock'
+        self.lock, self.lock_fd = self.common_dir / f'{NAME}.flock', None
         self.list = self.common_dir / f'{NAME}-stranded.txt'
         self.w, self.start, self.local, self.stranded = None, '', [], []
         self.carry, self.keep = None, None
@@ -86,25 +87,20 @@ class Sync:
             time.sleep(2)
         raise Stop(1, 'fetch from origin failed 5 times')
 
-    # The lock appears with its owner's pid already in it: a lock folder seen without one is from a sync killed before
-    # this change wrote it so, and a live sync's lock is never taken for a stale one.
+    # The kernel drops the lock when its holder exits, however it dies, so a lock is never stale and never taken over
     def take_lock(self):
-        for _ in range(2):
-            fresh = Path(tempfile.mkdtemp(prefix=f'{NAME}.lock.', dir=self.common_dir))
-            (fresh / 'pid').write_text(str(os.getpid()))
-            try:
-                os.rename(fresh, self.lock)
-                return
-            except OSError:
-                shutil.rmtree(fresh, ignore_errors=True)
-            try:
-                owner = int((self.lock / 'pid').read_text().strip())
-                os.kill(owner, 0)
-            except (OSError, ValueError):
-                shutil.rmtree(self.lock, ignore_errors=True)
-                continue
-            raise Stop(3, f'another sync is running (pid {owner}); nothing changed')
-        raise Stop(3, 'another sync took the lock; nothing changed')
+        fd = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            raise Stop(3, 'another sync is running; nothing changed')
+        self.lock_fd = fd
+
+    def drop_lock(self):
+        if self.lock_fd is not None:
+            os.close(self.lock_fd)
+            self.lock_fd = None
 
     def read_state(self):
         if self.state.is_file():
@@ -389,15 +385,12 @@ class Sync:
         code, head = run(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}')
         if code or not ok(self.ws, 'merge-base', '--is-ancestor', head.strip(), self.origin):
             return False
-        # with no index, git never checked anything out here: what the folder holds is git's own half-written copy
-        if not (gd / 'index').exists():
-            return True
         code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
         return not code and not said.strip()
 
-    # A sync killed while it set up its replay wrote no record, or, before this version, a record naming a worktree git
-    # cannot read, and git may have left it locked or half written. Under the lock no other sync of this repository is
-    # setting one up, so every such replay folder of ours is a leftover.
+    # A sync killed while it set up its replay wrote no record, and git may have left its worktree locked or half
+    # written. Under the lock no other sync of this repository is setting one up, so every replay folder of ours that
+    # no record names is such a leftover.
     def clear_leftovers(self):
         tmp = Path(os.path.realpath(tempfile.gettempdir()))
         waiting = os.path.realpath(self.w) if self.w else None
@@ -407,18 +400,11 @@ class Sync:
                 folder = Path(os.path.realpath(entry / (entry / 'gitdir').read_text(encoding='utf-8').strip())).parent
             except (OSError, ValueError):
                 continue
-            recorded = str(folder) == waiting
-            if recorded:
-                if ok(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'):
-                    continue
-            elif folder.parent != tmp or not folder.name.startswith(f'{NAME}.'):
+            if folder.parent != tmp or not folder.name.startswith(f'{NAME}.') or str(folder) == waiting:
                 continue
             (entry / 'locked').unlink(missing_ok=True)
             shutil.rmtree(folder, ignore_errors=True)
             cleared = True
-            if recorded:
-                self.state.unlink(missing_ok=True)
-                self.w = None
             say(f'cleared the worktree of a replay setup that was killed: {folder}')
         if cleared:
             run(self.ws, 'worktree', 'prune')
@@ -501,7 +487,7 @@ class Sync:
                 self.remove_worktree()
             raise
         finally:
-            shutil.rmtree(self.lock, ignore_errors=True)
+            self.drop_lock()
 
 
 def main(argv=None):

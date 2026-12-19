@@ -5,6 +5,7 @@ import contextlib
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -84,11 +85,10 @@ class Plain(Case):
         self.assertEqual((self.ws / 'notes.md').read_text(), 'zero\none\ntwo\n')
 
     def test_it_serves_the_team_branch_only_and_one_run_at_a_time(self):
-        lock = self.ws / '.git' / 'trampo-sync.lock'
-        lock.mkdir()
-        (lock / 'pid').write_text(str(os.getpid()))
+        holder = sync.Sync(self.ws)
+        holder.take_lock()
         self.assertEqual(self.sync()[0], 3)
-        (lock / 'pid').write_text('999999999')
+        holder.drop_lock()
         self.assertEqual(self.sync()[0], 0)
         testenv.sh(self.ws, 'git', 'checkout', '-q', '-b', 'side')
         self.assertEqual(self.sync()[0], 1)
@@ -308,47 +308,17 @@ class RefusedWorktree(Case):
                 self.assertEqual(list((self.common() / 'worktrees').glob('*')), [])
                 self.assertTrue(self.level())
 
-    def test_a_half_written_replay_an_older_sync_recorded_is_cleared(self):
-        for state in ('locked, no head', 'zero head', 'no index', 'elsewhere'):
-            with self.subTest(state=state):
-                w = self.killed_setup(f'old {state}')
-                gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
-                if state == 'locked, no head':
-                    (gitdir / 'locked').write_text('initializing\n')
-                    (gitdir / 'HEAD').unlink()
-                elif state == 'no index':
-                    (gitdir / 'index').unlink()
-                elif state == 'elsewhere':
-                    (gitdir / 'HEAD').unlink()
-                    tempfile.tempdir = self.tmp.name
-                    self.addCleanup(setattr, tempfile, 'tempdir', None)
-                else:
-                    (gitdir / 'HEAD').write_text('0' * 40 + '\n')
-                code, text = self.sync()
-                self.assertEqual(code, 0, text)
-                self.assertFalse(w.exists())
-                self.assertTrue(self.level())
-
-    def test_a_sync_arriving_while_another_takes_the_lock_never_holds_it_too(self):
-        real, second = os.getpid, []
-
-        def getpid():
-            if not second:
-                second.append(None)
-                try:
-                    sync.Sync(self.ws).take_lock()
-                    second[0] = 'held'
-                except sync.Stop:
-                    second[0] = 'refused'
-            return real()
-        first = sync.Sync(self.ws)
-        with unittest.mock.patch.object(sync.os, 'getpid', getpid):
-            try:
-                first.take_lock()
-                held = 'held'
-            except sync.Stop:
-                held = 'refused'
-        self.assertEqual(sorted([held, second[0]]), ['held', 'refused'])
+    def test_a_sync_killed_while_holding_the_lock_leaves_no_stale_lock(self):
+        held = subprocess.Popen([sys.executable, '-c', 'import sys, sync, time; sync.Sync(sys.argv[1]).take_lock(); '
+                                 'print("held", flush=True); time.sleep(60)', str(self.ws)],
+                                cwd=Path(sync.__file__).parent, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(held.kill)
+        self.assertEqual(held.stdout.readline().strip(), 'held')
+        self.assertEqual(self.sync()[0], 3)
+        held.kill()
+        held.wait()
+        code, text = self.sync()
+        self.assertEqual(code, 0, text)
 
     def test_a_waiting_replay_a_person_locked_is_kept(self):
         w = self.killed_setup('locked by hand')
