@@ -508,6 +508,10 @@ def git_folders(tree):
     return [gitdir, shared]
 
 
+# what a person's later git in a clone reads and runs: its config and hooks, its submodules' git folders, and pointers
+CLONE_GIT_DENIED = ('worktrees', 'config', 'hooks', 'info', 'commondir', 'config.worktree', 'modules')
+
+
 def worker_config(ws):
     """`run:` in the team's agreed copy of workspace.yaml: what every worker, a run's or an agent's, is started under."""
     cfg = approval.approved_config(ws).get('run')
@@ -619,7 +623,7 @@ def sandbox(ws, item, tree, hosts=(), git=None):
     # what a person's later git in the checkout reads and runs stays theirs: a clone's config, hooks and info and any
     # worktree added to it later, and a linked worktree's pointers to its git folders
     if gitdir and gitdir == shared:
-        git_deny = [f'{shared}/{f}' for f in ('worktrees', 'config', 'hooks', 'info', 'commondir', 'config.worktree')]
+        git_deny = [f'{shared}/{f}' for f in CLONE_GIT_DENIED]
     else:
         git_deny = [str(tree / '.git'), *(f'{gitdir}/{f}' for f in ('commondir', 'gitdir', 'config.worktree'))] if gitdir else []
     # A worker opens its own session and files under it: the ledger and the sitting's state, never the records a yes is read
@@ -727,10 +731,14 @@ def work_area(ws, worktree, item=None):
     if not git:
         raise Refused(f'the git folder {tree}/.git names does not point back at {tree}: make the worktree again (git worktree add)')
     for b in common.bindings():
-        # the item's own earlier binding is the one dispatch replaces
-        if item and b.get('item') == item and os.path.realpath(str(b.get('workspace'))) == str(ws):
-            continue
         other = Path(os.path.realpath(str(b.get('worktree'))))
+        # the item's own earlier binding is the one dispatch replaces, once its checkout is gone: until then it is the
+        # only record of where the item's unshared commits are
+        if item and b.get('item') == item and os.path.realpath(str(b.get('workspace'))) == str(ws):
+            if other != tree and other.is_dir():
+                raise Refused(f'{item} is still bound to {other}, which may hold commits not yet shared: dispatch it there, '
+                              f'or remove that checkout once its work is shared')
+            continue
         held = f'Once that worker is done, a person removes its binding from {common.config_dir() / "bound"}'
         if other == tree:
             raise Refused(f'{tree} is already bound to {b.get("item")}: each item has a worktree of its own. {held}')

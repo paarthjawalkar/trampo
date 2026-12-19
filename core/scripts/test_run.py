@@ -1436,13 +1436,11 @@ class GitFolders(Caches):
             run.work_area(self.ws, nested)
         self.assertIn(str(common.config_dir() / 'bound'), str(said.exception))
 
-    def test_file_tools_never_write_the_worktrees_git_file_in_any_spelling_the_disk_takes(self):
+    def test_file_tools_never_write_the_worktrees_git_file_in_any_spelling(self):
         self.ready()
         self.go()
         for name in ('.git', '.GIT', '.Git'):
-            same = (self.tree / name).exists()
-            said = self.write_as_worker(self.tree / name)
-            self.assertEqual('outside what its sandbox' in said, same, name)
+            self.assertIn('outside what its sandbox', self.write_as_worker(self.tree / name), name)
 
     def declare(self, folder):
         cfg = self.ws / 'workspace.yaml'
@@ -1458,13 +1456,14 @@ class GitFolders(Caches):
         lone = self.clone()
         self.ready()
         self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(lone), run_name='export')
-        for rel in ('config', 'hooks/pre-push', 'info/exclude', 'commondir', 'config.worktree', 'CONFIG.WORKTREE', 'Worktrees/x/HEAD'):
+        for rel in ('config', 'hooks/pre-push', 'info/exclude', 'commondir', 'config.worktree', 'CONFIG.WORKTREE', 'Worktrees/x/HEAD',
+                    'modules/lib/hooks/pre-commit'):
             self.assertIn('outside what its sandbox', self.write_as_worker(lone / '.git' / rel, item='W-3'), rel)
         self.assertEqual(self.write_as_worker(lone / '.git' / 'trampo-cache' / 'x', item='W-3'), '')
         self.assertEqual(self.write_as_worker(lone / 'src' / 'app.py', item='W-3'), '')
         self.assertIn('outside what its sandbox', self.write_as_worker(lone / '.git' / 'worktrees' / 'x' / 'HEAD', item='W-3'))
         box = json.loads((self.ws / 'sessions/export/workers/W-3.settings.json').read_text())
-        for rel in ('worktrees', 'config', 'hooks', 'info', 'commondir', 'config.worktree'):
+        for rel in run.CLONE_GIT_DENIED:
             self.assertIn(f'{(lone / ".git").resolve()}/{rel}', box['sandbox']['filesystem']['denyWrite'])
         self.assertEqual(box['env']['XDG_CACHE_HOME'], f'{(lone / ".git").resolve()}/trampo-cache')
 
@@ -1596,25 +1595,26 @@ class GitFolders(Caches):
             run.work_area(self.ws, apart, 'W-3')
         self.assertIn('shares the git folder', str(said.exception))
 
-    def test_an_item_dispatched_again_is_not_held_by_its_own_earlier_binding(self):
-        lone = self.clone()
+    def test_an_item_is_dispatched_again_elsewhere_only_once_its_earlier_checkout_is_gone(self):
         self.ready()
-        self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(lone), run_name='export')
-        added = Path(self.tmp.name) / 'lone-again'
-        testenv.sh(lone, 'git', 'worktree', 'add', '-q', '-b', 'again', str(added))
-        self.assertEqual(run.work_area(self.ws, added, 'W-3'), added.resolve())
+        self.go()
+        again = Path(self.tmp.name) / 'code-again'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'again', str(again))
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, again, 'W-1')
+        self.assertIn('still bound to', str(said.exception))
+        testenv.sh(self.code, 'git', 'worktree', 'remove', '--force', str(self.tree))
+        self.assertEqual(run.work_area(self.ws, again, 'W-1'), again.resolve())
 
 
     def test_a_dispatch_refused_while_its_settings_are_worked_out_keeps_the_running_binding(self):
         self.ready()
         self.go()
-        before = [f.read_text() for f in self.bindings()]
-        again = Path(self.tmp.name) / 'code-again'
-        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'again', str(again))
-        with mock.patch.object(run, 'settings', side_effect=run.Refused('run: writable_dirs lists x, which is not a full path')):
-            said = self.cmd('dispatch', 'W-1', '--brief', self.brief(BRIEF), '--worktree', str(again), run_name='export', status=1)
+        with mock.patch.object(run, 'settings', side_effect=run.Refused('run: writable_dirs lists x, which is not a full path')), \
+                mock.patch.object(run, 'bind') as bound:
+            said = self.go(status=1)
         self.assertIn('writable_dirs', said)
-        self.assertEqual([f.read_text() for f in self.bindings()], before)
+        bound.assert_not_called()
 
 
 if __name__ == '__main__':
