@@ -170,7 +170,10 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
 4. **One review round is one push.** Before fixing a finding, ask whether it is one symptom of a shared cause: search
    the other callers of what it flags, and fix it once where they all route through, not only on the flagged line.
    Fix or refute every finding, ask "what does this fix break?" of the fix alone, then commit once and push. A finding
-   that breaks the central rule re-runs its path table first.
+   that breaks the central rule re-runs its path table first. Each new branch, record, parser or verb that a fix adds
+   gets its own rows in the path table, and a misuse row when it reads input or gates an action, written and tested
+   before the fix's code. A fix that brings in a new concept, such as a verb, a record kind or a state the item did not
+   have, is a scope change: ask the owner whether it belongs in its own item before building it.
 5. **Open the review**: `slot.py . code-host open-review <branch> <file>`. Its description is true of the commit it
    opens on and stays true: after a push that changes what it says, rewrite it (`slot.py . code-host describe <review>
    <file>`), never append a correction.

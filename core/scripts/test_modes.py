@@ -458,7 +458,8 @@ class CardBuildRules(unittest.TestCase):
                                'never prescribes what either forbids', "the card's own figures", 'a mutation of the rounding direction',
                                'outside system', 'explicit fallback', 'without waiting',
                                'no note, plan or runbook is added to the product repository'],
-             '3. Full check': ['symptom of a shared cause', 'where they all route through'],
+             '3. Full check': ['symptom of a shared cause', 'where they all route through',
+                               'that a fix adds gets its own rows in the path table', 'whether it belongs in its own item'],
              '4. Staging and release': ['Optional packaging', 'never delays'],
              '7. Close-out': ['class of discrepancy the premise check found', 'house style for work items']}
 

@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Changed
+- The card mode's review round (section 3, step 4) asks for path-table rows for each new branch, record, parser or verb a fix adds, and a misuse row when it reads input or gates an action, written and tested before the fix's code. A fix that brings in a new concept, such as a verb, a record kind or a state the item did not have, is asked of the owner as a scope change before it is built. It is a practice, not a check: nothing refuses a push without the rows. A team that changed its own `modes/card.md` adds the two sentences by hand. (new)
+
 ## [0.10.6] - 2026-12-19
 
 ### Changed
