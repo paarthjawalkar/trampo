@@ -365,7 +365,7 @@ class SelfReviewProof(Case):
         why = self.push()
         self.assertIn(f'The self review at {sha} leaves 1 finding with no verdict.', why)
         self.assertNotIn('No self review', why)
-        self.assertIn(f'Refused feature at {sha}: no self review at {sha}.', self.log())
+        self.assertIn(f'Refused feature at {sha}: the self review at {sha} leaves 1 finding with no verdict.', self.log())
 
     def test_the_refusal_quotes_no_finding_text(self):
         sha = self.ready()
@@ -429,7 +429,9 @@ class SelfReviewProof(Case):
         sha = self.ready('hooks:\n  push-proof: log\n')
         self.reviewed(self.head(), findings=('- MAJOR a path escapes',))
         self.assertIsNone(self.push())
-        self.assertIn(f'Pushed feature at {sha} with no self review on record.', self.log())
+        log = self.log()
+        self.assertIn(f'Pushed feature at {sha}: the self review at {sha} leaves 1 finding with no verdict.', log)
+        self.assertNotIn('no self review on record', log)
 
     def test_the_ancestry_check_keeps_the_deadline(self):
         self.ready()

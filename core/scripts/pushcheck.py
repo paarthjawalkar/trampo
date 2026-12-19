@@ -213,6 +213,14 @@ def self_review_problem(deadline, ws, subject, repo, sha, short):
     return None
 
 
+def logged(problem, short):
+    """The push log's words for a self-review problem: its first sentence, or that none is on record."""
+    if not problem or problem.startswith('No self review'):
+        return f'no self review at {short}'
+    first = problem.split('. ')[0].rstrip('.')
+    return first[0].lower() + first[1:]
+
+
 def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None):
     ok, top = git(deadline, repo, 'rev-parse', '--show-toplevel')
     if not ok:
@@ -233,14 +241,15 @@ def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None)
         short = git(deadline, repo, 'rev-parse', '--short', sha)[1] or sha
         state, seen = proof(ws, subject, sha) if checking else ('pass', None)
         unreviewed = self_review_problem(deadline, ws, subject, repo, sha, short) if checking else None
-        missing = [m for m, bad in (('self review', unreviewed), ('passing check', state in ('none', 'mutation'))) if bad]
+        said = logged(unreviewed, short)
+        missing = [m for m, bad in ((said, unreviewed), (f'no passing check at {short}', state in ('none', 'mutation'))) if bad]
         if missing and mode == 'block':
             if unreviewed:
                 refused.append(unreviewed)
             if state in ('none', 'mutation'):
                 why = f' The pass at this head shows no mutation proof ({seen}).' if state == 'mutation' else ''
                 refused.append(f'No passing check at {short}. Run QA on this head, or record a skip and get an approver\'s yes.{why}')
-            out.append(f'Refused {branch} at {short}: ' + ', '.join(f'no {m} at {short}' for m in missing) + '.')
+            out.append(f'Refused {branch} at {short}: ' + ', '.join(missing) + '.')
             continue
         if checking:
             flag = event.qa_flag(ws, subject)
@@ -254,7 +263,8 @@ def review(deadline, ws, subject, repo, remote, specs, mode='log', refused=None)
             checked = f' The last pass checked {seen[:7]}.' if seen else ''
             out.append(f'Pushed {branch} at {short} with no passing check on record.{checked}')
         if unreviewed:
-            out.append(f'Pushed {branch} at {short} with no self review on record.')
+            out.append(f'Pushed {branch} at {short} with no self review on record.' if said.startswith('no self review')
+                       else f'Pushed {branch} at {short}: {said}.')
         stubs = added(deadline, repo, base, sha, words, names)
         if stubs:
             out.append(f'Pushed {branch} at {short} adding stubs in {len(stubs)} places: {", ".join(stubs[:PLACES])}.')
