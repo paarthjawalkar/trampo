@@ -18,51 +18,115 @@ RUNS_INSIDE = re.compile(r'\$\(|`|--pre\b|--open-files-in-pager|\s-O')
 SEARCH = re.compile(r'^\s*(?:\w+=\S*\s+)*(?:\S*/)?(?:grep|egrep|fgrep|rg|git\s+(?:grep|log))\b')
 
 
-def segments(text):
-    """The command split at ; & | and line breaks that sit outside quotes."""
-    out, cur, quote = [], '', None
-    for ch in text:
+def quoted(text, backticks=True):
+    """([whether each character is quoted or escaped], whether the text ends inside a quote), by bash's rules: a backslash
+    outside single quotes takes the next character, '...' takes everything to the next ', $'...' and "..." let a
+    backslash take a quote, and a backtick, when `backticks`, runs to the next unescaped backtick."""
+    mask, quote, i = [False] * len(text), None, 0
+    opens = '"\'`' if backticks else '"\''
+    while i < len(text):
+        ch = text[i]
+        if quote is None:
+            if ch == '\\':
+                mask[i:i + 2] = [True] * len(mask[i:i + 2])
+                i += 2
+                continue
+            if ch == '$' and text[i + 1:i + 2] == "'":
+                quote, mask[i:i + 2] = "$'", [True, True]
+                i += 2
+                continue
+            if ch in opens:
+                quote, mask[i] = ch, True
+        else:
+            mask[i] = True
+            if ch == '\\' and quote != "'":
+                mask[i + 1:i + 2] = [True] * len(mask[i + 1:i + 2])
+                i += 2
+                continue
+            if ch == quote[-1]:
+                quote = None
+        i += 1
+    return mask, quote is not None
+
+
+def plain_quoted(text):
+    """The older, simpler reading: ' and " only, no backslash. Kept beside quoted() so the reader never splits less or
+    cuts a comment sooner than it did: what the two readings disagree on, the reader takes the reading that sees more."""
+    mask, quote = [False] * len(text), None
+    for i, ch in enumerate(text):
         if quote:
-            quote = None if ch == quote else quote
-            cur += ch
+            mask[i], quote = True, (None if ch == quote else quote)
         elif ch in '"\'':
-            quote, cur = ch, cur + ch
-        elif ch in SEPARATORS and not (ch in '|&' and cur.endswith(('>', '<')) and not cur.endswith(('\\>', '\\<'))):
-            out.append(cur)
+            mask[i], quote = True, ch
+    return mask, quote is not None
+
+
+def _splits(text):
+    """The indexes of the separators segments() splits at: outside quotes by either reading. A backtick holds commands
+    that run, so its text is split like any other."""
+    bash, plain = quoted(text, backticks=False)[0], plain_quoted(text)[0]
+    out, cur = [], ''
+    for i, ch in enumerate(text):
+        if (not bash[i] or not plain[i]) and ch in SEPARATORS \
+                and not (ch in '|&' and cur.endswith(('>', '<')) and not cur.endswith(('\\>', '\\<'))):
+            out.append(i)
             cur = ''
         else:
             cur += ch
-    return [*out, cur]
+    return out
+
+
+def segments(text):
+    """The command split at ; & | and line breaks that sit outside quotes."""
+    out, start = [], 0
+    for i in _splits(text):
+        out.append(text[start:i])
+        start = i + 1
+    return [*out, text[start:]]
 
 
 def feeds_a_pipe(text):
     """For each part segments() gives, whether its output goes into a pipe."""
-    out, quote, prev = [], None, ''
-    for i, ch in enumerate(text):
-        if quote:
-            quote = None if ch == quote else quote
-        elif ch in '"\'':
-            quote = ch
-        elif ch in SEPARATORS and not (ch in '|&' and prev.endswith(('>', '<')) and not prev.endswith(('\\>', '\\<'))):
-            out.append(ch == '|' and text[i + 1:i + 2] != '|' and not prev.endswith('|'))
-            prev = ''
-            continue
-        prev += ch
+    out, start = [], 0
+    for i in _splits(text):
+        out.append(text[i] == '|' and text[i + 1:i + 2] != '|' and not text[start:i].endswith('|'))
+        start = i + 1
     return [*out, False]
 
 
+def _comments(text, mask):
+    return {i for i, ch in enumerate(text) if ch == '#' and not mask[i] and (i == 0 or text[i - 1].isspace() and not mask[i - 1])}
+
+
 def comment_or_open_quote(text):
-    """Whether the text has a comment, a # starting a word outside quotes, or ends inside a quote."""
-    quote, prev = None, '\n'
-    for ch in text:
+    """Whether either reading finds a comment, a # starting a word outside quotes, or an open quote at the end."""
+    (bash, open_bash), (plain, open_plain) = quoted(text), plain_quoted(text)
+    return bool(_comments(text, bash) or _comments(text, plain)) or open_bash or open_plain
+
+
+def uncommented(seg):
+    """The segment up to its comment. A shell starts one only at a # that begins a word outside quotes, so a # inside a
+    word (a review id such as repo#7, or $#) is part of the word; the text is cut only at a # both readings call a
+    comment, so it never loses words either reading keeps."""
+    both = _comments(seg, quoted(seg)[0]) & _comments(seg, escaped_mask(seg))
+    return seg[:min(both)] if both else seg
+
+
+def escaped_mask(text):
+    """plain_quoted() with a backslash outside single quotes taking the next character, as the comment rule always read."""
+    mask, quote, i = [False] * len(text), None, 0
+    while i < len(text):
+        ch = text[i]
+        if ch == '\\' and quote != "'":
+            mask[i:i + 2] = [True] * len(mask[i:i + 2])
+            i += 2
+            continue
         if quote:
-            quote = None if ch == quote else quote
+            mask[i], quote = True, (None if ch == quote else quote)
         elif ch in '"\'':
-            quote = ch
-        elif ch == '#' and prev.isspace():
-            return True
-        prev = ch
-    return quote is not None
+            mask[i], quote = True, ch
+        i += 1
+    return mask
 
 
 def live(cmd):
@@ -76,25 +140,6 @@ WRITE_API = re.compile(r'''open\([^)]*,\s*(?:mode\s*=\s*)?['"](?:[wax]|r\+)|\.op
                        r'createWriteStream|shutil\.(?:copy|move)|os\.(?:open|rename|replace)')
 END = r'''["']?(?=$|[\s;&|)])'''
 TOKEN = r'''["']?[^\s;&|<>"']*'''
-
-
-def uncommented(seg):
-    """The segment up to its comment. A shell starts one only at a # that begins a word outside quotes, so a # inside a
-    word (a review id such as repo#7, or $#) is part of the word."""
-    quote, prev, escaped = None, ' ', False
-    for i, ch in enumerate(seg):
-        if escaped:
-            escaped, ch = False, 'x'
-        elif ch == '\\' and quote != "'":
-            escaped = True
-        elif quote:
-            quote = None if ch == quote else quote
-        elif ch in '"\'':
-            quote = ch
-        elif ch == '#' and prev.isspace():
-            return seg[:i]
-        prev = ch
-    return seg
 
 
 def words(cmd):

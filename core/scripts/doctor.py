@@ -410,6 +410,9 @@ def check(ws, rebuild=False):
     if pinned != common.core_version():
         fails.append(f'core version mismatch: workspace pins {pinned!r}, installed {common.core_version()!r}; on storage: files '
                      'memory writes are refused until they match')
+    for name in common.shared_names(cfg):
+        warns.append(f'repositories share the short name {name}: a review id {name}#<number> cannot tell them apart, so it '
+                     'is refused until a person gives one a distinct name')
     if 'timezone' in cfg and not common.known_zone(cfg['timezone']):
         warns.append(f"timezone: {shown(cfg['timezone'], 60)} in workspace.yaml is not an IANA zone, such as Europe/Paris: a "
                      'person sets it, and the times people read are wrong until then')

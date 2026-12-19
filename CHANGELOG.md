@@ -7,6 +7,8 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Fixed
+- The hooks' command reader follows bash's quoting: a backslash outside single quotes, `$'...'` strings and backticks. A part after `echo \'`, `"a\""`, `$'x\''` or a `#` inside backticks or `$'...'` used to be read as quoted or as a comment, so a later `git push --force` on the same line was not seen as a part. The reader now splits wherever either its old or its new reading finds a separator outside quotes, and cuts a comment only where both do, so it never reads fewer parts than before.
+- `run.py validate` refuses a review id that does not name its repository once two or more are declared, with the words `run.py confirm` uses. A review id naming a short name two declared repositories share is refused, and the doctor warns about the shared name.
 - A ledger a worker writes in its item's folder can no longer take a real run out of the review measure on the copy of the workspace where the run was planned. `run.py plan`, and a `run.py write` batch with an item record, record the run's name in `.trampo/state/proof/runs/` once every check has passed; no worker can write that folder, and an item named like a recorded run gets no worker. A ledger never puts a recorded run in conflict. The record is per machine, like all of `.trampo/state/`: another copy, and a run planned before this version, keep the old rule until the run is planned there.
 - The review measure says when the hand-over record or an agent's state could not be read (`; the hand-over record could not be read, so a folder they name as an item may be counted as a run`). It used to drop that silently, and count a worker's folder as a run.
 

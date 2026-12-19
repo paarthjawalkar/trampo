@@ -1030,6 +1030,9 @@ def write_sheet(run, item):
 
 def validate(run, review):
     import event
+    unnamed = common.review_unnamed(approval.approved_config(run.ws), review)
+    if unnamed:
+        raise Refused(f'{review} does not name its repository: {unnamed}')
     item = next((i for i, r in run.ledger().items() if r.get('review') == review), None)
     if not item:
         raise Refused(f'no item of this run has the review request {shown(review, 60)}')

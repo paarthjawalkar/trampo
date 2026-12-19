@@ -254,13 +254,25 @@ def repository_names(cfg):
     return {repository_name(r) for r in listed(cfg, 'repositories')}
 
 
+def shared_names(cfg):
+    """The short names more than one declared repository has: an id cannot say which of them it means."""
+    names = [repository_name(r) for r in listed(cfg, 'repositories')]
+    return sorted({n for n in names if names.count(n) > 1})
+
+
 def review_unnamed(cfg, ref):
     """UNNAMED_REVIEW when the team declares more than one repository and `ref` is not <repository>#<number> naming one
-    of them exactly, else None. One review number is ambiguous across repositories."""
+    of them exactly, why when the name it gives is one two repositories share, else None. One review number is ambiguous
+    across repositories."""
     if len(listed(cfg, 'repositories')) < 2:
         return None
     found = REVIEW_ID.fullmatch(str(ref))
-    return None if found and found[1] in repository_names(cfg) else UNNAMED_REVIEW
+    if not (found and found[1] in repository_names(cfg)):
+        return UNNAMED_REVIEW
+    if found[1] in shared_names(cfg):
+        return (f'two declared repositories are named {found[1]}, so {found[1]}#<number> could name a review in either: '
+                'a person gives one of them a distinct name in repositories:')
+    return None
 
 
 def same(a, b):
