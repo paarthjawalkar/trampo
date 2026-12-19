@@ -2,6 +2,8 @@
 """What an unattended agent's workers cost and achieve, measured from their own sessions: the session id kept at launch, one
 usage line when a worker ends, a stop only when nothing is left unshared, a stuck call read from the transcript, and the
 weekly review's two coverage measures."""
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -351,8 +353,7 @@ class Stopped(Base):
     def test_a_worker_whose_binding_cannot_be_read_is_not_stopped(self):
         now = time.time()
         first, then = self.end(now)
-        self.tree(first, 2)
-        f = next((common.config_dir() / 'bound').glob('*'))
+        f = self.own(self.tree(first, 2))
         b = json.loads(f.read_text())
         b['pad'] = 'x' * (common.RECORD_CAP + 1)
         f.write_text(json.dumps(b))
@@ -390,25 +391,84 @@ class Stopped(Base):
         self.addCleanup(lambda: f.exists() and f.unlink())
         return f
 
-    def test_a_held_worker_is_stopped_once_the_unreadable_binding_is_removed(self):
+    def test_removing_an_unreadable_binding_leaves_the_worker_held(self):
         now = time.time()
         first, then = self.end(now)
         f = self.unread()
         self.tick(now + then)
         self.tick(now + then + 60)
-        self.assertFalse(self.stopped.exists())
         rows = [b for b in agent.load(self.bot, 'card-agent', 'blockers').values() if not b['cleared']]
         self.assertEqual([b['items'] for b in rows], [first])
         f.unlink()
         self.tick(now + then + 120)
+        self.assertFalse(self.stopped.exists())
+        self.assertEqual(sorted(k for k, b in agent.load(self.bot, 'card-agent', 'blockers').items() if not b['cleared']),
+                         [f'unread:{first}'])
+
+    def test_held_unshared_then_binding_unreadable_then_removed_stays_held(self):
+        now = time.time()
+        first, then = self.end(now)
+        tree = self.tree(first, 2)
+        self.tick(now + then)
+        own = self.own(tree)
+        own.write_bytes(own.read_bytes() + b' ' * (common.RECORD_CAP + 1))
+        self.tick(now + then + 60)
+        own.unlink()
+        self.tick(now + then + 120)
+        self.tick(now + then + 180)
+        self.assertFalse(self.stopped.exists())
+        self.assertEqual(sorted(k for k, b in agent.load(self.bot, 'card-agent', 'blockers').items() if not b['cleared']),
+                         [f'unread:{first}', f'unshared:{first}'])
+
+    def own(self, tree):
+        return next(f for f in common.binding_files()
+                    if (common.read_binding(f) or {}).get('worktree') == str(Path(tree).resolve()))
+
+    def letgo(self, item, status=0):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = agent.main(['--ws', str(self.bot), 'let-go', 'card-agent', item])
+        self.assertEqual(code or 0, status, out.getvalue())
+        return out.getvalue()
+
+    def test_a_person_lets_a_held_worker_go_and_it_is_stopped(self):
+        now = time.time()
+        first, then = self.end(now)
+        tree = self.tree(first, 2)
+        self.tick(now + then)
+        own = self.own(tree)
+        own.unlink()
+        self.tick(now + then + 60)
+        self.assertFalse(self.stopped.exists())
+        self.letgo(first)
         self.assertEqual(self.stopped.read_text().splitlines(), [f'-- {first}'])
         self.assertTrue(all(b['cleared'] for b in agent.load(self.bot, 'card-agent', 'blockers').values()))
+
+    def test_let_go_is_refused_while_the_checkout_reads_and_holds_unshared_commits(self):
+        now = time.time()
+        first, then = self.end(now)
+        self.tree(first, 2)
+        self.tick(now + then)
+        self.assertIn('2 commits', self.letgo(first, status=1))
+        self.assertFalse(self.stopped.exists())
+
+    def test_let_go_is_refused_with_no_hold_and_in_an_agents_session(self):
+        now = time.time()
+        first, then = self.end(now)
+        self.assertIn('no hold', self.letgo(first, status=1))
+        self.tree(first, 2)
+        self.tick(now + then)
+        with unittest.mock.patch.dict(os.environ, {agent.AGENT_ENV: 'card-agent'}):
+            self.assertIn('a person', self.letgo(first, status=2))
+        with unittest.mock.patch.dict(os.environ, {run.WORKER_ENV: first}):
+            self.assertIn('a person', self.letgo(first, status=2))
+        self.assertFalse(self.stopped.exists())
 
     def test_a_held_worker_whose_own_binding_reads_again_is_checked_for_unshared_commits(self):
         now = time.time()
         first, then = self.end(now)
         tree = self.tree(first, 1)
-        own = next(f for f in common.binding_files() if common.read_binding(f) and common.read_binding(f)['item'] == first)
+        own = self.own(tree)
         good = own.read_bytes()
         own.write_bytes(good + b' ' * (common.RECORD_CAP + 1))
         self.addCleanup(lambda: own.exists() and own.unlink())
