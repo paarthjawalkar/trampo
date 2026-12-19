@@ -308,6 +308,43 @@ class RefusedWorktree(Case):
                 self.assertEqual(list((self.common() / 'worktrees').glob('*')), [])
                 self.assertTrue(self.level())
 
+    def test_a_half_written_replay_an_older_sync_recorded_is_cleared(self):
+        for state in ('locked', 'no head', 'zero head'):
+            with self.subTest(state=state):
+                w = self.killed_setup(f'old {state}')
+                gitdir = Path(testenv.sh(w, 'git', 'rev-parse', '--path-format=absolute', '--git-dir').strip())
+                if state == 'locked':
+                    (gitdir / 'locked').write_text('initializing\n')
+                elif state == 'no head':
+                    (gitdir / 'HEAD').unlink()
+                else:
+                    (gitdir / 'HEAD').write_text('0' * 40 + '\n')
+                code, text = self.sync()
+                self.assertEqual(code, 0, text)
+                self.assertFalse(w.exists())
+                self.assertTrue(self.level())
+
+    def test_a_sync_arriving_while_another_takes_the_lock_never_holds_it_too(self):
+        real, second = os.getpid, []
+
+        def getpid():
+            if not second:
+                second.append(None)
+                try:
+                    sync.Sync(self.ws).take_lock()
+                    second[0] = 'held'
+                except sync.Stop:
+                    second[0] = 'refused'
+            return real()
+        first = sync.Sync(self.ws)
+        with unittest.mock.patch.object(sync.os, 'getpid', getpid):
+            try:
+                first.take_lock()
+                held = 'held'
+            except sync.Stop:
+                held = 'refused'
+        self.assertEqual(sorted([held, second[0]]), ['held', 'refused'])
+
     def test_worktrees_that_are_no_replay_leftover_are_kept(self):
         waiting = self.killed_setup('waiting')
         (waiting / 'notes.md').write_text('resolved by hand\n')

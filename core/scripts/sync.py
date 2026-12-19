@@ -86,20 +86,24 @@ class Sync:
             time.sleep(2)
         raise Stop(1, 'fetch from origin failed 5 times')
 
+    # The lock appears with its owner's pid already in it: a lock folder seen without one is from a sync killed before
+    # this change wrote it so, and a live sync's lock is never taken for a stale one.
     def take_lock(self):
         for _ in range(2):
+            fresh = Path(tempfile.mkdtemp(prefix=f'{NAME}.lock.', dir=self.common_dir))
+            (fresh / 'pid').write_text(str(os.getpid()))
             try:
-                self.lock.mkdir()
-                (self.lock / 'pid').write_text(str(os.getpid()))
+                os.rename(fresh, self.lock)
                 return
-            except FileExistsError:
-                try:
-                    owner = int((self.lock / 'pid').read_text().strip())
-                    os.kill(owner, 0)
-                except (OSError, ValueError):
-                    shutil.rmtree(self.lock, ignore_errors=True)
-                    continue
-                raise Stop(3, f'another sync is running (pid {owner}); nothing changed')
+            except OSError:
+                shutil.rmtree(fresh, ignore_errors=True)
+            try:
+                owner = int((self.lock / 'pid').read_text().strip())
+                os.kill(owner, 0)
+            except (OSError, ValueError):
+                shutil.rmtree(self.lock, ignore_errors=True)
+                continue
+            raise Stop(3, f'another sync is running (pid {owner}); nothing changed')
         raise Stop(3, 'another sync took the lock; nothing changed')
 
     def read_state(self):
@@ -388,9 +392,9 @@ class Sync:
         code, said = run(folder, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching')
         return not code and not said.strip()
 
-    # A sync killed while it set up its replay wrote no record, and git may have left its worktree locked or half
-    # written. Under the lock no other sync of this repository is setting one up, so every replay folder of ours that
-    # no record names is such a leftover.
+    # A sync killed while it set up its replay wrote no record, or, before this version, a record naming a worktree git
+    # cannot read, and git may have left it locked or half written. Under the lock no other sync of this repository is
+    # setting one up, so every such replay folder of ours is a leftover.
     def clear_leftovers(self):
         tmp = Path(os.path.realpath(tempfile.gettempdir()))
         waiting = os.path.realpath(self.w) if self.w else None
@@ -399,10 +403,16 @@ class Sync:
                 folder = Path(os.path.realpath(entry / (entry / 'gitdir').read_text(encoding='utf-8').strip())).parent
             except OSError:
                 continue
-            if folder.parent != tmp or not folder.name.startswith(f'{NAME}.') or str(folder) == waiting:
+            if folder.parent != tmp or not folder.name.startswith(f'{NAME}.'):
+                continue
+            recorded = str(folder) == waiting
+            if recorded and not (entry / 'locked').exists() and ok(folder, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'):
                 continue
             (entry / 'locked').unlink(missing_ok=True)
             shutil.rmtree(folder, ignore_errors=True)
+            if recorded:
+                self.state.unlink(missing_ok=True)
+                self.w = None
             say(f'cleared the worktree of a replay setup that was killed: {folder}')
         run(self.ws, 'worktree', 'prune')
 
