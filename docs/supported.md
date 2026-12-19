@@ -12,8 +12,8 @@ way to test it.
 | Runtime | Claude Code and Pi | each runtime's own tests (`test_pi_runtime` and the Claude Code hook wiring tests) |
 | Storage | `git` and `files` | both in the suite |
 
-**Not supported:** Windows, git before 2.31 and Python before 3.12. Code that already handles one of them stays, but
-nothing is added or reviewed for them.
+**Not supported:** Windows, git before 2.31 and Python before 3.12. Code that already handles one of them stays;
+nothing is added for them, and only its security is reviewed.
 
 A review judges a change against this page: an edge case that cannot happen on a supported setup is a note for an
 issue, not a finding to fix in that change. The page narrows portability and edge-case findings only. A security
