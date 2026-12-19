@@ -118,7 +118,9 @@ Where the team's code is reviewed and built.
 and prints it that way in `review`. `<repository>` is a declared repository's short name, exactly as written: the last
 part of its folder or address, without `.git`; `<number>` is digits. The team's `publish` program is given that
 name after the item and the commit, and an id it prints without one is not recorded. The adapter chooses how it maps
-the name to the host. With one repository a bare id is fine.
+the name to the host. With one repository a bare id is fine. Two repositories with the same short name cannot be
+told apart by an id: an id naming that short name is refused, and the doctor warns, until a person gives one a
+distinct name.
 
 | Call | Does | Prints |
 | --- | --- | --- |
