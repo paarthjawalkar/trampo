@@ -7,7 +7,7 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 ## [Unreleased]
 
 ### Added
-- `comment_flags.py DIFF --worktree DIR` flags the comments a change adds to in Python files against `std-01`: over 2 added lines, a number with a unit (s, ms, MiB, GiB, %), or a docstring that names 3 or more of its module's constants. It reads each file whole at the head with Python's tokenizer, so a `#` line inside a string is never a comment. Other languages, a file it cannot parse or read as a plain file in the worktree, and a diff it cannot read give no flag. The review worker runs it and confirms or dismisses each flag as a MINOR finding; a flag never blocks. (new)
+- `comment_flags.py DIFF --worktree DIR` flags the comments a change adds to in Python files against `std-01`: over 2 added lines of a comment that is not a docstring, a number with a unit (s, ms, MiB, GiB, %), or a docstring that names 3 or more of its module's constants. It reads each file whole at the head with Python's tokenizer, so a `#` line inside a string is never a comment. Other languages, a file it cannot parse or read as a plain file in the worktree, and a diff it cannot read give no flag. The review worker runs it and confirms or dismisses each flag as a MINOR finding; a flag never blocks. (new)
 
 ### Fixed
 - The review measure says when the hand-over record or an agent's state could not be read (`; the hand-over record could not be read, so a folder they name as an item may be counted as a run`). It used to drop that silently, and count a worker's folder as a run.

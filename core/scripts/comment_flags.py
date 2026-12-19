@@ -4,13 +4,15 @@
   comment_flags.py DIFF --worktree DIR
 
 Prints one line per flag, each a MINOR finding of class std-01, and always exits 0: a flag never blocks. A comment the
-diff adds to is flagged when its added lines run over 2 (`long`), hold a number with a unit, s, ms, MiB, GiB or % (`unit`),
-or are a docstring that names 3 or more of its module's constants (`constants`). A hunk can start inside a string, so the
-diff alone cannot tell a comment from a string's body: each file is read whole at the head, from the worktree, and
-Python's own tokenizer and parser say which lines are comments and docstrings. Only Python is read. A comment after code
-on its line, another language, a file the worktree does not hold as a plain file, a file Python cannot parse, and a diff
-it cannot read give no flag. The diff and the files are someone else's text: they are read, never run, and a path with
-any character beyond letters, digits and `./@+-_` is printed in quotes, as the comment always is.
+diff adds to is flagged when its added lines run over 2 (`long`; a docstring is never `long`), hold a number with a
+unit, s, ms, MiB, GiB or % (`unit`), or are a docstring that names 3 or more of its module's constants (`constants`). A
+hunk can start inside a string, so the diff alone cannot tell a comment from a string's body: each file is read whole at
+the head, from the worktree, and Python's own tokenizer and parser say which lines are comments and docstrings. Only
+Python is read. A comment after code on its line, another language, a file the worktree does not hold as a plain file, a
+file Python cannot parse or that holds a carriage return alone (Python and git count its lines apart), and a diff it
+cannot read give no flag. Lines are counted by newline alone, as git counts them. The diff and the files are someone
+else's text: they are read, never run, and a path with any character beyond letters, digits and `./@+-_` is printed in
+quotes, as the comment always is.
 """
 import argparse
 import ast
@@ -33,14 +35,15 @@ HUNK = re.compile(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@')
 PREFIX = re.compile(r'^[a-z]/')
 PLAIN_PATH = re.compile(r'[\w./@+-]+')
 UNIT = re.compile(r'(?<![\w.])\d+(?:\.\d+)?\s?(?:ms|s|MiB|GiB|%)(?![\w%])')
+LONE_CR = re.compile(r'\r(?!\n)')
 CONSTANT = re.compile(r'[A-Z][A-Z0-9_]+')
 SAYS = {'long': 'an added comment of {n} lines', 'unit': 'an added comment holds a measure ({m})',
         'constants': 'a docstring names {n} constants of its module ({m})'}
 
 
 def added_lines(diff):
-    """{path: {line at head}} of the lines the diff adds. A header is read only where a file's headers stand, so an added
-    line that starts with `++ ` stays an added line."""
+    """{path: {line at head}} of the lines the diff adds. A header is read only where a file's headers stand, so an
+    added line that starts with `++ ` stays an added line."""
     out, path, at, left, before = {}, None, 0, 0, ''
     for line in diff.split('\n'):
         line = line.removesuffix('\r')
@@ -60,8 +63,8 @@ def added_lines(diff):
 
 
 def head_text(tree, path):
-    """The file's text at the head, or None for a path that climbs out, passes through a link, is not a plain file, is over
-    FILE_MAX or is not UTF-8."""
+    """The file's text at the head, or None for a path that climbs out, passes through a link, is not a plain file, is
+    over FILE_MAX or is not UTF-8."""
     parts = PurePosixPath(path).parts
     if not parts or parts[0] == '/' or '..' in parts:
         return None
@@ -84,10 +87,12 @@ def head_text(tree, path):
 def python_comments(text):
     """([([line], is a docstring)] of each run of whole-line comments and each docstring, {module constant}), or None when
     Python cannot read the text."""
+    if LONE_CR.search(text):
+        return None
     try:
         tree = ast.parse(text)
-        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
-    except (SyntaxError, ValueError, tokenize.TokenError):
+        tokens = list(tokenize.generate_tokens(io.StringIO(text, newline='').readline))
+    except (SyntaxError, ValueError, tokenize.TokenError, MemoryError, RecursionError):
         return None
     alone = sorted(t.start[0] for t in tokens if t.type == tokenize.COMMENT and not t.line[:t.start[1]].strip()
                    and not (t.start[0] == 1 and t.string.startswith('#!')))
@@ -116,18 +121,18 @@ def flags(diff, tree):
     for path, added in sorted(added_lines(diff).items()):
         if Path(path).suffix.lower() != '.py':
             continue
-        text = head_text(tree, path)
+        text = head_text(os.path.realpath(tree), path)
         read = python_comments(text) if text is not None else None
         if read is None:
             continue
-        lines, (runs, constants) = text.splitlines(), read
+        lines, (runs, constants) = [l.removesuffix('\r') for l in text.split('\n')], read
         for run, doc in sorted(runs, key=lambda r: r[0][0]):
             mine = [n for n in run if n in added and n <= len(lines)]
             if not mine:
                 continue
             body = '\n'.join(lines[n - 1] for n in mine)
             quoted = next((lines[n - 1].strip() for n in mine if lines[n - 1].strip().strip('"\'rRuUbBfF')), '')
-            if len(mine) > LONG:
+            if len(mine) > LONG and not doc:
                 out.append(Flag(path, mine[0], 'long', SAYS['long'].format(n=len(mine)) + f': {quoted}'))
             if m := UNIT.search(body):
                 out.append(Flag(path, mine[0], 'unit', SAYS['unit'].format(m=m[0]) + f': {quoted}'))

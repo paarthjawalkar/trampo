@@ -48,10 +48,9 @@ class Flags(unittest.TestCase):
     def test_a_comment_after_code_is_never_read(self):
         self.assertEqual(self.rules('app.py', 'a = 1  # one\nb = 2  # takes 7 s\nc = 3  # three\n'), [])
 
-    def test_a_docstring_counts_its_lines_and_the_shebang_is_no_comment(self):
-        self.assertEqual(self.rules('app.py', '#!/usr/bin/env python3\n"""One.\n\nTwo.\n"""\n'), [('app.py', 2, 'long')])
-        self.assertEqual(self.rules('b.py', 'def f():\n    """One.\n    Two.\n    Three."""\n    return 1\n'),
-                         [('b.py', 2, 'long')])
+    def test_a_module_docstring_below_the_shebang_is_read_and_the_shebang_is_no_comment(self):
+        self.assertEqual(self.rules('app.py', '#!/usr/bin/env python3\n"""Waits 7 s.\n"""\n'), [('app.py', 2, 'unit')])
+        self.assertEqual(self.rules('b.py', '#!/usr/bin/env python3\n# a\nx = 1\n'), [])
 
     def test_comment_lines_inside_a_string_are_not_comments(self):
         self.assertEqual(self.rules('app.py', 'FIXTURE = """\n# a\n# b\n# took 7 s\n"""\n'), [])
@@ -108,6 +107,31 @@ class Flags(unittest.TestCase):
                 '--- a/../outside.py\n+++ b/../outside.py\n@@ -0,0 +1,3 @@\n+# a\n+# b\n+# c\n')
         self.assertEqual(comment_flags.flags(text, str(self.tree)), [])
 
+
+    def test_a_line_break_python_splits_on_but_git_does_not_moves_no_flag(self):
+        self.assertEqual(self.rules('app.py', 'X = "a\u2028b"\nWAIT = "7 s"\n# note\n'), [])
+        self.assertEqual(self.rules('b.py', 'x = 1\n\x0c\n# takes 7 s\n'), [('b.py', 3, 'unit')])
+
+    def test_a_lone_carriage_return_gives_no_flag_for_that_file(self):
+        self.assertEqual(self.rules('app.py', 'def f():\r    """a\n    b"""\n    w = "7 s"\n# took 7 s\n'), [])
+
+    def test_source_too_deep_to_parse_gives_no_flag_and_the_other_files_keep_theirs(self):
+        self.change('deep.py', '', 'x = ' + '-' * 20000 + '1\n# took 7 s\n')
+        f = self.tree / 'ok.py'
+        f.write_text('# took 7 s\n')
+        testenv.sh(self.tree, 'git', 'add', '-N', 'ok.py')
+        text = testenv.sh(self.tree, 'git', 'diff', '--src-prefix=a/', '--dst-prefix=b/')
+        self.assertEqual([(f.path, f.rule) for f in comment_flags.flags(text, str(self.tree))], [('ok.py', 'unit')])
+
+    def test_a_docstring_is_not_long_but_its_measures_and_constants_count(self):
+        self.assertEqual(self.rules('app.py', 'def f():\n    """One.\n\n    Two.\n    Three.\n    """\n'), [])
+        self.assertEqual(self.rules('b.py', 'def f():\n    """One.\n\n    Reads in 7 s.\n    """\n'), [('b.py', 2, 'unit')])
+
+    def test_a_worktree_given_through_a_link_is_read(self):
+        link = Path(self.tmp.name) / 'link'
+        link.symlink_to(self.tree)
+        text = self.change('app.py', '', '# a\n# b\n# c\n')
+        self.assertEqual([f.rule for f in comment_flags.flags(text, str(link))], ['long'])
 
 class Output(unittest.TestCase):
     def test_the_comment_and_an_odd_path_are_quoted_as_data_on_one_line(self):
