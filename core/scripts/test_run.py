@@ -1570,9 +1570,35 @@ class GitFolders(Caches):
         self.ready()
         self.go()
         deny = json.loads((self.ws / 'sessions/export/workers/W-1.settings.json').read_text())['sandbox']['filesystem']['denyWrite']
-        for f in (str(self.tree.resolve() / '.git'), f'{mine}/commondir', f'{mine}/gitdir'):
+        for f in (str(self.tree.resolve() / '.git'), f'{mine}/commondir', f'{mine}/gitdir', f'{mine}/config.worktree'):
             self.assertIn(f, deny)
             self.assertIn('outside what its sandbox', self.write_as_worker(Path(f)), f)
+
+
+    def test_a_worktree_bound_to_one_item_is_not_dispatched_for_another(self):
+        self.ready()
+        self.go()
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, self.tree, 'W-3')
+        self.assertIn('already bound to W-1', str(said.exception))
+
+    def test_a_binding_from_before_git_folders_were_recorded_still_holds_its_git_folder(self):
+        self.ready()
+        self.go()
+        self.forget_git(self.code)
+        apart = Path(self.tmp.name) / 'code-apart'
+        testenv.sh(self.code, 'git', 'worktree', 'add', '-q', '-b', 'apart', str(apart))
+        with self.assertRaises(run.Refused) as said:
+            run.work_area(self.ws, apart, 'W-3')
+        self.assertIn('shares the git folder', str(said.exception))
+
+    def test_an_item_dispatched_again_is_not_held_by_its_own_earlier_binding(self):
+        lone = self.clone()
+        self.ready()
+        self.cmd('dispatch', 'W-3', '--brief', self.brief(BRIEF), '--worktree', str(lone), run_name='export')
+        added = Path(self.tmp.name) / 'lone-again'
+        testenv.sh(lone, 'git', 'worktree', 'add', '-q', '-b', 'again', str(added))
+        self.assertEqual(run.work_area(self.ws, added, 'W-3'), added.resolve())
 
 
 if __name__ == '__main__':

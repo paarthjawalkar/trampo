@@ -621,7 +621,7 @@ def sandbox(ws, item, tree, hosts=(), git=None):
     if gitdir and gitdir == shared:
         git_deny = [f'{shared}/worktrees']
     else:
-        git_deny = [str(tree / '.git'), f'{gitdir}/commondir', f'{gitdir}/gitdir'] if gitdir else []
+        git_deny = [str(tree / '.git'), *(f'{gitdir}/{f}' for f in ('commondir', 'gitdir', 'config.worktree'))] if gitdir else []
     # A worker opens its own session and files under it: the ledger and the sitting's state, never the records a yes is read
     # from, and never the runbooks every later session reads (its close-out stages facts in its session for promotion)
     state = common.state_dir(ws)
@@ -700,9 +700,9 @@ def dispatcher():
     return me if re.fullmatch(r'/[\w./-]+', me) else None
 
 
-def work_area(ws, worktree):
-    """The folder a worker may be bound to: the top of a git worktree of a repository the team declared. A binding makes
-    a folder count as the workspace's for the gate, so a broad folder is never one."""
+def work_area(ws, worktree, item=None):
+    """The folder a worker on the item may be bound to: the top of a git worktree of a repository the team declared. A
+    binding makes a folder count as the workspace's for the gate, so a broad folder is never one."""
     tree, ws, home = Path(os.path.realpath(worktree)), Path(os.path.realpath(ws)), Path(os.path.realpath(Path.home()))
     if tree == Path(tree.anchor):
         raise Refused('the file system root is never a work area')
@@ -727,19 +727,29 @@ def work_area(ws, worktree):
     if not git:
         raise Refused(f'the git folder {tree}/.git names does not point back at {tree}: make the worktree again (git worktree add)')
     for b in common.bindings():
+        # the item's own earlier binding is the one dispatch replaces
+        if item and b.get('item') == item and os.path.realpath(str(b.get('workspace'))) == str(ws):
+            continue
         other = Path(os.path.realpath(str(b.get('worktree'))))
-        theirs = b.get('git') if isinstance(b.get('git'), list) and len(b.get('git')) == 2 else None
-        if other == tree or not other.is_dir():
+        held = f'Once that worker is done, a person removes its binding from {common.config_dir() / "bound"}'
+        if other == tree:
+            raise Refused(f'{tree} is already bound to {b.get("item")}: each item has a worktree of its own. {held}')
+        if not other.is_dir():
             continue
         ok, top = common.git(other, 'rev-parse', '--path-format=absolute', '--show-toplevel')
         if not ok or Path(os.path.realpath(top)) != other:
             continue
-        held = f'Once that worker is done, a person removes its binding from {common.config_dir() / "bound"}'
         if other in tree.parents or tree in other.parents:
             raise Refused(f'{tree} sits inside or holds {other}, another worker\'s worktree: a worktree is a folder of its own. {held}')
+        theirs = b.get('git') if isinstance(b.get('git'), list) and len(b.get('git')) == 2 else None
+        if not theirs:
+            # a binding from before git folders were recorded: its worker's sandbox opened what git names for it now
+            ok1, gd = common.git(other, 'rev-parse', '--path-format=absolute', '--git-dir')
+            ok2, sh = common.git(other, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+            theirs = [os.path.realpath(gd), os.path.realpath(sh)] if ok1 and ok2 else None
         if theirs and theirs[1] == git[1] and (theirs[0] == theirs[1] or git[0] == git[1]):
-            raise Refused(f'{tree} shares the git folder {git[1]} with {other}, another worker\'s clone: each worker has a '
-                          f'clone of its own, or a linked worktree of a checkout no worker holds. {held}')
+            raise Refused(f'{tree} shares the git folder {git[1]} with {other}, another worker\'s clone or checkout: each worker '
+                          f'has a clone of its own, or a linked worktree of a checkout no worker holds. {held}')
     shared = common.git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')[1]
     repo = Path(os.path.realpath(shared))
     folder = repo.parent if repo.name == '.git' else repo
@@ -803,7 +813,7 @@ def dispatch(run, item, brief, worktree):
     if loose:
         raise Refused(f'the brief still says "{loose.group(0)}": a worker cannot ask, so every open point is settled in the '
                       'readiness record before it starts')
-    tree = work_area(run.ws, worktree)
+    tree = work_area(run.ws, worktree, item)
     unproven = credentials_unproven(run.ws)
     if unproven:
         raise Refused('; '.join(unproven))
