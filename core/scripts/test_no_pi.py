@@ -4,6 +4,7 @@ folder or variable is read as the place a person's yes comes from."""
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ import testenv  # noqa: E402,F401
 import approval  # noqa: E402
 import hooks  # noqa: E402
 import runtime  # noqa: E402
+from test_approval import Case  # noqa: E402
 
 ROOT = HERE.parent.parent
 # history keeps its words: the changelog and the decisions log say what was and why it went
@@ -80,6 +82,39 @@ class NoPiTranscript(unittest.TestCase):
         f = Path(self.tmp.name) / 'x.jsonl'
         with mock.patch.dict(os.environ, {'PI_SESSION_FILE': str(f)}):
             self.assertEqual(hooks.given_transcripts({}), [])
+
+
+class SkillFoldersAgree(unittest.TestCase):
+    def test_the_skill_path_pattern_names_exactly_the_skill_folders(self):
+        named = set(re.search(r'\(\?:([^)]*)\)/skills/', hooks.SKILL_PATH.pattern).group(1).split('|'))
+        self.assertEqual({'.' + n + '/skills' for n in named}, set(approval.SKILL_DIRS))
+
+    def test_every_path_the_skill_pattern_matches_has_a_control_label(self):
+        for d in approval.SKILL_DIRS:
+            path = f'{d}/aaa/f'
+            self.assertTrue(hooks.SKILL_PATH.fullmatch(path), path)
+            self.assertIsNotNone(approval.control_label(path), path)
+
+
+class GateStillRefuses(Case):
+    """Run through the real gate entry: a step that raises is swallowed there, so only the exit status shows a skip."""
+
+    def entry(self, cmd):
+        data = {'session_id': 'c1', 'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': cmd},
+                'cwd': str(self.ws), 'transcript_path': testenv.sitting(self.ws, 'c1')}
+        return subprocess.run([sys.executable, '-B', str(HERE / 'hooks.py'), 'gate'], input=json.dumps(data), text=True,
+                              capture_output=True, cwd=self.ws, timeout=60)
+
+    def test_a_stray_skill_folder_beside_a_control_write_is_still_refused(self):
+        for stray in ('.pi/skills/aaa/f', '.other/skills/aaa/f'):
+            for cmd in (f'echo x > {stray}; echo y > slots/evil', f'echo x > {stray}; echo y > workspace.yaml',
+                        f'echo x > {stray}; echo y > agents/a.yaml', f'echo x > {stray}; ./deliver.sh sessions/r.txt'):
+                r = self.entry(cmd)
+                self.assertEqual(r.returncode, 2, (cmd, r.stdout, r.stderr))
+
+    def test_written_controls_never_holds_an_empty_label(self):
+        labels, _ = hooks.written_controls(self.ws, 'echo x > .pi/skills/aaa/f; echo y > slots/evil')
+        self.assertNotIn(None, labels)
 
 
 class NoPiRuntime(unittest.TestCase):

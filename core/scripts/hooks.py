@@ -306,7 +306,7 @@ def control_patterns(ws):
 
 
 # the machine's file system does not tell Skills from skills, so no pattern here does either
-SKILL_PATH = re.compile(r'(?i)(?<![\w.-])\.(?:claude|pi|agents)/skills/[^\s;&|<>"\']*')
+SKILL_PATH = re.compile(r'(?i)(?<![\w.-])\.(?:claude|agents)/skills/[^\s;&|<>"\']*')
 
 
 def written_controls(ws, cmd):
@@ -319,7 +319,9 @@ def written_controls(ws, cmd):
             continue
         if '..' in path.split('/'):
             return labels, f'{shown(path, 80)} reaches a skill through "..": name the skill\'s own path'
-        labels.add(approval.control_label(path))
+        label = approval.control_label(path)
+        if label:
+            labels.add(label)
     if len(labels) > 1:
         return labels, (f'this command changes more than one control file ({", ".join(sorted(labels))}). Each changes on its '
                         'own yes: one command for each')
