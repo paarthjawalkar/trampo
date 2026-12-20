@@ -973,6 +973,10 @@ GREP_QUIET = set('cqlL')
 # rg reads -L as follow links, not as grep's files-without-match
 RG_QUIET = set('cql')
 EXPANDS = re.compile(r'[$*?\[{`~\\(]|^=')
+JQ_FLAGS = 'nrjascCMSeRh'
+JQ_FLAGS_LONG = {'--null-input', '--raw-input', '--slurp', '--compact-output', '--tab', '--color-output',
+                 '--monochrome-output', '--ascii-output', '--unbuffered', '--sort-keys', '--raw-output',
+                 '--join-output', '--raw-output0', '--exit-status', '--seq', '--stream', '--stream-errors'}
 GREP_QUIET_LONG = {'--count', '--quiet', '--silent', '--files-with-matches', '--files-without-match'}
 SUBSTITUTION = re.compile(r'\$\(([^()]*)\)|`([^`]*)`|<\(([^()]*)\)')
 SECRET_EXAMPLES = ('.env', '.env.local')
@@ -1073,6 +1077,10 @@ def named_key(toks):
         args = [a for a in toks[1:] if not a.startswith('-')]
         if {'-f', '--from-file'} & set(toks) or not args or not KEY_PATH.fullmatch(args[0]):
             return False
+        # an option before the filter that takes a value would make that value look like the filter
+        before = toks[1:toks.index(args[0])]
+        if not all(t in JQ_FLAGS_LONG or re.fullmatch(r'-[%s]+' % JQ_FLAGS, t) for t in before):
+            return False
         return not any(k in ('env', 'headers') or secret_word(k) for k in re.findall(r'\.([A-Za-z_]\w*)', args[0]))
     if prog not in GREPS:
         return False
@@ -1083,6 +1091,22 @@ def named_key(toks):
     return not secret_word(m.group(1))
 
 
+def recurses_dirs(toks):
+    """Whether a grep call reads folders recursively through -d recurse or --directories=recurse."""
+    for i, t in enumerate(toks[1:], 1):
+        nxt = toks[i + 1] if i + 1 < len(toks) else ''
+        if t == '--directories=recurse' or t == '--directories' and nxt == 'recurse':
+            return True
+        m = re.fullmatch(r'-([A-Za-z]*)', t)
+        if m:
+            cluster = m.group(1)
+            valued = next((n for n, c in enumerate(cluster) if c in GREP_VALUED), None)
+            if valued is not None and cluster[valued] == 'd':
+                if (cluster[valued + 1:] or nxt) == 'recurse':
+                    return True
+    return False
+
+
 def search_reaches_secret(toks, cwd):
     """Whether a grep or rg call searches a secret file its text does not name: through a link it names, or in a folder
     a recursive search walks."""
@@ -1090,9 +1114,11 @@ def search_reaches_secret(toks, cwd):
     if prog not in GREPS:
         return False
     opts, args = grep_options(toks)
-    walks = prog == 'rg' or bool({'r', '--recursive'} & opts)
-    # rg skips hidden files in a walk unless told otherwise
-    hidden = prog != 'rg' or bool({'--hidden', '.'} & opts) or any(re.fullmatch(r'-\w*u\w*u\w*', t) for t in toks)
+    follows = prog != 'rg' and bool({'R', '--dereference-recursive'} & opts)
+    walks = prog == 'rg' or follows or bool({'r', '--recursive'} & opts) or recurses_dirs(toks)
+    # rg skips hidden files in a walk unless -u is given twice or --hidden
+    unrestricted = sum(t.count('u') for t in toks if re.fullmatch(r'-[A-Za-z.]+', t)) + toks.count('--unrestricted')
+    hidden = prog != 'rg' or bool({'--hidden', '.'} & opts) or unrestricted >= 2
     paths = args if {'e', 'f', '--regexp', '--file'} & opts else args[1:]
     for raw in paths or (['.'] if walks else []):
         path = normal_path(raw, cwd)
@@ -1103,7 +1129,8 @@ def search_reaches_secret(toks, cwd):
         if secret_path(real):
             return True
         if walks and os.path.isdir(real):
-            found = secrets_under(real)
+            # past the limit the shell search cannot tell, so it is let through on what the walk saw
+            found = secrets_under(real, follows, assume_past_limit=False)
             if any(hidden or not any(part.startswith('.') for part in f.split(os.sep)) for f in found):
                 return True
     return False
@@ -1170,16 +1197,16 @@ def glob_takes(glob, rel):
     return (not keep or any(hit(p) for p in keep)) and not any(hit(p[1:]) for p in pats if p.startswith('!'))
 
 
-def secrets_under(top):
+def secrets_under(top, follow=False, assume_past_limit=True):
     """The secret files a search of top would read, relative to it. ponytail: a bounded walk; a tree past WALK_LIMIT
-    folders is judged by the files seen so far and the representative names."""
+    folders is judged by the files seen so far, and by the representative names when assume_past_limit."""
     found, seen = [], 0
-    for here, dirs, files in os.walk(top):
+    for here, dirs, files in os.walk(top, followlinks=follow):
         dirs[:] = [d for d in dirs if d not in ('.git', 'node_modules')]
         found += [os.path.relpath(os.path.join(here, f), top) for f in files if secret_path(os.path.join(here, f))]
         seen += 1
         if seen > WALK_LIMIT:
-            found += list(SECRET_EXAMPLES)
+            found += list(SECRET_EXAMPLES) if assume_past_limit else []
             break
     return found
 

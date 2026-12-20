@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -173,6 +174,9 @@ SEVERAL_PASSED = (
 
 # an indexed jq key path reads one named key, as a plain key path does (issue #92)
 INDEXED_KEY_NOT_READ = (
+    "jq -r '.a[0]' w1.settings.json",
+    "jq -rc .a.b w1.settings.json",
+    "jq --raw-output .a w1.settings.json",
     "jq '.sandbox.filesystem.allowWrite[-1]' w1.settings.json",
     "jq '.sandbox.filesystem.allowWrite[0]' w1.settings.json",
     "jq '.a[0][1]' w1.settings.json",
@@ -180,6 +184,20 @@ INDEXED_KEY_NOT_READ = (
 )
 # still refused: a secret key, or a filter that is not a key path
 INDEXED_KEY_READ = (
+    "jq -L .a[0] . w1.settings.json",
+    "jq --arg .a[0] v . w1.settings.json",
+    "jq -L .a[0] '$__loc__' .env",
+    "jq -L .a . w1.settings.json",
+    "jq --arg .a v . w1.settings.json",
+    "jq -L .a '$__loc__' .env",
+    "jq -rL .a . w1.settings.json",
+    "jq --argjson .a 1 . w1.settings.json",
+    "jq --rawfile .a x . w1.settings.json",
+    "jq --slurpfile .a x . w1.settings.json",
+    "jq --indent .a . w1.settings.json",
+    "jq --args .a . w1.settings.json",
+    "jq --jsonargs .a . w1.settings.json",
+    "jq --someday .a . w1.settings.json",
     "jq '.apiKeys[0]' w1.settings.json",
     "jq '.env[0]' w1.settings.json",
     "jq '.headers[0]' w1.settings.json",
@@ -192,6 +210,18 @@ INDEXED_KEY_READ = (
 )
 # a grep or rg that reads a secret file its text does not name, or that rg -L made look quiet
 SEARCH_REACHES_SECRET = (
+    "grep -R PORT .",
+    "grep --dereference-recursive PORT .",
+    "grep -d recurse PORT .",
+    "grep -drecurse PORT .",
+    "grep -n -d recurse PORT",
+    "grep --directories=recurse PORT .",
+    "grep --directories recurse PORT .",
+    "grep -R PORT ldir",
+    "rg -u -u PORT cfg",
+    "rg -u -n -u PORT cfg",
+    "rg --unrestricted --unrestricted PORT cfg",
+    "rg -u --unrestricted PORT cfg",
     "rg -L PORT .env",
     "rg -L '.env' docs",
     "grep -n e e",
@@ -207,6 +237,11 @@ SEARCH_REACHES_SECRET = (
 )
 # searches that reach no secret file and name none: let through, as on main
 SEARCH_REACHES_NONE = (
+    "grep -r PORT ldir",
+    "grep -d skip PORT docs",
+    "rg -u PORT cfg",
+    "rg --unrestricted PORT cfg",
+    "grep -rn PORT \"$PWD\"",
     "grep -n PORT docs/a.md",
     "grep -rn PORT docs",
     "rg PORT docs",
@@ -289,6 +324,16 @@ class SecretRead(unittest.TestCase):
             with self.subTest(given):
                 self.assertIsNone(self.call(tool, given))
 
+    def test_a_recursive_search_past_the_walk_limit_is_judged_by_what_the_walk_saw(self):
+        for n in range(4):
+            (self.ws / 'docs' / f'd{n}').mkdir(parents=True)
+            (self.ws / 'seen' / f'd{n}').mkdir(parents=True)
+        (self.ws / 'seen' / '.env').write_text('K=1\n')
+        with mock.patch.object(hooks, 'WALK_LIMIT', 2):
+            self.assertIsNone(self.call('Bash', {'command': 'grep -rn PORT docs'}))
+            self.assertTrue(self.call('Bash', {'command': 'grep -rn PORT seen'}))
+            self.assertTrue(self.call('Grep', {'pattern': 'PORT', 'path': 'WS/docs', 'output_mode': 'content'}))
+
     def test_an_indexed_jq_key_is_read_like_a_plain_one(self):
         for cmd in INDEXED_KEY_NOT_READ:
             with self.subTest(cmd):
@@ -306,6 +351,8 @@ class SecretRead(unittest.TestCase):
         (self.ws / 'notes').symlink_to(self.ws / '.env')
         (self.ws / 'cfglink').symlink_to(self.ws / 'cfg')
         (self.ws / 'e').symlink_to(self.ws / '.env')
+        (self.ws / 'ldir').mkdir()
+        (self.ws / 'ldir' / 'sub').symlink_to(self.ws / 'cfg')
         for cmd in SEARCH_REACHES_SECRET:
             with self.subTest(cmd):
                 self.assertTrue(self.call('Bash', {'command': cmd}))
