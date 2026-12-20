@@ -137,7 +137,19 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 - The `secret-read` check (block in the seed) refuses a shell command, file read or search whose text would print a
   `.env` file (all but `.env.example` and `.env.sample`), a runtime or user settings file, a worker's settings file, a
   bare environment dump (`env`, `printenv`, `set`, `export -p`) or a variable whose name says it holds a secret. The
-  way around is one named non-secret key, or the output piped through `core/scripts/mask.py`. A Grep glob is refused
+  way around is one named non-secret key, or the output piped through `core/scripts/mask.py`. A jq key path may
+  carry integer indexes (`.a.b[0]`, `.a[-1]`), and every named key in it is still checked; a jq option that takes a
+  value before the filter (`-L`, `--arg`, `--indent`, an unknown long option) sends the call to the whole-text check.
+  A shell grep or rg is also refused when it reaches a secret file its text does not name: through a link it names,
+  or in a folder a recursive search walks. The walk starts for grep spelled `-r`, `-R`, `--recursive`,
+  `--dereference-recursive`, `-d recurse`, `-drecurse` or `--directories=recurse` (and `--directories recurse`), and
+  follows links for `-R` and `--dereference-recursive`; rg always walks, and counts a hidden file only with
+  `--hidden`, `-.`, or `-u` given twice (`-uu`, `-u -u`, `--unrestricted` twice). Abbreviated long options
+  (`--recur`, `--dir=recurse`, `--dereference`, `--unr`) and a `-d` placed after a letter that takes a value in the
+  same word (`-Td recurse`) are not recognised, so those calls pass, as on main. A path the shell would still expand (`"$PWD"`, `~`, a glob) is not walked. A shell search over more
+  than 5000 folders is not checked past that limit: it is judged by what the walk saw and otherwise let through, with
+  the sandbox as the hard stop (the Grep tool still refuses past the limit). rg's `-L` follows links and prints matches, so it is not read as grep's quiet
+  `-L`. A Grep glob is refused
   when it names a `.env` or settings file (`settings.local.json`, `*.settings.json`), and is otherwise matched against
   `.env` files only, so a broad glob such as `*.json` can reach a settings file; a Read or shell command naming one is
   still refused. It reads the call's text, never its output, so it narrows the commonest leaks and is not a sandbox: a program
