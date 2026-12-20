@@ -373,7 +373,7 @@ def strays(ws):
 
 
 # what the runtime sets for the commands a session runs
-SESSION_MARKS = ('CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'PI_CODING_AGENT', 'PI_SESSION_ID', 'TRAMPO_SESSION_ID')
+SESSION_MARKS = ('CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'TRAMPO_SESSION_ID')
 STUBS = {'pre-push': ('run', 'sys.exit(f"push refused: the pre-push check could not load ({e}). Open a session in the workspace, '
                               'or a person runs prepush.py install <workspace> from their own terminal")'),
          'prepare-commit-msg': ('message', 'sys.exit(0)')}

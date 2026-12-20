@@ -32,29 +32,23 @@ order. The full-size file is on the
 Most AI tools give you pieces: a component, a plugin, a bot. None is a way of working your team builds. And what
 the AI learns gets lost: in one chat, on one laptop.
 
-Trampo is a toolbox your team builds as it needs, reusing the tools you already have. It runs inside Claude Code and Pi. It
+Trampo is a toolbox your team builds as it needs, reusing the tools you already have. It runs inside Claude Code. It
 starts small and grows into how your team already works.
 
 ## Get started
 
-You need Claude Code or Pi, Python 3.12 or later and git 2.31 or later, on macOS or Linux ([what is supported](docs/supported.md)).
+You need Claude Code, Python 3.12 or later and git 2.31 or later, on macOS or Linux ([what is supported](docs/supported.md)).
 
 **1. Install.**
 
-On **Claude Code**, add the marketplace and install the one plugin, which carries the core and every part:
+Add the marketplace and install the one plugin, which carries the core and every part:
 
 ```bash
 claude plugin marketplace add trampo-framework/trampo
 claude plugin install trampo@trampo
 ```
 
-On **Pi**, install the repository as a single Pi package (which registers the Trampo extension hooks and all skills):
-
-```bash
-pi install git:github.com/trampo-framework/trampo
-```
-
-**2. Set up.** Make an empty folder for your team's workspace, start Claude Code or Pi in it, and run `/trampo:setup` (or `/skill:setup` in Pi).
+**2. Set up.** Make an empty folder for your team's workspace, start Claude Code in it, and run `/trampo:setup`.
 It asks whether this is lite (one person, one project) or full (a whole team). Answer lite, and it asks three
 questions, one at a time:
 

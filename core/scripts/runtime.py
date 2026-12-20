@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The one place that asks the agent runtime about its background sessions. Claude Code answers from `claude agents --json`;
-the Pi runtime has no list yet, so asking it says so.
+any other runtime a team names has no list, and asking it says so.
 
   sessions(runtime)        (rows, why): rows is [{'id', 'session', 'name', 'state'}] or None when the list cannot be read,
                            and why says so; a caller that gets None changes nothing
@@ -19,7 +19,6 @@ from untrusted import shown
 LIVE = ('busy', 'idle', 'waiting', 'blocked')
 ENDED = ('done', 'stopped', 'exited', 'failed', 'errored', 'killed')
 PREFIX = re.compile(r'[0-9a-f]{8,}')
-NOT_YET = 'the pi runtime has no list of background sessions yet: not supported'
 
 
 def of(cfg):
@@ -54,8 +53,6 @@ def rows_of(text):
 
 
 def sessions(runtime='claude'):
-    if runtime == 'pi':
-        return None, NOT_YET
     if runtime != 'claude':
         return None, f'the runtime {shown(runtime, 40)!r} has no list of background sessions'
     out, why = call('agents', '--json', '--all')
@@ -82,13 +79,13 @@ def find(rows, ident):
 
 def log(ident, runtime='claude'):
     if runtime != 'claude':
-        return None, NOT_YET if runtime == 'pi' else f'the runtime {shown(runtime, 40)!r} has no session log'
+        return None, f'the runtime {shown(runtime, 40)!r} has no session log'
     out, why = call('logs', str(ident))
     return out, why
 
 
 def stop(ident, runtime='claude'):
     if runtime != 'claude':
-        return False, NOT_YET if runtime == 'pi' else f'the runtime {shown(runtime, 40)!r} cannot stop a session'
+        return False, f'the runtime {shown(runtime, 40)!r} cannot stop a session'
     out, why = call('stop', str(ident))
     return out is not None, why

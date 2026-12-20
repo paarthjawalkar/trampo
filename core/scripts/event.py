@@ -536,8 +536,7 @@ def qa_note(ws, call, card):
 
 def qa_after(ws, call, agent, session):
     """After the tool call: when the QA report's hash differs from the noted one, record the change as the helper's when the
-    call ran inside a helper (`agent_id` in the runtime's hook input), else as the session's own. Pi gives no such field, so
-    its changes are `unknown`. The note is dropped."""
+    call ran inside a helper (`agent_id` in the runtime's hook input), else as the session's own. The note is dropped."""
     f = note_path(ws, call)
     try:
         note = json.loads(common.read_record(f) or '')
@@ -551,7 +550,7 @@ def qa_after(ws, call, agent, session):
     now = report_hash(ws, card) if card else None
     if not card or now == before:
         return
-    by = 'helper' if agent else 'unknown' if os.environ.get('PI_SESSION_FILE') else 'self'
+    by = 'helper' if agent else 'self'
     r = qa_writes(ws, card)
     rows = (common.read_record(r) or '').splitlines()[-49:]
     rows.append(json.dumps({'by': by, 'sha256': now, 'agent': str(agent or '')[:80], 'session': str(session or '')[:80], 'at': stamp()}))
@@ -560,7 +559,7 @@ def qa_after(ws, call, agent, session):
 
 def qa_independence(ws, card):
     """Who wrote the QA report now on disk: the `by` of the latest recorded change when the report still has the hash that
-    change left, 'helper' or 'self'. 'unchecked' when none was recorded, the report changed since, the runtime cannot say,
+    change left, 'helper' or 'self'. 'unchecked' when none was recorded, the report changed since,
     or the report has no hash to compare: a link or an oversized file can change without its hash changing."""
     rows = []
     for line in (common.read_record(qa_writes(ws, card)) or '').splitlines():

@@ -9,11 +9,9 @@ does not stop. The code is `scripts/hooks.py` (the gate hook), `scripts/approval
 - **The team's gated commands.** `gated_commands:` in `workspace.yaml` maps a plain name to a pattern over the words
   of a shell command (`send to a client: slot\.py \S+ ask notify`). A matching command waits for a yes.
 - **Control files.** `workspace.yaml`, `constitution.md`, `memory/shared/grants.md`,
-  `memory/shared/approval-gates.md`, `.claude/settings.json`, `.pi/settings.json`, `.pi/mcp.json`, `.pi/SYSTEM.md`,
-  `.pi/APPEND_SYSTEM.md`, and everything under `slots/`, `agents/`, `findings/`, `.claude/hooks/`, `.claude/agents/`,
-  `.claude/skills/`, `.pi/extensions/`, `.pi/hooks/`, `.pi/agents/`, `.pi/prompts/`, `.pi/skills/` and
-  `.agents/skills/`. They decide what the assistant may do, or what it is told, or what Pi stores as a person's
-  message. `modes/` is not on the list: working instructions are edited directly.
+  `memory/shared/approval-gates.md`, `.claude/settings.json`, and everything under `slots/`, `agents/`, `findings/`,
+  `.claude/hooks/`, `.claude/agents/`, `.claude/skills/` and `.agents/skills/`. They decide what the assistant may do,
+  or what it is told. `modes/` is not on the list: working instructions are edited directly.
 - **Outside the workspace, when the team turns it on.** With `outside: ask-first`, a file tool's write outside the
   workspace, the temp folder and the working areas a person declared (`areas` in the machine's config folder) waits
   for a yes. Off by default; setup turns it on when the team's changes pass no review before they take effect.
@@ -58,10 +56,7 @@ Three things open a gate, and the assistant can write none of them.
    other words. A refusal about another point, in a sentence that does not name the subject, is not read. A message
    that is neither is ignored, and the latest message that is one or the other decides, so a later no wins. When in
    doubt it is a no. It counts only when the person at the keyboard, as the machine names them, is an approver.
-   Otherwise the assistant hands over the exact draft, says who can approve, and parks. Pi marks nothing: it stores a
-   prompt template or a message an extension sent as the user's, exactly as a typed one. So under Pi the Trampo
-   extension records the hash of each input a person typed, and the reader counts a Pi message only when one record
-   stands behind it, once for each record.
+   Otherwise the assistant hands over the exact draft, says who can approve, and parks.
 
    For a file change that waits outside the workspace the subject is the file's name. While that write is the only
    one waiting in the sitting, a yes typed after it was refused may also name it by the words of its file name the
@@ -125,12 +120,10 @@ The gate hook refuses a session's write to: the declared name and working areas 
 git user name; the ask-a-person records under `.trampo/state/ask/`; the session ledger under `telemetry/events/`;
 the runtime's own transcripts (`.jsonl` files under its `projects/` folder, in any case, by a full path or one
 relative to the command's working folder), the transcript the hook was handed and the `.jsonl` files beside it
-wherever the runtime keeps them, the folders Pi is told to keep sessions in (`PI_CODING_AGENT_SESSION_DIR`, a
-`sessionDir` setting) and the `$PI_SESSION_FILE` it exports; Pi's own folder for the person (`extensions`,
-`prompts`, `skills`, `settings.json` and the like), where a file loads into every session; the pins of each sitting's
+wherever the runtime keeps them; the pins of each sitting's
 transcript in the machine's config folder; git's installed hooks, in any repository and wherever this one keeps them.
-A file tool's path is read the way Pi reads it (a leading `@`, `~`, a `file://` URL, unusual spaces, a path relative to
-the folder it runs in) before any of these checks, and a path that reads as no one file is refused. These checks run
+A file tool's path that is not absolute is read the widest way a tool might take it (a leading `@`, `~`, a `file://`
+URL, unusual spaces, a path relative to the folder it runs in) before any of these checks, and a path that reads as no one file is refused. These checks run
 with or without a workspace, because setup runs before there is one. It refuses a
 push that skips git's own hooks or sets a variable that moves the runtime's transcript folder or git's own
 configuration and programs (`CLAUDE_CONFIG_DIR`, `HOME`, `XDG_CONFIG_HOME`, `GIT_DIR`, `GIT_EXEC_PATH`, any

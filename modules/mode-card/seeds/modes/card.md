@@ -230,7 +230,7 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
   file, from its content: before each tool call they note the hash of the card's QA report, and after it, when the hash
   differs, they record the change as a helper's (the runtime's hook input carries an agent id there) or the session's own.
   The report counts as the helper's only while it still has the hash of a helper's change; a change by the session's own
-  call, or one no hook saw, flags it, and a runtime that cannot say (Pi) flags independence as not checkable. Any
+  call flags independence as not shown, and one no hook saw flags it as not checkable. Any
   sub-agent counts as a helper, and a change made while a helper's call is running may be credited to that helper. A
   flag is written once to the card's push log and shown at close, and never blocks. The records sit in
   `.trampo/state/proof/`: a worker's sandbox makes that folder unwritable, and in a person's own session, which has no
