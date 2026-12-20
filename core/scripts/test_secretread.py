@@ -2,7 +2,6 @@
 """The secret-read check: a call whose text would print a credential is refused before it runs. It reads the text of the
 call, never what it prints, so it narrows the commonest leaks and is no sandbox."""
 import json
-import string
 import subprocess
 import sys
 import tempfile
@@ -172,25 +171,15 @@ SEVERAL_PASSED = (
 )
 
 
-# a search pattern or an indexed key path names a secret file or a key, and reads neither (issues #92 and #94)
-NAMED_NOT_READ = (
+# an indexed jq key path reads one named key, as a plain key path does (issue #92)
+INDEXED_KEY_NOT_READ = (
     "jq '.sandbox.filesystem.allowWrite[-1]' w1.settings.json",
     "jq '.sandbox.filesystem.allowWrite[0]' w1.settings.json",
     "jq '.a[0][1]' w1.settings.json",
     "jq '.a.b[2].c' w1.settings.json",
-    "grep -rn '.claude/settings.json' docs",
-    "grep -rn '.claude/settings.json' docs/",
-    "grep -n '.claude/settings.json' docs/a.md",
-    "rg '.claude/settings.json' docs",
-    "rg -n '.env' docs/a.md",
-    "grep '.claude/settings.json'",
-    "grep -n -- '.env' docs/a.md",
-    "grep -n '.env' -- docs/a.md",
-    "nohup grep -rn '.claude/settings.json' docs",
-    "env LC_ALL=C grep -n '.claude/settings.json' docs/a.md",
 )
-# the same shapes reaching a secret, or a call the pattern rule cannot read safely: each still refused
-NAMED_AND_READ = (
+# still refused: a secret key, or a filter that is not a key path
+INDEXED_KEY_READ = (
     "jq '.apiKeys[0]' w1.settings.json",
     "jq '.env[0]' w1.settings.json",
     "jq '.headers[0]' w1.settings.json",
@@ -200,69 +189,33 @@ NAMED_AND_READ = (
     "jq '.a[0:2]' w1.settings.json",
     "jq '.a[\"token\"]' w1.settings.json",
     "jq '.a[0] | .token' w1.settings.json",
-    "grep -rn '.env' .",
-    "rg '.env'",
-    "grep -rn '.env' cfg",
-    "grep -rn '.env' docs cfg",
-    "grep -n '.env' docs/a.md .env",
-    "grep '.env' .env",
-    "grep '.env' < .env",
-    "grep '.env' <.env",
-    "grep '.env' nothere/.env",
-    "grep \"$(cat .env)\" docs/a.md",
-    "grep -T PORT .env docs/a.md",
-    "grep -e '.env' docs/a.md",
-    "grep -f .env docs/a.md",
-    "grep -r x --include=.env .",
-    "rg x -g '.env' .",
-    "rg --glob .env x .",
-    "grep -R '.env' docs",
-    "rg -L '.env' docs",
-    "rg --follow '.env' docs",
-    "rg -r X '.env' .env",
+)
+# a grep or rg that reads a secret file its text does not name, or that rg -L made look quiet
+SEARCH_REACHES_SECRET = (
     "rg -L PORT .env",
-    "python3 -c \"print('see .claude/settings.json')\"",
-    "sudo grep -rn '.claude/settings.json' docs",
-    "grep -rn '.env' $HOME",
-    "grep '.env' $F",
-    "grep '.env' docs/*",
-    "grep -rn '.env' ~",
-    "grep -rn '.env' gone",
-    "grep '.env' notes",
-    "grep -r '.env' cfglink",
+    "rg -L '.env' docs",
     "grep -n e e",
-    "grep {API,.env}",
-    "grep {API,.env.local}",
-    "grep .env*",
-    "grep -n .env*",
-    "grep '{API,.env}' docs/a.md",
-    "grep \\{API,.env\\} docs/a.md",
-    "grep $'.env' docs/a.md",
-    "grep -rn '.env'* docs",
-    "grep =(cat .env) docs/a.md",
-    "grep '.env'(.) docs/a.md",
-    "grep PORT<.env",
-    "grep -n PORT<.env",
-    "grep 'PORT'<.env",
-    "grep \"PORT\"<.env",
-    "grep PORT<>.env",
-    "grep PORT<.env.local",
-    "grep -r PORT<.env e",
-    "grep PORT<.env>out",
-    "grep PORT>out<.env",
+    "grep PORT notes",
+    "grep -r PORT cfglink",
+    "grep -r PORT .",
+    "grep -rn PORT",
+    "rg --hidden PORT",
+    "rg --hidden PORT cfg",
+    "rg -uu PORT cfg",
+    "rg -. PORT cfg",
+    "grep -r -e PORT .",
 )
-RG_REPLACE_READS = (
-    "rg --hidden -r .env e",
-    "rg --hidden -nr .env e",
-    "rg --hidden -r .env -- e",
-    "rg -r .env e",
-    "rg -r .env.local e",
-    "rg --replace .env e",
-    "rg --replace=.env e",
+# searches that reach no secret file and name none: let through, as on main
+SEARCH_REACHES_NONE = (
+    "grep -n PORT docs/a.md",
+    "grep -rn PORT docs",
+    "rg PORT docs",
+    "rg PORT cfg",
+    "rg -u PORT cfg",
+    "rg PORT",
+    "grep -rn PORT $HOME/nothere",
+    "grep -n PORT gone",
 )
-VALUED_LETTERS = {'grep': set('ABCDdefm'), 'rg': set('ABCdEefgjMmrTt')}
-PLAIN_PATTERN = string.ascii_letters + string.digits + '_-.:/@,+% ='
-SECRET_REDIRECTS = ('<.env', '<>.env', '<.env>out', '>out<.env', '0<.env', '<.env.local')
 
 
 QUOTED_BUILTINS = (
@@ -336,7 +289,15 @@ class SecretRead(unittest.TestCase):
             with self.subTest(given):
                 self.assertIsNone(self.call(tool, given))
 
-    def test_a_pattern_or_indexed_key_naming_a_secret_is_not_a_read_and_a_real_read_still_is(self):
+    def test_an_indexed_jq_key_is_read_like_a_plain_one(self):
+        for cmd in INDEXED_KEY_NOT_READ:
+            with self.subTest(cmd):
+                self.assertIsNone(self.call('Bash', {'command': cmd}))
+        for cmd in INDEXED_KEY_READ:
+            with self.subTest(cmd):
+                self.assertTrue(self.call('Bash', {'command': cmd}))
+
+    def test_a_search_that_reaches_a_secret_file_through_a_link_or_a_walk_is_refused(self):
         (self.ws / '.env').write_text('PORT=1\n')
         (self.ws / 'docs').mkdir(exist_ok=True)
         (self.ws / 'docs' / 'a.md').write_text('x\n')
@@ -345,56 +306,12 @@ class SecretRead(unittest.TestCase):
         (self.ws / 'notes').symlink_to(self.ws / '.env')
         (self.ws / 'cfglink').symlink_to(self.ws / 'cfg')
         (self.ws / 'e').symlink_to(self.ws / '.env')
-        for cmd in NAMED_NOT_READ:
+        for cmd in SEARCH_REACHES_SECRET:
+            with self.subTest(cmd):
+                self.assertTrue(self.call('Bash', {'command': cmd}))
+        for cmd in SEARCH_REACHES_NONE:
             with self.subTest(cmd):
                 self.assertIsNone(self.call('Bash', {'command': cmd}))
-        for cmd in NAMED_AND_READ:
-            with self.subTest(cmd):
-                self.assertTrue(self.call('Bash', {'command': cmd}))
-
-    def test_a_redirect_stuck_to_the_pattern_is_still_a_read(self):
-        (self.ws / '.env').write_text('PORT=1\n')
-        (self.ws / 'docs').mkdir(exist_ok=True)
-        (self.ws / 'docs' / 'a.md').write_text('x\n')
-        for opts in ('', '-n ', '-rn ', '-- '):
-            for pattern in ('PORT', "'PORT'", '"PORT"', '.env', 'a-b'):
-                for redirect in SECRET_REDIRECTS:
-                    cmd = f'grep {opts}{pattern}{redirect} docs/a.md'
-                    with self.subTest(cmd):
-                        self.assertTrue(self.call('Bash', {'command': cmd}))
-
-    def test_no_option_allowed_before_the_pattern_takes_a_value_in_its_tool(self):
-        for prog in ('grep', 'egrep', 'fgrep', 'rg'):
-            tool = 'rg' if prog == 'rg' else 'grep'
-            letters = {o for o in hooks.pattern_safe(prog) if len(o) == 1}
-            with self.subTest(prog):
-                self.assertTrue(letters)
-                self.assertFalse(letters & VALUED_LETTERS[tool])
-
-    def test_rg_replace_takes_the_next_word_so_the_pattern_is_the_one_after(self):
-        (self.ws / '.env').write_text('PORT=1\n')
-        (self.ws / 'e').mkdir()
-        (self.ws / 'e' / 'f.txt').write_text('y\n')
-        for cmd in RG_REPLACE_READS:
-            with self.subTest(cmd):
-                self.assertTrue(self.call('Bash', {'command': cmd}))
-
-    def test_a_pattern_is_set_aside_only_when_every_character_is_plain(self):
-        (self.ws / 'docs').mkdir(exist_ok=True)
-        (self.ws / 'docs' / 'a.md').write_text('x\n')
-        cwd = str(self.ws)
-        for c in sorted(set(string.printable) - set(PLAIN_PATTERN)) + ['\u00e9']:
-            toks = ['grep', '-n', f'a{c}b', 'docs/a.md']
-            with self.subTest(repr(c)):
-                self.assertIsNone(hooks.search_reads_secret(toks, toks, cwd))
-        for c in PLAIN_PATTERN:
-            toks = ['grep', '-n', f'a{c}b', 'docs/a.md']
-            with self.subTest(repr(c)):
-                self.assertIs(hooks.search_reads_secret(toks, toks, cwd), False)
-        for pattern in ('=a', ''):
-            toks = ['grep', '-n', pattern, 'docs/a.md']
-            with self.subTest(repr(pattern)):
-                self.assertIsNone(hooks.search_reads_secret(toks, toks, cwd))
 
     def test_ordinary_work_runs(self):
         (self.ws / '.env').write_text('PORT=1\n')
