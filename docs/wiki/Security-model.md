@@ -101,9 +101,9 @@ hook, or with it off, is seen within a tick. A person reverts it or approves it 
 
 The gate hook also refuses a session's write to: the declared name and working areas in the machine's config
 folder, the git user name, the ask slot's records, the session ledger, the runtime's own transcripts (the one the
-hook was handed, and the folders Pi keeps sessions in), the pin that ties a sitting to its transcript, Pi's own
-extensions, prompts, skills and settings in the person's folder, and git's installed hooks. A file tool's path is read
-the way Pi reads it before any of these checks.
+hook was handed, and the runtime's transcript folder), the pin that ties a sitting to its transcript, and git's
+installed hooks. A file tool's path that is not absolute is read the widest way a tool might take it (a leading `@`,
+`~`, a `file://` URL) before any of these checks.
 
 ## Standing grants
 

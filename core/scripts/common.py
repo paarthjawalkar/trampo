@@ -15,7 +15,7 @@ from untrusted import SID_RE, clean
 
 HERE = Path(__file__).resolve().parent
 TS = '%Y-%m-%dT%H:%M:%SZ'
-SESSION_VARS = ('CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID', 'TRAMPO_SESSION_ID')
+SESSION_VARS = ('CLAUDE_CODE_SESSION_ID', 'TRAMPO_SESSION_ID')
 IDENTITY_HINT = ('nobody is declared on this machine: on storage: git a person sets `git config user.name`; on storage: '
                  'files a person puts their name on the first line of ~/.config/trampo/user. Never the assistant')
 # The one list: the seeded verification method names each, and any check that accepts a proof reads it from here.

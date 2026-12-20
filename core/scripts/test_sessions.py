@@ -95,10 +95,10 @@ class Adapter(StandIn):
         (self.fake / 'list.json').write_text('{"a": 1}')
         self.assertIsNone(runtime.sessions()[0])
 
-    def test_the_second_runtime_says_it_is_not_supported_yet(self):
-        rows, why = runtime.sessions('pi')
+    def test_a_runtime_other_than_claude_says_it_has_no_list(self):
+        rows, why = runtime.sessions('other')
         self.assertIsNone(rows)
-        self.assertIn('not supported', why)
+        self.assertIn('no list of background sessions', why)
         self.assertEqual(self.calls(), [])
 
     def test_a_recorded_id_names_one_session_by_full_id_short_id_or_prefix_and_never_by_a_guess(self):
@@ -154,13 +154,13 @@ class Waiting(StandIn):
         self.assertEqual(self.ledger(), [])
         self.assertTrue(any('session list' in n and 'not read' in n for n in notes), notes)
 
-    def test_the_second_runtime_leaves_every_worker_alone_and_says_the_list_is_not_supported(self):
+    def test_a_runtime_other_than_claude_leaves_every_worker_alone_and_says_it_has_no_list(self):
         item = self.start_one()
         cfg = self.bot / 'workspace.yaml'
-        cfg.write_text(cfg.read_text() + 'run:\n  runtime: pi\n')
+        cfg.write_text(cfg.read_text() + 'run:\n  runtime: other\n')
         word, notes = agent.tick(self.bot, 'card-agent')
         self.assertIn(item, agent.load(self.bot, 'card-agent', 'pool'))
-        self.assertTrue(any('not supported' in n for n in notes), notes)
+        self.assertTrue(any('no list of background sessions' in n for n in notes), notes)
 
 
 class Recorded(StandIn):

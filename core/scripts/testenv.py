@@ -19,11 +19,9 @@ atexit.register(shutil.rmtree, ROOT, True)
 os.environ['XDG_CONFIG_HOME'] = os.path.join(ROOT, 'config')
 os.environ['XDG_STATE_HOME'] = os.path.join(ROOT, 'state')
 os.environ['CLAUDE_CONFIG_DIR'] = os.path.join(ROOT, 'runtime')
-os.environ['PI_CODING_AGENT_DIR'] = os.path.join(ROOT, 'pi-runtime')
 os.environ['GIT_CONFIG_GLOBAL'] = '/dev/null'
 os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
-for name in ('TRAMPO_USER', 'TRAMPO_SID', 'TRAMPO_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR', 'CLAUDECODE',
-             'PI_CODING_AGENT', 'PI_SESSION_ID'):
+for name in ('TRAMPO_USER', 'TRAMPO_SID', 'TRAMPO_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR', 'CLAUDECODE'):
     os.environ.pop(name, None)
 STAND_IN = os.path.join(ROOT, 'bin')
 os.makedirs(STAND_IN)

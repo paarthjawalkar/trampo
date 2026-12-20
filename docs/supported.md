@@ -9,7 +9,7 @@ way to test it.
 | Operating system | macOS and Linux | macOS by the people who use it; Linux in CI on every push |
 | Python | 3.12 and later | CI runs 3.12; people run newer |
 | git | 2.31 and later | CI runs its runner's git; people run their own. 2.31 is the oldest that takes `rev-parse --path-format`, which the scripts use throughout |
-| Runtime | Claude Code and Pi | each runtime's own tests (`test_pi_runtime` and the Claude Code hook wiring tests) |
+| Runtime | Claude Code | the hook wiring tests |
 | Storage | `git` and `files` | both in the suite |
 
 **Not supported:** Windows, git before 2.31 and Python before 3.12. Code that already handles one of them stays;

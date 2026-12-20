@@ -112,9 +112,6 @@ def lacking(names):
 
 
 def install_line(missing):
-    if os.environ.get('PI_CODING_AGENT') or os.environ.get('PI_SESSION_ID'):
-        return ('Reinstall the Trampo Pi package (`pi install git:github.com/trampo-framework/trampo`) so '
-                + ', '.join(missing) + ' are present, run `/reload` and run setup again')
     return ('Reinstall Trampo (`claude plugin install trampo@trampo`) so ' + ', '.join(missing)
             + ' are present, start a new session and run setup again')
 

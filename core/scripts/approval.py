@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import re
-from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 
@@ -36,21 +35,14 @@ WORD = re.compile(r"[a-z0-9']+")
 BARE_MARKS = re.compile(r'^[\s,.!]*$')
 CITE = re.compile(r'#\s*ask-yes\s+([\w.-]+)')
 REPLIES = ('answer', 'note', 'objection')
-# the custom entry the Pi extension writes into the transcript for each input the person typed: the hash of its text
-PI_TYPED = 'trampo-typed'
 
 # The paths that decide what the assistant may do. modes/ is left out: working instructions are edited directly.
 # A directory counts whole, but only as a path component: hooks-old is not hooks.
-# Pi loads these from the workspace's .pi folder and from the person's own Pi folder: a settings file, the files that add
-# to the system prompt or to the tools, and the folders whose files run as code or are stored as a message the person typed.
-PI_FILES = ('settings.json', 'mcp.json', 'SYSTEM.md', 'APPEND_SYSTEM.md')
-PI_DIRS = ('extensions', 'hooks', 'agents', 'prompts')
-PI_SKILLS = 'skills'
 CONTROL_FILES = ('workspace.yaml', 'constitution.md', '.trampo/records_check.py', 'memory/shared/grants.md', 'memory/shared/approval-gates.md',
-                 '.claude/settings.json', *(f'.pi/{f}' for f in PI_FILES))
-CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents', *(f'.pi/{d}' for d in PI_DIRS))
+                 '.claude/settings.json')
+CONTROL_DIRS = ('slots', 'agents', 'findings', '.claude/hooks', '.claude/agents')
 # each skill is approved under skills/<name>, never the bare name: a skill called notes is not opened by a yes about notes
-SKILL_DIRS = ('.claude/skills', f'.pi/{PI_SKILLS}', f'.agents/{PI_SKILLS}')
+SKILL_DIRS = ('.claude/skills', '.agents/skills')
 SKILL_NAME = re.compile(r'[a-z0-9][a-z0-9-]{2,}')
 GRANTS = 'memory/shared/grants.md'
 
@@ -224,12 +216,10 @@ def verdict(text, key, also=(), action=()):
 
 def typed(transcript):
     """What a person typed in this session, as [{text, at}]. Only a line the session itself marks as a person's:
-    a message from another agent, a notification or the assistant's own words never count. A Pi transcript marks
-    nothing: it stores a prompt template and a message an extension sent as the user's, so a Pi message counts only
-    where the extension recorded the typed input it came from, once for each record."""
-    out, sitting, recorded = [], None, Counter()
+    a message from another agent, a notification or the assistant's own words never count."""
+    out = []
     for line in transcript.split('\n'):
-        if '"user"' not in line and '"session"' not in line and PI_TYPED not in line:
+        if '"user"' not in line:
             continue
         try:
             e = json.loads(line)
@@ -237,18 +227,9 @@ def typed(transcript):
             continue
         if not isinstance(e, dict):
             continue
-        kind, msg = e.get('type'), e.get('message')
-        if kind == 'session' and isinstance(e.get('id'), str):
-            sitting = e['id']
-        elif kind == 'custom' and e.get('customType') == PI_TYPED and isinstance(e.get('data'), dict):
-            recorded[str(e['data'].get('sha'))] += 1
-        elif kind == 'user' and (e.get('origin') or {}).get('kind') == 'human':
-            out.append({'text': text_of(msg), 'at': when({'at': e.get('timestamp')}), 'stamp': e.get('timestamp'), 'sitting': e.get('sessionId')})
-        elif kind == 'message' and isinstance(msg, dict) and msg.get('role') == 'user':
-            text = text_of(msg)
-            if recorded[sha(text)] > 0:
-                recorded[sha(text)] -= 1
-                out.append({'text': text, 'at': when({'at': e.get('timestamp')}), 'stamp': e.get('timestamp'), 'sitting': sitting})
+        if e.get('type') == 'user' and (e.get('origin') or {}).get('kind') == 'human':
+            out.append({'text': text_of(e.get('message')), 'at': when({'at': e.get('timestamp')}), 'stamp': e.get('timestamp'),
+                        'sitting': e.get('sessionId')})
     return out
 
 
@@ -477,41 +458,19 @@ def proposal_targets(text):
     return [t.strip() for t in line.group(1).split(',')] if line else []
 
 
-def pi_agent_dir():
-    """The person's own Pi folder: its settings, extensions, prompts and skills, and the sessions it keeps by default."""
-    return Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home() / '.pi' / 'agent')
-
-
-def pi_transcripts_dir():
-    return pi_agent_dir() / 'sessions'
-
-
 def transcripts_dir():
-    """Where the active runtime keeps its transcripts: its config folder, which a person or a harness may have moved."""
-    if os.environ.get('PI_CODING_AGENT') or os.environ.get('PI_CODING_AGENT_DIR') or os.environ.get('PI_SESSION_ID'):
-        if not os.environ.get('CLAUDE_CONFIG_DIR') and not os.environ.get('CLAUDECODE'):
-            return pi_transcripts_dir()
+    """Where the runtime keeps its transcripts: its config folder, which a person or a harness may have moved."""
     return Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / 'projects'
 
 
 def transcripts_dirs(top=None):
-    """All candidate transcript roots when `top` is None; `[top]` when a caller pins one."""
-    if top is not None:
-        return [Path(os.path.realpath(top))]
-    primary = transcripts_dir()
-    claude = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / 'projects'
-    pi = pi_transcripts_dir()
-    out = []
-    for candidate in (primary, claude, pi):
-        resolved = Path(os.path.realpath(candidate))
-        if resolved not in out:
-            out.append(resolved)
-    return out
+    """The transcript root, or `[top]` when a caller pins one."""
+    return [Path(os.path.realpath(top if top is not None else transcripts_dir()))]
 
 
 def project_dirs(ws, top=None):
-    """The folders the runtime keeps this workspace's transcripts in: one per spelling of the workspace's path across
-    both Claude Code (-path-with-dashes) and Pi (--path-with-dashes--)."""
+    """The folders the runtime keeps this workspace's transcripts in: one per spelling of the workspace's path
+    (-path-with-dashes)."""
     # ponytail: the runtime names the folder after the path, each character that is no letter or digit made a dash,
     # and shortens a very long path its own way. A workspace on such a path is not found and its yes is refused at
     # the boundary; read the folder from the session start's own transcript path if that ever bites.
@@ -519,22 +478,19 @@ def project_dirs(ws, top=None):
     out = []
     for root in transcripts_dirs(top):
         for path in spellings:
-            claude_slug = re.sub(r'[^A-Za-z0-9]', '-', path)
-            pi_slug = '--' + re.sub(r'[/\\:]', '-', path.lstrip('/\\')) + '--'
-            for slug in dict.fromkeys((claude_slug, pi_slug)):
-                d = root / slug
-                if d not in out:
-                    out.append(d)
+            d = root / re.sub(r'[^A-Za-z0-9]', '-', path)
+            if d not in out:
+                out.append(d)
     return out
 
 
 def sitting_transcripts(ws, sitting, top=None):
-    """The runtime's own transcripts of a sitting in this workspace, as text, found by the sitting's id. Supports both
-    Claude (<sitting>.jsonl) and Pi (<timestamp>_<sitting>.jsonl). A path a ledger line names is never read, and
-    neither is another workspace's folder: either would point the check at a file a session put there."""
+    """The runtime's own transcripts of a sitting in this workspace, as text, found by the sitting's id (<sitting>.jsonl).
+    A path a ledger line names is never read, and neither is another workspace's folder: either would point the check
+    at a file a session put there."""
     if not re.fullmatch(r'[\w-]{1,100}', sitting):
         return []
-    exact, suffixed = f'{sitting}.jsonl', f'_{sitting}.jsonl'
+    exact = f'{sitting}.jsonl'
     out = []
     for d in project_dirs(ws, top):
         if not d.is_dir() or d.is_symlink():
@@ -544,7 +500,7 @@ def sitting_transcripts(ws, sitting, top=None):
         except OSError:
             continue
         for name in sorted(entries):
-            if name == exact or name.endswith(suffixed):
+            if name == exact:
                 f = d / name
                 if f.is_file() and not f.is_symlink():
                     out.append(f.read_text(encoding='utf-8', errors='replace'))

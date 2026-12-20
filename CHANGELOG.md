@@ -6,6 +6,9 @@ was built from. Unless an entry says more, upgrading means setting `core_version
 
 ## [Unreleased]
 
+### Removed
+- **Pi is no longer a supported runtime** (owner decision, to keep the product simple). The Pi package (`package.json`, `pi/extensions/trampo.ts`) and its tests are gone, and so are the hooks' Pi paths: a Pi transcript (a `<timestamp>_<sitting>.jsonl` file, a `--path--` folder, Pi's session folders and `$PI_SESSION_FILE`) is no longer read as a place a person's yes comes from, the extension's typed-input record no longer counts, the `.pi/` files are no longer control paths, and a write to Pi's own folder is no longer refused. Claude Code behaves as before. The secrets check still refuses reading a `.pi/settings.json`. A team that ran Trampo under Pi runs it under Claude Code. (new)
+
 ### Fixed
 - The run, review and agents modes now reach the core's scripts on an install from the code host (issue #132). Their skills named `${CLAUDE_PLUGIN_ROOT}/../../core/scripts/...`, which exists in a clone but not in the plugin cache, where the host copies each plugin alone; with one plugin the path is `${CLAUDE_PLUGIN_ROOT}/core/scripts/...`. A worker the product starts (a run's dispatch command, the findings agent's read worker) loads the plugin from the repository root (`--plugin-dir`), so its hooks resolve.
 - The secrets check no longer refuses a jq key path with an integer index (`jq '.sandbox.filesystem.allowWrite[-1]' <file>`, issue #92); every named key in the path is still checked for a secret word, `env` and `headers`. A jq call with an option that takes a value before its filter (`-L`, `--arg`, `--argjson`, `--rawfile`, `--slurpfile`, `--indent`, `--args`, `--jsonargs`, or a long option it does not know) is judged by its whole text, so the option's value is no longer taken for the filter (`jq -L .a . <file>` was let through).
