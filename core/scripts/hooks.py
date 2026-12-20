@@ -26,7 +26,8 @@ import shellread
 import slot
 from untrusted import shown
 
-FILE_TOOLS = {'Write': 'file_path', 'Edit': 'file_path', 'MultiEdit': 'file_path', 'NotebookEdit': 'notebook_path'}
+FILE_TOOLS = {'Write': 'file_path', 'Edit': 'file_path', 'MultiEdit': 'file_path', 'NotebookEdit': 'notebook_path',
+              'write': 'path', 'edit': 'path'}
 SHELL_TOOL = re.compile(r'^(?i:bash|powershell)$|^(?:mcp__.*__)?ctx_(?:execute|execute_file|batch|batch_execute)$')
 DECLARES = re.compile(r'(?<!\w)TRAMPO_USER\s*=')
 DECLARED_FILES = ['trampo/user', 'trampo/areas', 'trampo/bound']
@@ -63,11 +64,10 @@ UNICODE_SPACES = re.compile('[\u00a0\u2000-\u200a\u202f\u205f\u3000]')
 
 
 def normal_path(raw, cwd):
-    """The absolute path a file tool writes for this argument, or None when the argument names no one file. Every path
-    Claude Code hands a file tool is absolute and passes through; an argument that is not is read the widest way a
-    tool might take it (unusual spaces become spaces, a leading @ is dropped, ~ is the home folder, a file:// URL is
-    decoded, the rest is taken from the folder the tool runs in), so a check never reads a narrower path than the
-    write. Every check reads the path this returns, never the argument as it stands."""
+    """The absolute path a file tool writes for this argument, or None when the argument names no one file. Pi resolves
+    the argument before it writes: unusual spaces become spaces, a leading @ is dropped, ~ is the home folder, a
+    file:// URL is decoded, and what is left is taken from the folder the tool runs in. Under Claude Code every path is
+    absolute and passes through. Every check reads the path this returns, never the argument as it stands."""
     if not isinstance(raw, str):
         return None
     path = UNICODE_SPACES.sub(' ', raw)
@@ -216,10 +216,24 @@ def records_why(ws, cmd, path, tool=''):
     return None
 
 
+def pi_session_dirs(*folders):
+    """The folders Pi is told to keep sessions in: by its environment, by the person's settings and by the settings of the
+    folder it runs in."""
+    agent = approval.pi_agent_dir()
+    sources = [(None, os.environ.get('PI_CODING_AGENT_SESSION_DIR'))]
+    for base, f in [(agent, agent / 'settings.json'), *((Path(d), Path(d) / '.pi' / 'settings.json') for d in folders if d)]:
+        try:
+            sources.append((base, json.loads(f.read_text(encoding='utf-8')).get('sessionDir')))
+        except (OSError, ValueError, AttributeError):
+            continue
+    found = (normal_path(value, str(base or os.getcwd())) for base, value in sources if isinstance(value, str) and value)
+    return [Path(p) for p in dict.fromkeys(found) if p]
+
+
 def given_transcripts(data):
-    """The transcript file the runtime itself named for this call, in the hook's payload."""
-    p = data.get('transcript_path')
-    return [os.path.realpath(p)] if isinstance(p, str) and os.path.isabs(p) and p.lower().endswith('.jsonl') else []
+    """The transcript files the runtime itself named for this call: the one in the hook's payload and the one Pi exports."""
+    given = (data.get('transcript_path'), os.environ.get('PI_SESSION_FILE'))
+    return [os.path.realpath(p) for p in given if isinstance(p, str) and os.path.isabs(p) and p.lower().endswith('.jsonl')]
 
 
 def transcripts_why(cmd, path, cwd, data=None):
@@ -228,7 +242,7 @@ def transcripts_why(cmd, path, cwd, data=None):
     handed, so that file and the files beside it are the runtime's too, wherever the runtime keeps them."""
     said = 'the runtime writes its own transcripts, and a person\'s yes is read from them: a session never writes one'
     given = given_transcripts(data or {})
-    tops = {os.path.realpath(t) for t in approval.transcripts_dirs()}
+    tops = {os.path.realpath(t) for t in [*approval.transcripts_dirs(), *pi_session_dirs(cwd)]}
     beside = {os.path.dirname(g) for g in given}
     # case is ignored throughout: a file system that ignores it opens the same file under another spelling
     under, files, flat = tuple(t.lower() + os.sep for t in tops), {g.lower() for g in given}, {b.lower() for b in beside}
@@ -243,11 +257,33 @@ def transcripts_why(cmd, path, cwd, data=None):
     roots = {s for t in tops for s in (str(t), os.path.realpath(t))}
     names = [re.escape(t) + TRANSCRIPT_FILE for t in roots] + [
         r'\.claude/projects' + TRANSCRIPT_FILE,
+        r'\.pi/agent/sessions' + TRANSCRIPT_FILE,
+        r'\$\{?PI_SESSION_FILE\}?',
     ]
     names += [re.escape(b) + r'''/[^/\s;&|<>"']*\.jsonl''' for b in beside]
     names += [re.escape(g) for g in given]
     names += [re.escape(t) for t in RELATIVE_JSONL.findall(cmd) if guarded(os.path.join(cwd, os.path.expanduser(t)))]
     return said if shellread.shell_write(cmd, [f'(?i:{n})' for n in names], raw=True) else None
+
+
+def runtime_why(cmd, path):
+    """What Pi loads from the person's own folder (extensions, prompts, skills, settings) can send a message as the
+    person or change which transcript is read, so no session writes there."""
+    said = ('Pi loads its extensions, prompts, skills and settings from the person\'s own folder, and any of them can send a '
+            'message as the person or move where the transcripts are kept: a session never writes there. Ask the person to do it')
+    agent = approval.pi_agent_dir()
+    folders = [agent / d for d in (*approval.PI_DIRS, approval.PI_SKILLS)]
+    files = [agent / f for f in approval.PI_FILES]
+    if path and (any(inside(path, f) for f in folders) or any(os.path.realpath(path) == os.path.realpath(f) for f in files)):
+        return said
+    if cmd:
+        homes = '|'.join(dict.fromkeys([re.escape(str(agent)), re.escape(os.path.realpath(agent)), r'\.pi/agent']))
+        kinds = '|'.join(re.escape(n) for n in (*approval.PI_DIRS, approval.PI_SKILLS))
+        names = '|'.join(re.escape(n) for n in approval.PI_FILES)
+        pattern = rf'''(?:{homes})/(?:(?:{kinds})(?:/[^\s;&|<>"']*)?|{names})'''
+        if shellread.shell_write(cmd, [f'(?i:{pattern})'], raw=True):
+            return said
+    return None
 
 
 def stub_why(ws, cmd, path, cwd):
@@ -306,7 +342,7 @@ def control_patterns(ws):
 
 
 # the machine's file system does not tell Skills from skills, so no pattern here does either
-SKILL_PATH = re.compile(r'(?i)(?<![\w.-])\.(?:claude|agents)/skills/[^\s;&|<>"\']*')
+SKILL_PATH = re.compile(r'(?i)(?<![\w.-])\.(?:claude|pi|agents)/skills/[^\s;&|<>"\']*')
 
 
 def written_controls(ws, cmd):
@@ -319,9 +355,7 @@ def written_controls(ws, cmd):
             continue
         if '..' in path.split('/'):
             return labels, f'{shown(path, 80)} reaches a skill through "..": name the skill\'s own path'
-        label = approval.control_label(path)
-        if label:
-            labels.add(label)
+        labels.add(approval.control_label(path))
     if len(labels) > 1:
         return labels, (f'this command changes more than one control file ({", ".join(sorted(labels))}). Each changes on its '
                         'own yes: one command for each')
@@ -1302,7 +1336,19 @@ def gate_why(data):
     """Why this tool call must not run yet, or None."""
     tool, given = str(data.get('tool_name') or ''), data.get('tool_input') or {}
     cwd = data.get('cwd') or os.getcwd()
-    why = secret_why(data, cwd)
+    seen = {'ws': None}
+
+    def check(name, fn):
+        """Run one check under its own guard: a check that raises is skipped alone, its name is logged without its
+        input, and the checks after it still run and can refuse (#135)."""
+        try:
+            return fn()
+        except Exception as e:
+            if seen['ws']:
+                common.hook_log(seen['ws'], {'hook': 'gate', 'check': name, 'error': type(e).__name__})
+            return None
+
+    why = check('secret', lambda: secret_why(data, cwd))
     if why:
         return why
     cmd, raw = shell_text(tool, given), file_tool_path(tool, given)
@@ -1311,7 +1357,7 @@ def gate_why(data):
     path = normal_path(raw, cwd) if raw else None
     unreadable = ('this file tool names a path that does not read as one file on this machine (another host, an encoded slash, '
                   'a list or a number): write to a path spelled out in full') if raw and not path else None
-    why = read_only_why(cmd, raw, path) or declared_why(cmd, path)
+    why = check('read-only', lambda: read_only_why(cmd, raw, path)) or check('declared', lambda: declared_why(cmd, path))
     if why:
         return why
     ws = common.find_workspace(cwd) or (path and common.find_workspace(Path(path).parent)) or common.bound_workspace(cwd)
@@ -1321,9 +1367,10 @@ def gate_why(data):
         ws = common.sitting_workspace(data.get('session_id'), ws) if ws else away
     except OSError:
         pass
-    runtime = lambda: transcripts_why(cmd, path, cwd, data)
+    seen['ws'] = ws
+    runtime = lambda: check('runtime', lambda: runtime_why(cmd, path)) or check('transcripts', lambda: transcripts_why(cmd, path, cwd, data))
     if not ws:
-        return worker_reach_why(None, data, path) or unreadable or runtime()
+        return check('worker-reach', lambda: worker_reach_why(None, data, path)) or unreadable or runtime()
     filed(ws, data.get('session_id'))
     gated(ws, data.get('session_id'))
     try:
@@ -1332,7 +1379,7 @@ def gate_why(data):
             event.qa_note(ws, data['tool_use_id'], card)
     except Exception as e:
         common.hook_log(ws, {'hook': 'qa-note', 'error': type(e).__name__})
-    reach = worker_reach_why(ws, data, path)
+    reach = check('worker-reach', lambda: worker_reach_why(ws, data, path))
     if reach:
         return reach
     cfg = approval.approved_config(ws)
@@ -1348,7 +1395,7 @@ def gate_why(data):
     if guard == 'log':
         common.hook_log(ws, {'hook': 'worker-guard', 'would_block': True, 'tool': tool, 'session': data.get('session_id'),
                              'why': flagged[:200]})
-    launch = agent_launch_why(ws, data, cmd, path)
+    launch = check('agent-launch', lambda: agent_launch_why(ws, data, cmd, path))
     launch_mode = hook_mode(ws, 'agent-launch', cfg=cfg) if launch else 'off'
     if launch_mode == 'block':
         return launch
@@ -1361,36 +1408,40 @@ def gate_why(data):
     if away:
         # in a folder that is not the workspace's, only the team copy and the team's gated actions are its business: the
         # folder's own files, hooks and pushes are not
-        why = unreadable or runtime() or team_copy_why(ws, data, cmd, path, cwd) or (cmd and gated_why(ws, cfg, data, cmd))
+        why = unreadable or runtime() or check('team-copy', lambda: team_copy_why(ws, data, cmd, path, cwd)) \
+            or (cmd and check('gated', lambda: gated_why(ws, cfg, data, cmd)))
         if why and mode == 'log':
             common.hook_log(ws, {'hook': 'gate', 'would_block': True, 'tool': tool, 'why': why[:200]})
             return None
         return why or None
-    why = unreadable or records_why(ws, cmd, path, tool) or ledger_why(ws, cmd, path) or runtime() or stub_why(ws, cmd, path, cwd) \
-        or (cmd and spawn_why(cmd, ws, cwd))
+    why = unreadable or check('records', lambda: records_why(ws, cmd, path, tool)) or check('ledger', lambda: ledger_why(ws, cmd, path)) \
+        or runtime() or check('stub', lambda: stub_why(ws, cmd, path, cwd)) or (cmd and check('spawn', lambda: spawn_why(cmd, ws, cwd)))
     if not why and cmd and shellread.push_bypass(cmd):
         why = ('this push skips git\'s own hooks, where the team\'s boundary check runs, or sets a variable that moves the runtime\'s or git\'s own configuration. '
                'Push plainly; if the check refuses, fix what it names or hand it to an approver')
     if not why and cmd and shellread.piped_push(cmd):
         why = ('this push, or the pre-push check run by hand, is piped into another program, and the shell then reports that program\'s exit status, '
                'so a refusal does not stop the line. Redirect the output to a file and read it in a second call, or run `set -o pipefail` first')
-    why = why or control_why(ws, data, cmd, path) or team_copy_why(ws, data, cmd, path, cwd) or (cmd and (journal_why(ws, data, cmd) or adopt_why(ws, data, cmd) or skip_close_why(ws, data, cmd) or review_yes_why(ws, data, cmd) or gated_why(ws, cfg, data, cmd))) \
-        or outside_why(ws, cfg, data, path)
+    why = why or check('control', lambda: control_why(ws, data, cmd, path)) or check('team-copy', lambda: team_copy_why(ws, data, cmd, path, cwd)) \
+        or (cmd and (check('journal', lambda: journal_why(ws, data, cmd)) or check('adopt', lambda: adopt_why(ws, data, cmd))
+                     or check('skip-close', lambda: skip_close_why(ws, data, cmd)) or check('review-yes', lambda: review_yes_why(ws, data, cmd))
+                     or check('gated', lambda: gated_why(ws, cfg, data, cmd)))) \
+        or check('outside', lambda: outside_why(ws, cfg, data, path))
     if why and mode == 'log':
         common.hook_log(ws, {'hook': 'gate', 'would_block': True, 'tool': tool, 'why': why[:200]})
         return None
     return why or None
 
 
-WRITERS = ('Edit', 'Write', 'MultiEdit', 'NotebookEdit')
+WRITERS = ('Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'edit', 'write')
 # hooks append these between turns, so a session cannot settle them before it stops
 HOOK_APPENDED = re.compile(r'^telemetry/events/[^/]+\.jsonl$')
 SYNC_SCRIPT = Path(__file__).resolve().parent / 'sync.py'
 
 
 def _tool_calls_in_line(line):
-    """Yield (tool_name, args_dict) for each tool_use block of a transcript line."""
-    if '"tool_use"' not in line:
+    """Yield (tool_name, args_dict) for both Claude tool_use blocks and Pi v3 toolCall blocks."""
+    if '"tool_use"' not in line and '"toolCall"' not in line:
         return ()
     try:
         content = (json.loads(line).get('message') or {}).get('content')
@@ -1404,6 +1455,8 @@ def _tool_calls_in_line(line):
             continue
         if b.get('type') == 'tool_use':
             out.append((str(b.get('name') or ''), b.get('input') or {}))
+        elif b.get('type') == 'toolCall':
+            out.append((str(b.get('name') or ''), b.get('arguments') or {}))
     return out
 
 
@@ -1784,9 +1837,9 @@ def last_text(data):
         if not isinstance(e, dict):
             continue
         msg = e.get('message') if isinstance(e.get('message'), dict) else {}
-        is_assistant = e.get('type') == 'assistant'
+        is_assistant = e.get('type') == 'assistant' or (e.get('type') == 'message' and msg.get('role') == 'assistant')
         content = msg.get('content') if is_assistant else None
-        if not isinstance(content, list) or any(isinstance(b, dict) and b.get('type') == 'tool_use' for b in content):
+        if not isinstance(content, list) or any(isinstance(b, dict) and b.get('type') in ('tool_use', 'toolCall') for b in content):
             continue
         text = ''.join(b.get('text', '') for b in content if isinstance(b, dict) and b.get('type') == 'text')
         if text.strip():
@@ -1919,7 +1972,8 @@ def pin(data):
     is replaced only by a file in a folder no session writes to."""
     session, path = data.get('session_id'), data.get('transcript_path')
     if isinstance(path, str) and os.path.isabs(path):
-        common.pin_transcript(session, path, replace=any(inside(path, t) for t in approval.transcripts_dirs()))
+        tops = [*approval.transcripts_dirs(), *pi_session_dirs(data.get('cwd'))]
+        common.pin_transcript(session, path, replace=any(inside(path, t) for t in tops))
 
 
 def main(argv=None):
