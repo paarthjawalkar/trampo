@@ -1,6 +1,9 @@
 ---
 name: mode-triage
 version: 0.10.6
+depends:
+  - core
+  - planning
 kind: triage
 seeds:
   - seeds/modes/triage.md

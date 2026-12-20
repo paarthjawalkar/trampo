@@ -11,7 +11,7 @@ in the dependencies between items and in a working index in the repository, beca
 that restates it goes stale.
 
 Read the house style first: the file the project's CLAUDE.md or AGENTS.md names, or
-`${CLAUDE_PLUGIN_ROOT}/house-style.md`. It sets the item types, the planning window and the point scale.
+`${CLAUDE_PLUGIN_ROOT}/modules/planning/house-style.md`. It sets the item types, the planning window and the point scale.
 
 > Drafts only. This skill writes files and shows them. A person approves the epic and the slice list before any item
 > body is written, and approves again before anything is created. Creating is not this skill's step: "After approval"

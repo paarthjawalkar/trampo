@@ -25,15 +25,11 @@ You need Python 3.12 or later, git 2.31 or later and Claude Code, on macOS or Li
 
 ```bash
 claude plugin marketplace add trampo-framework/trampo
-claude plugin install trampo-core@trampo
-claude plugin install trampo-mode-card@trampo
-claude plugin install trampo-planning@trampo
-claude plugin install trampo-practices@trampo
-claude plugin install trampo-runbooks@trampo
+claude plugin install trampo@trampo
 ```
 
-Make an empty folder for the workspace, start Claude Code in it (a new session, so the plugins load), and run
-`/trampo-core:setup`. It asks first: lite or full. Answer lite, then four
+Make an empty folder for the workspace, start Claude Code in it (a new session, so the plugin loads), and run
+`/trampo:setup`. It asks first: lite or full. Answer lite, then four
 questions, one at a time:
 
 1. The team or workspace name.
@@ -49,7 +45,7 @@ it, choose full instead.
 
 Read the one summary and type your agreement, for example "Yes, go ahead with the setup." Setup builds the
 workspace and makes its first commit. It also writes your repository folder into your own `areas` file
-(`~/.config/trampo/areas`). Run `/trampo-core:doctor`: it reports `0 failures`.
+(`~/.config/trampo/areas`). Run `/trampo:doctor`: it reports `0 failures`.
 
 The workspace now holds `workspace.yaml`, `constitution.md`, `AGENTS.md` and `CLAUDE.md`, `memory.md` and
 `memory/`, `modes/card.md`, `modes/runbooks.md`, `runbooks/README.md`, a stub under `slots/` for each slot the card mode and the core use, and the
@@ -59,7 +55,7 @@ nobody types a git command.
 
 ## Map the project
 
-Run `/trampo-runbooks:first-load`, naming your repository. It reads the code, runs nothing, and drafts one
+Run `/trampo:first-load`, naming your repository. It reads the code, runs nothing, and drafts one
 playbook (a system runbook) per system in `runbooks/systems/` and one per main flow in `runbooks/flows/`. It leaves
 two lists for you: `sessions/first-load/questions.md` (what reading the code did not settle) and
 `sessions/first-load/unblock-list.md` (the access a replay would need). Every draft says it is a draft until a
@@ -81,7 +77,7 @@ flowchart TD
   f -->|"yes"| h["Close: memory, runbook line,<br/>commit and share"]
 ```
 
-1. Run `/trampo-mode-card:card` and name the card, for example "run card demo-1". Paste the card's text when
+1. Run `/trampo:card` and name the card, for example "run card demo-1". Paste the card's text when
    asked.
 2. It opens `sessions/demo-1/session.md`, checks the card's claims, runs the readiness checks on the card, cuts
    slices and asks its questions once, as one numbered list with a default on each.

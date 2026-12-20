@@ -1,6 +1,9 @@
 ---
 name: mode-agents
 version: 0.10.6
+depends:
+  - core
+  - planning
 kind: agents
 seeds:
   - seeds/modes/agents.md

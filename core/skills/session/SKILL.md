@@ -9,8 +9,8 @@ Two halves. **Open** gives the work a record, a ledger the prompt hook writes to
 list. **Close** confirms the ledger is tagged and ended (or parked), the session's own files are committed and shared,
 and the open tasks are named. Close never redoes a step that is already done, so it is safe to run twice.
 
-**Running the scripts.** `EV` below means `python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/event.py"`, and a mode file's
-`slot.py . <slot> <verb>` means `python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/slot.py" . <slot> <verb>`, both run from
+**Running the scripts.** `EV` below means `python3 -B "${CLAUDE_PLUGIN_ROOT}/core/scripts/event.py"`, and a mode file's
+`slot.py . <slot> <verb>` means `python3 -B "${CLAUDE_PLUGIN_ROOT}/core/scripts/slot.py" . <slot> <verb>`, both run from
 the workspace folder. You run the commands; the person does not.
 
 ## Open

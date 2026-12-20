@@ -1,6 +1,7 @@
 # Taking only some parts
 
-A team installs the core and then any parts it wants. Each part lists what it needs.
+Every part ships in the one `trampo` plugin; a workspace uses the parts its setup chose. Each part lists what it
+needs.
 
 | Part | Needs | Notes |
 | --- | --- | --- |

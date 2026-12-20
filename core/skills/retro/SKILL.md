@@ -9,7 +9,7 @@ Learning happens in four places. The first two run at every close and are part o
 pass over several sessions. The fourth is the periodic review, on the cadence the team set. (An unattended weekly run is
 not part of this release.)
 
-`EV` means `python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/event.py"`.
+`EV` means `python3 -B "${CLAUDE_PLUGIN_ROOT}/core/scripts/event.py"`.
 
 ## 1. At each close: promote, one lesson, then question the process
 

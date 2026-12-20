@@ -83,7 +83,7 @@ def fingerprint(ws):
     """A hash of what the reviewer reads: the review mode's instructions, the accepted standards, the team's suppressions and the
     review skill the installed core carries. A file that is not there counts as empty."""
     import setup
-    skill = setup.installed_parts().get('trampo-mode-review')
+    skill = setup.installed_parts().get('mode-review')
     files = [(rel, Path(ws) / rel) for rel in READ] + ([('skills/review', skill / 'skills' / 'review' / 'SKILL.md')] if skill else [])
     h = hashlib.sha256()
     for rel, f in files:

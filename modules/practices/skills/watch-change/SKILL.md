@@ -5,7 +5,7 @@ description: Watch a change after it lands, at checkpoints 1 h, 3 h and 12 h fro
 
 # watch-change
 
-`${CLAUDE_PLUGIN_ROOT}/skills/watch-change/watch.sh` keeps each monitor in `~/.claude/state/watch-change/<slug>/`
+`${CLAUDE_PLUGIN_ROOT}/modules/practices/skills/watch-change/watch.sh` keeps each monitor in `~/.claude/state/watch-change/<slug>/`
 (`WATCH_CHANGE_HOME` moves it): `config`, `check.sh`, `run`, one `run-N.log` per run, `fixes.md`, `done`. On disk, a
 monitor survives compaction and reboots, and several can run at once.
 
@@ -15,7 +15,7 @@ one task on the list per checkpoint, plus one for the on-pass step, before you s
 ## 1. Arm
 
 ```bash
-W=${CLAUDE_PLUGIN_ROOT}/skills/watch-change/watch.sh
+W=${CLAUDE_PLUGIN_ROOT}/modules/practices/skills/watch-change/watch.sh
 bash "$W" arm <slug> [1h 3h 12h] [--every 10m] [--then "<step to run after a clean pass>"]
 ```
 
@@ -77,4 +77,4 @@ the tasks.
 
 Finished monitors are deleted 30 days after they pass, the next time one is armed.
 
-Tests: `bash ${CLAUDE_PLUGIN_ROOT}/skills/watch-change/watch.test.sh`.
+Tests: `bash ${CLAUDE_PLUGIN_ROOT}/modules/practices/skills/watch-change/watch.test.sh`.

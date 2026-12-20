@@ -47,7 +47,7 @@ def _direct_git():
 
 _direct_git()
 os.environ['PATH'] = STAND_IN + os.pathsep + os.environ['PATH']
-VERSION = json.loads((Path(__file__).resolve().parent.parent / '.claude-plugin' / 'plugin.json').read_text())['version']
+VERSION = json.loads((Path(__file__).resolve().parent.parent.parent / '.claude-plugin' / 'plugin.json').read_text())['version']
 
 
 def sh(cwd, *args):

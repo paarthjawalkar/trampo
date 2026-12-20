@@ -263,27 +263,29 @@ class Lite(Case):
         self.assertIn('a folder on this machine', self.run_setup('show', status=1))
 
     def test_lite_is_refused_when_a_part_it_needs_is_not_installed(self):
-        self.assertTrue({'trampo-mode-card', 'trampo-runbooks'} <= set(setup.installed_parts()))
-        with mock.patch.object(setup, 'installed_parts', return_value={'trampo-mode-card': Path('x')}):
+        self.assertTrue({'mode-card', 'runbooks'} <= set(setup.installed_parts()))
+        with mock.patch.object(setup, 'installed_parts', return_value={'mode-card': Path('x')}):
             said = self.run_setup('show', status=1)
-        self.assertIn('claude plugin install trampo-runbooks@trampo', said)
+        self.assertIn('lacks runbooks', said)
+        self.assertIn('claude plugin install trampo@trampo', said)
 
     def test_lite_needs_the_parts_its_modes_declare(self):
         modules = HERE.parent.parent / 'modules'
-        only = {'trampo-mode-card': modules / 'mode-card', 'trampo-runbooks': modules / 'runbooks'}
+        only = {'mode-card': modules / 'mode-card', 'runbooks': modules / 'runbooks'}
         with mock.patch.object(setup, 'installed_parts', return_value=only):
             said = self.run_setup('show', status=1)
-        self.assertIn('claude plugin install trampo-planning@trampo', said)
-        self.assertIn('claude plugin install trampo-practices@trampo', said)
+        self.assertIn('lacks planning, practices', said)
+        self.assertIn('claude plugin install trampo@trampo', said)
 
     def test_a_chosen_mode_needs_the_parts_it_declares(self):
         self.put_answers(f'team: Harbour Books\nstorage: git\napprovers:\n  - Robin Vale\nmodes:\n  - card\n'
                          f'repositories:\n  - {self.repo}\noutside: ask-first\n')
-        installed = {k: v for k, v in setup.installed_parts().items() if k != 'trampo-practices'}
+        installed = {k: v for k, v in setup.installed_parts().items() if k != 'practices'}
         with mock.patch.object(setup, 'installed_parts', return_value=installed):
             said = self.run_setup('show', status=1)
-        self.assertIn('claude plugin install trampo-practices@trampo', said)
-        self.assertNotIn('trampo-planning@trampo', said)
+        self.assertIn('this install lacks them', said)
+        self.assertIn('need practices,', said)
+        self.assertNotIn('planning', said.split('this install lacks them')[0])
 
 
 class NameSuggestion(Case):

@@ -6,54 +6,9 @@
   },
   "plugins": [
     {
-      "name": "trampo-core",
-      "source": "./core",
-      "description": "Core rules, hooks, protocols, seeds, the readiness template, and the setup, session, readiness, retro, doctor, report-issue and propose skills"
-    },
-    {
-      "name": "trampo-mode-adhoc",
-      "source": "./modules/mode-adhoc",
-      "description": "Mode: ad-hoc session"
-    },
-    {
-      "name": "trampo-mode-card",
-      "source": "./modules/mode-card",
-      "description": "Mode: card session, one work item from intake to done"
-    },
-    {
-      "name": "trampo-mode-triage",
-      "source": "./modules/mode-triage",
-      "description": "Mode: triage of an alarm, a notice or a report"
-    },
-    {
-      "name": "trampo-mode-run",
-      "source": "./modules/mode-run",
-      "description": "Mode: epic run, workers in parallel on a dependency graph"
-    },
-    {
-      "name": "trampo-mode-agents",
-      "source": "./modules/mode-agents",
-      "description": "Mode: unattended agents, the card agent, the review agent, the agents monitor, the release monitor and card triage"
-    },
-    {
-      "name": "trampo-mode-review",
-      "source": "./modules/mode-review",
-      "description": "Mode: change-request review with evidence rules checked in code"
-    },
-    {
-      "name": "trampo-runbooks",
-      "source": "./modules/runbooks",
-      "description": "Runbooks: what a team knows about its systems, loaded from code on day one and verified by replay"
-    },
-    {
-      "name": "trampo-planning",
-      "source": "./modules/planning",
-      "description": "Planning: drafts an epic and its items, a task or bug description, acceptance criteria and a size; needs nothing, not even the core"
-    },
-    {
-      "name": "trampo-practices",
-      "source": "./modules/practices",
-      "description": "Practices: reproduce a bug before fixing it, design principles in a set order, watch a change after it lands, and grill a plan; needs nothing, not even the core"
+      "name": "trampo",
+      "source": "./",
+      "description": "The core rules, hooks, protocols and setup, the six modes, runbooks, planning and practices, in one plugin; a workspace chooses the parts it uses"
     }
   ]
 }

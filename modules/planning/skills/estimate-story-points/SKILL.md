@@ -9,7 +9,7 @@ A point measures **complexity, uncertainty and surface** (systems touched, unkno
 item's text, comments included. It is not a time estimate.
 
 Read the house style first: the file the project's CLAUDE.md or AGENTS.md names, or
-`${CLAUDE_PLUGIN_ROOT}/house-style.md`. It sets the scale, whether bugs get points, and the team's reference items. The
+`${CLAUDE_PLUGIN_ROOT}/modules/planning/house-style.md`. It sets the scale, whether bugs get points, and the team's reference items. The
 defaults:
 
 | Points | Meaning |

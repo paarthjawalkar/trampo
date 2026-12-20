@@ -41,15 +41,11 @@ You need Claude Code or Pi, Python 3.12 or later and git 2.31 or later, on macOS
 
 **1. Install.**
 
-On **Claude Code**, add the marketplace and install five parts (the core, the card mode, planning, practices, and runbooks):
+On **Claude Code**, add the marketplace and install the one plugin, which carries the core and every part:
 
 ```bash
 claude plugin marketplace add trampo-framework/trampo
-claude plugin install trampo-core@trampo
-claude plugin install trampo-mode-card@trampo
-claude plugin install trampo-planning@trampo
-claude plugin install trampo-practices@trampo
-claude plugin install trampo-runbooks@trampo
+claude plugin install trampo@trampo
 ```
 
 On **Pi**, install the repository as a single Pi package (which registers the Trampo extension hooks and all skills):
@@ -58,7 +54,7 @@ On **Pi**, install the repository as a single Pi package (which registers the Tr
 pi install git:github.com/trampo-framework/trampo
 ```
 
-**2. Set up.** Make an empty folder for your team's workspace, start Claude Code or Pi in it, and run `/trampo-core:setup` (or `/skill:setup` in Pi).
+**2. Set up.** Make an empty folder for your team's workspace, start Claude Code or Pi in it, and run `/trampo:setup` (or `/skill:setup` in Pi).
 It asks whether this is lite (one person, one project) or full (a whole team). Answer lite, and it asks three
 questions, one at a time:
 
@@ -67,12 +63,12 @@ questions, one at a time:
 3. The approver: you. Setup reads your git user name, and asks for your name only if git has none.
 
 It shows one summary. Type your agreement, for example "Yes, go ahead with the setup.", and it builds the workspace
-and makes its first commit. Run `/trampo-core:doctor`: it should report 0 failures.
+and makes its first commit. Run `/trampo:doctor`: it should report 0 failures.
 
-**3. Map your project.** Run `/trampo-runbooks:first-load` and name your code repository. It reads the code, runs
+**3. Map your project.** Run `/trampo:first-load` and name your code repository. It reads the code, runs
 nothing, and drafts a playbook for each system and each main flow.
 
-**4. Run your first task.** Run `/trampo-mode-card:card` and name a piece of work, for example "run card demo-1".
+**4. Run your first task.** Run `/trampo:card` and name a piece of work, for example "run card demo-1".
 It checks the task, asks its questions once, and waits for your yes before it starts.
 
 Then, in the [wiki](docs/wiki/Home.md):
@@ -201,28 +197,28 @@ The next session, by anyone, reads what this one wrote. More in [How it works](d
 
 ## What ships
 
-- [x] **Core** (`trampo-core`): rules, approval gates, hooks, session record and ledger, memory layout, setup,
+- [x] **Core**: rules, approval gates, hooks, session record and ledger, memory layout, setup,
   health check, retro. [Core rules](core/constitution.md)
-- [x] **Runbooks** (`trampo-runbooks`): system and flow runbooks, a first load from code, replay.
+- [x] **Runbooks**: system and flow runbooks, a first load from code, replay.
   [Runbooks](modules/runbooks/README.md)
-- [x] **Planning** (`trampo-planning`): drafts an epic and its items, a task or bug description, acceptance criteria
+- [x] **Planning**: drafts an epic and its items, a task or bug description, acceptance criteria
   and a size. Needs nothing, not even the core. [Planning](modules/planning/README.md)
-- [x] **Practices** (`trampo-practices`): reproduce a bug before fixing it, design principles in a set order, watch a
+- [x] **Practices**: reproduce a bug before fixing it, design principles in a set order, watch a
   change after it lands, and question a plan until every decision in it is agreed. Needs nothing, not even the core.
   [Practices](modules/practices/README.md)
-- [x] **Card mode** (`trampo-mode-card`): one work item from intake to done, with a premise check, slices built
+- [x] **Card mode**: one work item from intake to done, with a premise check, slices built
   test first, and an independent QA verdict the close checks.
-- [x] **Triage** (`trampo-mode-triage`): alarms and incidents, an index row for every triage, prior art first.
-- [x] **Review** (`trampo-mode-review`): one change reviewed read-only, with evidence rules checked in code.
-- [x] **Epic runs** (`trampo-mode-run`): a controller drives several cards with one worker each.
+- [x] **Triage**: alarms and incidents, an index row for every triage, prior art first.
+- [x] **Review**: one change reviewed read-only, with evidence rules checked in code.
+- [x] **Epic runs**: a controller drives several cards with one worker each.
   [Controllers and agents](docs/wiki/Controllers-and-agents.md)
-- [x] **Unattended agents** (`trampo-mode-agents`): card agent, review agent, agents monitor, release monitor, card
+- [x] **Unattended agents**: card agent, review agent, agents monitor, release monitor, card
   triage. A person still releases.
 - [x] **Unattended review agent** that learns from corrections: a person's correction becomes a candidate lesson a
   person accepts. [Controllers and agents](docs/wiki/Controllers-and-agents.md)
 - [ ] **Unattended delivery for low-risk work.** [Roadmap](ROADMAP.md)
 
-Each part installs on its own. A tracker, a chat tool, a code host, monitoring, an evidence store, the team's
+Every part ships in the one plugin; a workspace uses the modes its setup chose. A tracker, a chat tool, a code host, monitoring, an evidence store, the team's
 findings and a package's published versions are seven core slots the team fills with its own programs; until then each slot is a stub and the assistant
 asks a person to do that step. A workspace uses only the slots its parts declare, and a team may declare a slot of its own.
 [The parts](docs/wiki/The-parts.md) and [Slots and adapters](docs/wiki/Slots-and-adapters.md) say what each part
@@ -266,14 +262,14 @@ flowchart TD
 Status: 0.10.6. The core, the person-run modes, epic runs, unattended agents, review, the findings agent, approval colours, the release gate and unattended delivery of Green work on trial, with a mock for each slot.
 Not yet published. Changes per version: [CHANGELOG.md](CHANGELOG.md). Planned next: [ROADMAP.md](ROADMAP.md).
 
-After an upgrade, update the marketplace, then each plugin you installed, then start a new session:
+After an upgrade, update the marketplace and the plugin, then start a new session:
 
 ```bash
 claude plugin marketplace update
-claude plugin update trampo-core@trampo
+claude plugin update trampo@trampo
 ```
 
-Repeat the last line for each part. `doctor` fails while the workspace pins a `core_version` other than the
+`doctor` fails while the workspace pins a `core_version` other than the
 installed core.
 
 ## Pages

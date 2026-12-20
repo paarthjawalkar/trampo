@@ -51,7 +51,7 @@ write a disposition until each of these is answered:
 | Am I about to state a mechanism I inferred and did not read? | Read the rule, the definition, the code. A rendered label is not a definition |
 
 **An unreadable payload is a finding, and it is raised.** Write `OPEN: payload unreachable`, name the access that
-would settle it, draft the work item with `/trampo-planning:write-task-description` and show it; create it only on a yes. It does not close as no-action: a signal
+would settle it, draft the work item with `/trampo:write-task-description` and show it; create it only on a yes. It does not close as no-action: a signal
 never decoded cannot be judged. Raise it against the wall, not the incident: the wall outlives the incident.
 
 ## 2. Disposition
@@ -102,7 +102,7 @@ cleanup. Never write an incident up from memory weeks later: say the evidence is
 Someone is waiting, so the triage covers three things in order. **Answer them:** draft a reply the person who relays
 it can use as written, within what the product and policy allow, and show it before it is sent. **Make the next one
 fast:** what would let the front line settle this kind alone, or reach the team sooner; record it in `actions.md`.
-**Cards, optionally:** draft the items that remove the cause with `/trampo-planning:write-task-description`, scoped to
+**Cards, optionally:** draft the items that remove the cause with `/trampo:write-task-description`, scoped to
 stay safe and testable; creating one is draft, show, wait (`slot.py . tracker create <file>` on a yes).
 
 ## 6. Capture the queries

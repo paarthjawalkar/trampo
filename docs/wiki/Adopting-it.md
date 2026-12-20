@@ -31,20 +31,16 @@ flowchart TD
   i --> j["10. Each other person clones<br/>the shared repository"]
 ```
 
-1. **Install the core.** Add the marketplace and install the core:
+1. **Install Trampo.** Add the marketplace and install the one plugin, which carries the core and every part:
 
    ```bash
    claude plugin marketplace add trampo-framework/trampo
-   claude plugin install trampo-core@trampo
+   claude plugin install trampo@trampo
    ```
 
-2. **Install the parts you want.** See [The parts](The-parts.md) for what each needs. For example:
+2. **Choose the parts in the interview.** See [The parts](The-parts.md) for what each needs.
 
-   ```bash
-   claude plugin install trampo-mode-adhoc@trampo
-   ```
-
-3. **Open an empty folder and run `/trampo-core:setup`.** Setup refuses if `workspace.yaml` already exists.
+3. **Open an empty folder and run `/trampo:setup`.** Setup refuses if `workspace.yaml` already exists.
 
 4. **Answer the interview.** One question at a time, each with a recommended answer. It covers:
    - the team and its code repositories
@@ -68,11 +64,11 @@ flowchart TD
    If the first share did not go through, setup says what a person has to arrange (an address, an empty
    repository, access).
 
-8. **Run `/trampo-core:doctor`.** It must report no failures. Read its warnings. Each gate with no backstop is
+8. **Run `/trampo:doctor`.** It must report no failures. Read its warnings. Each gate with no backstop is
    one.
 
-9. **Run a first session.** For example `/trampo-mode-adhoc:adhoc`. With the runbooks part installed and code
-   repositories named, the first thing to run is `/trampo-runbooks:first-load`.
+9. **Run a first session.** For example `/trampo:adhoc`. With the runbooks part installed and code
+   repositories named, the first thing to run is `/trampo:first-load`.
 
 10. **Bring in the rest of the team.** Each other person gets their own copy from the shared address:
     [Joining a workspace](#joining-a-workspace-that-is-already-set-up). On git the next session start installs
@@ -102,16 +98,12 @@ telemetry/events/        one ledger file per session, written by the scripts and
 Someone on your team ran setup and shared the workspace. You join it; you do not run setup again (it refuses where
 a workspace already exists).
 
-1. **Install the same parts.** The workspace's `modes:` list in `workspace.yaml` says which modes it uses, and a
-   `runbooks/` folder means the runbooks part. Add the marketplace and install each, for example:
+1. **Install Trampo.** The one plugin carries every part the workspace's `modes:` list and its `runbooks/` folder
+   use:
 
    ```bash
    claude plugin marketplace add trampo-framework/trampo
-   claude plugin install trampo-core@trampo
-   claude plugin install trampo-mode-card@trampo
-   claude plugin install trampo-planning@trampo
-   claude plugin install trampo-practices@trampo
-   claude plugin install trampo-runbooks@trampo
+   claude plugin install trampo@trampo
    ```
 
    Install the version the workspace pins as `core_version`: `doctor` fails otherwise.
@@ -123,9 +115,9 @@ a workspace already exists).
    team's code live, one full path per line, in `~/.config/trampo/areas` (or `$XDG_CONFIG_HOME/trampo/areas`). You
    write it by hand; a session's write to it is refused.
 4. **Open it.** Start Claude Code in the workspace folder. The first session start installs git's hooks in the
-   workspace repository's own `.git/hooks` folder and nowhere else. Run `/trampo-core:doctor`: it reports
+   workspace repository's own `.git/hooks` folder and nowhere else. Run `/trampo:doctor`: it reports
    `0 failures`.
-5. **Start work.** `/trampo-mode-card:card` for a piece of work, or `/trampo-mode-adhoc:adhoc` when that mode is
+5. **Start work.** `/trampo:card` for a piece of work, or `/trampo:adhoc` when that mode is
    installed. Every session reads the memory and the playbooks the team already wrote, and adds to them when it
    closes.
 
@@ -134,14 +126,14 @@ under `approvers:` in `workspace.yaml`; that file is a control file, so the chan
 
 ## Teaching it a new playbook or skill
 
-- **A playbook for another system.** Run `/trampo-runbooks:first-load` again and name the new repository or
+- **A playbook for another system.** Run `/trampo:first-load` again and name the new repository or
   document folder. It drafts a system runbook and its flows, and the list of questions reading did not settle.
 - **What a piece of work learns.** Nothing extra to run: a card's close writes the system facts it learned into
   `runbooks/systems/<system>.md` or `runbooks/flows/<flow>.md`, and each correction a person made becomes a memory
   entry under `memory/`.
 - **Checking a playbook is true.** Replay runs a flow from the file alone on the team's test environment, and only
   that marks it verified. It is off until an approver adds the test environment to `workspace.yaml`; then run
-  `/trampo-runbooks:replay`. See `modules/runbooks/README.md`.
+  `/trampo:replay`. See `modules/runbooks/README.md`.
 - **A new skill.** The first load suggests skills in `sessions/first-load/skills.md` and drafts each one as
   `proposals/skill-<name>.md`. A skill is added only when an approver names it ("Yes, add skills/<name>"); it is then
   written to `.claude/skills/<name>/SKILL.md` in the workspace, and it reaches
@@ -188,16 +180,12 @@ has opened for it" until the worker has opened its session.
 ## Upgrading later
 
 An installed plugin can keep running an older copy after its source has moved on. After every upgrade update the
-marketplace, then each plugin you installed by name, then start a new session:
+marketplace and the plugin, then start a new session:
 
 ```bash
 claude plugin marketplace update
-claude plugin update trampo-core@trampo
-claude plugin update trampo-mode-adhoc@trampo
+claude plugin update trampo@trampo
 ```
-
-Repeat the last line once for each part you installed. The `name@trampo` spelling follows the install command.
-The update command has not been run with it yet.
 
 Unless a changelog entry says more, upgrading means setting `core_version` in `workspace.yaml` to the new version.
 That file is a control file, so the change waits for an approver. From 0.4.6 an approver names a control folder by

@@ -7,7 +7,7 @@ description: Write up a problem with Trampo as a masked, ready-to-file issue tha
 
 Run, in the workspace, with a one-line note of what the person was doing:
 
-`python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/report_issue.py" . --note "<what they were doing>"`
+`python3 -B "${CLAUDE_PLUGIN_ROOT}/core/scripts/report_issue.py" . --note "<what they were doing>"`
 
 Add `--step "<the step that failed>"` and `--error "<the error text>"` when there is one (`--error -` reads it from
 standard input). It writes `reports/issue-<date>.md` and nothing else, and sends nothing.

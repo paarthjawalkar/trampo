@@ -1,0 +1,22 @@
+{
+  "name": "trampo",
+  "version": "0.10.6",
+  "description": "A team's working system with an assistant, made reusable: the core rules, hooks and setup, the modes, runbooks, planning and practices, in one plugin",
+  "author": {
+    "name": "Trampo maintainers"
+  },
+  "license": "Apache-2.0",
+  "skills": [
+    "./core/skills",
+    "./modules/mode-adhoc/skills",
+    "./modules/mode-agents/skills",
+    "./modules/mode-card/skills",
+    "./modules/mode-review/skills",
+    "./modules/mode-run/skills",
+    "./modules/mode-triage/skills",
+    "./modules/planning/skills",
+    "./modules/practices/skills",
+    "./modules/runbooks/skills"
+  ],
+  "hooks": "./core/hooks/hooks.json"
+}

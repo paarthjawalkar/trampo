@@ -14,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import common  # noqa: E402
 import approval  # noqa: E402
 import doctor  # noqa: E402
 import slot  # noqa: E402
@@ -38,17 +39,16 @@ def product_text():
 
 
 class Shipped(unittest.TestCase):
-    def test_the_marketplace_lists_the_core_and_every_module_folder_and_nothing_else(self):
-        listed = [p['source'] for p in json.loads((ROOT / '.claude-plugin/marketplace.json').read_text())['plugins']]
-        self.assertEqual(listed[0], './core')
-        self.assertEqual(sorted(listed[1:]), sorted(f'./modules/{d.name}' for d in (ROOT / 'modules').iterdir() if d.is_dir()))
+    def test_the_plugin_reaches_the_core_and_every_module_folder_and_nothing_else(self):
+        listed = json.loads((ROOT / '.claude-plugin/plugin.json').read_text())['skills']
+        self.assertEqual(listed[0], './core/skills')
+        self.assertEqual(sorted(listed[1:]), sorted(f'./modules/{d.name}/skills' for d in (ROOT / 'modules').iterdir() if d.is_dir()))
         for mode in MODES:
-            self.assertIn(f'./modules/mode-{mode}', listed)
+            self.assertIn(f'./modules/mode-{mode}/skills', listed)
 
     def test_every_manifest_carries_the_core_version(self):
         for mode in MODES:
             top = ROOT / 'modules' / f'mode-{mode}'
-            self.assertEqual(json.loads((top / '.claude-plugin/plugin.json').read_text())['version'], testenv.VERSION, mode)
             self.assertIn(f'version: {testenv.VERSION}\n', (top / 'module.md').read_text(), mode)
 
     def test_each_mode_ships_its_skill_its_working_instructions_and_its_templates(self):
@@ -78,12 +78,12 @@ class Readiness(unittest.TestCase):
         text = (ROOT / 'core/skills/readiness/SKILL.md').read_text()
         self.assertIn('\nname: readiness\n', text.split('---')[1])
         for rel in re.findall(r'\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+\w)', text):
-            self.assertTrue((ROOT / 'core' / rel).is_file(), rel)
+            self.assertTrue(rel.startswith('core/') and (ROOT / rel).is_file(), rel)
         self.assertEqual(sorted(ROOT.glob('modules/*/skills/readiness')) + sorted(ROOT.glob('modules/*/templates/readiness.md')), [])
         for mode in MODES:
             top = ROOT / 'modules' / f'mode-{mode}'
             if any('`readiness` skill' in f.read_text() for f in top.rglob('*.md')):
-                self.assertIn('trampo-core', json.loads((top / '.claude-plugin/plugin.json').read_text())['dependencies'], mode)
+                self.assertIn('core', common.listed(common.parse_yaml((top / 'module.md').read_text().split('---')[1]), 'depends'), mode)
 
     def section(self, head):
         text = (ROOT / 'core/skills/readiness/SKILL.md').read_text()

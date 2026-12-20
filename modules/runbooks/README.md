@@ -20,23 +20,22 @@ A runbook written from reading is a draft. Reading code alone gets sign-in scree
 database engine wrong, so nothing here presents a draft as fact: every traced step carries a stamp until a replay
 has run it.
 
-## Install it alone
+## Install it
 
-It needs the core and nothing else: no card mode, no triage, no slots filled.
+It ships in the `trampo` plugin and needs the core and nothing else: no card mode, no triage, no slots filled.
 
 ```bash
 claude plugin marketplace add trampo-framework/trampo
-claude plugin install trampo-core@trampo
-claude plugin install trampo-runbooks@trampo
+claude plugin install trampo@trampo
 ```
 
-In an empty folder run `/trampo-core:setup` and choose no modes. Then `/trampo-runbooks:first-load` copies
+In an empty folder run `/trampo:setup` and choose no modes. Then `/trampo:first-load` copies
 `runbooks/README.md` and `modes/runbooks.md` into the workspace on its first run. In a workspace that already
 exists, the same command adds them and changes nothing else.
 
 ## Day one
 
-`/trampo-runbooks:first-load`, with the person at the keyboard:
+`/trampo:first-load`, with the person at the keyboard:
 
 1. It asks whether the team has a test environment. Without one, replay stays off.
 2. The person names the repositories and document folders. Each is pinned to its commit.
@@ -63,13 +62,13 @@ runbooks:
   test_environment: <the name the team uses for it>
 ```
 
-Then `/trampo-runbooks:replay`. `runbooks.py verify` is the only thing that writes `verified`, and only from a
+Then `/trampo:replay`. `runbooks.py verify` is the only thing that writes `verified`, and only from a
 record that says the flow passed as written. Editing a step afterwards sets the flow back; correcting a note does
 not.
 
 ## The health check
 
-`/trampo-core:doctor` picks this part up when it is installed beside the core, and reports: a runbook missing
+`/trampo:doctor` picks this part up when it is installed beside the core, and reports: a runbook missing
 from the index; a flow marked verified with no replay record, or edited since; a step with no label, or traced from
 code with no stamp; a machine-local path; a system file with no `## Local` section; a drafted skill that depends on
 the workspace, or was added with no approver. `scripts/health.py <workspace>` runs the same checks alone.

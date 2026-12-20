@@ -5,12 +5,12 @@ description: Check a Trampo workspace's health and explain what to fix. Use for 
 
 # Doctor
 
-Run `python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.py" .` in the workspace. It exits 1 on any failure. Read every
+Run `python3 -B "${CLAUDE_PLUGIN_ROOT}/core/scripts/doctor.py" .` in the workspace. It exits 1 on any failure. Read every
 line to the person in plain words; fix what is yours to fix and say what is theirs. The health check is a tool a
 person or a session runs. It is not a gate.
 
 Its first line says `telemetry: off`, or `telemetry: on, sending to <endpoint>, last sent <week>`. Read it out. To see
-the next export, run `python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" . preview`; when the person says to stop
+the next export, run `python3 -B "${CLAUDE_PLUGIN_ROOT}/core/scripts/telemetry.py" . preview`; when the person says to stop
 sending, run `telemetry.py . off` and read out what it prints. `TELEMETRY.md` at the root says what is sent.
 
 **Failures** (the workspace is wrong):

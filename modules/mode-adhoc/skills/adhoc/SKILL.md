@@ -4,7 +4,7 @@ description: Open or resume an ad-hoc session in a Trampo workspace, for work th
 ---
 
 Run the core `session` skill, kind `adhoc`, and follow `modes/adhoc.md` in the workspace. The team owns that file and
-may have changed it; it wins over anything here. A new record starts from `${CLAUDE_PLUGIN_ROOT}/templates/session.md`,
+may have changed it; it wins over anything here. A new record starts from `${CLAUDE_PLUGIN_ROOT}/modules/mode-adhoc/templates/session.md`,
 copied to `sessions/<slug>/session.md`.
 
 A work item to build is a card (`card` skill). An alarm or a report to judge is a triage (`triage` skill).

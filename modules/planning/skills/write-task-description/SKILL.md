@@ -10,7 +10,7 @@ without asking. Lean, context first, and no heavier than the work demands. Most 
 sentences plus a short list: resist padding a simple task into a full user story.
 
 Read the house style first: the file the project's CLAUDE.md or AGENTS.md names, or
-`${CLAUDE_PLUGIN_ROOT}/house-style.md`. Its markup rules win over the examples here. Calibration examples for each
+`${CLAUDE_PLUGIN_ROOT}/modules/planning/house-style.md`. Its markup rules win over the examples here. Calibration examples for each
 shape are in `reference/examples.md`; read them before drafting.
 
 > Scope. This skill writes Task and Bug descriptions. For a Story's Given/When/Then contract, use

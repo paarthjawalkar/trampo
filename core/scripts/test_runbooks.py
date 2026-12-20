@@ -83,12 +83,10 @@ class Case(unittest.TestCase):
 
 
 class Shipped(unittest.TestCase):
-    def test_the_part_is_in_the_marketplace_at_the_core_version_and_depends_on_the_core_alone(self):
-        listed = json.loads((ROOT / '.claude-plugin/marketplace.json').read_text())['plugins']
-        self.assertIn('./modules/runbooks', [p['source'] for p in listed])
-        meta = json.loads((PART / '.claude-plugin/plugin.json').read_text())
-        self.assertEqual((meta['name'], meta['version'], meta['dependencies']), ('trampo-runbooks', testenv.VERSION, ['trampo-core']))
-        self.assertIn(f'version: {testenv.VERSION}\n', (PART / 'module.md').read_text())
+    def test_the_part_is_in_the_plugin_at_the_core_version_and_depends_on_the_core_alone(self):
+        self.assertIn('./modules/runbooks/skills', json.loads((ROOT / '.claude-plugin/plugin.json').read_text())['skills'])
+        head = common.parse_yaml((PART / 'module.md').read_text().split('---')[1])
+        self.assertEqual((head['name'], str(head['version']), common.listed(head, 'depends')), ('runbooks', testenv.VERSION, ['core']))
 
     def test_it_ships_its_skills_seeds_templates_and_scripts(self):
         for rel in ('skills/first-load/SKILL.md', 'skills/replay/SKILL.md', 'seeds/modes/runbooks.md', 'seeds/runbooks/README.md',
@@ -163,10 +161,10 @@ class StandAlone(Case):
         self.assertEqual(doctor.check(self.ws), ([], []))
         self.assertEqual([r['status'] for r in runbooks.flow_rows(self.ws)], ['not-yet-replayed'])
 
-    def test_the_health_check_says_so_when_the_folder_exists_and_the_part_is_not_installed(self):
+    def test_the_health_check_says_so_when_the_folder_exists_and_the_part_is_missing(self):
         from unittest import mock
         with mock.patch.object(doctor, 'part_checks', return_value=([], [], [])):
-            self.assertTrue(any('runbooks/' in w and 'not installed' in w for w in doctor.check(self.ws)[1]))
+            self.assertTrue(any('runbooks/' in w and 'missing from this install' in w for w in doctor.check(self.ws)[1]))
 
 
 class HealthCheck(Case):

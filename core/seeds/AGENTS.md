@@ -2,7 +2,7 @@
 
 One workspace for the team's work with an assistant. It holds the working instructions for each mode (`modes/`), the
 shared memory they read (`memory/`), the record of every session (`sessions/`, `incidents/`) and the ledger that says
-whether the work is getting better (`telemetry/events/`). The core rules come from the `trampo-core` plugin; the
+whether the work is getting better (`telemetry/events/`). The core rules come from the `trampo` plugin; the
 team's own additions are in `constitution.md`, which can add to a core rule and never remove one.
 
 ## Modes
@@ -104,9 +104,9 @@ refusal says, or put it in "Needs you".
 
 ### A runtime without the hooks
 
-The hooks run in Claude Code (the `trampo-core` plugin) and in Pi (the trampo package). In any other runtime nothing
+The hooks run in Claude Code (the `trampo` plugin) and in Pi (the trampo package). In any other runtime nothing
 reminds, refuses or holds a turn, so do their work by hand. The scripts are in `<core>/scripts`, the core as
-installed on the machine that ran setup; on another machine, use the folder of its own installed `trampo-core`.
+installed on the machine that ran setup; on another machine, use the `core` folder of its own installed `trampo` plugin.
 
 - Before the first answer: `python3 -B <core>/scripts/event.py open --ws . --kind <kind> --subject <slug>`. A
   follow-up on a subject closed minutes ago resumes that subject's record instead of starting a second one.

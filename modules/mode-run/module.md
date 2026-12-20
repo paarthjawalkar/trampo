@@ -1,6 +1,10 @@
 ---
 name: mode-run
 version: 0.10.6
+depends:
+  - core
+  - planning
+  - practices
 kind: run
 seeds:
   - seeds/modes/run.md

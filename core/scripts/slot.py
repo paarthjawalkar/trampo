@@ -29,7 +29,7 @@ SLOTS = ('tracker', 'ask', 'code-host', 'monitoring', 'evidence', 'findings', 'p
 CORE = Path(__file__).resolve().parent.parent
 NAME = re.compile(r'[a-z][a-z0-9-]{0,39}')
 STUB = ('#!/bin/sh\n# Stub. The team replaces this file with its own program for the {0} slot.\n'
-        '# The contract (verbs, what to print, exit status) is in protocols/slots.md of the trampo-core plugin.\n'
+        '# The contract (verbs, what to print, exit status) is in core/protocols/slots.md of the trampo plugin.\n'
         'echo "the {0} slot is not filled in: the team writes slots/{0}" >&2\nexit 3\n')
 NOT_FILLED, TIMED_OUT = 3, 124
 TIMEOUT = 60
@@ -97,7 +97,7 @@ def needed_by(modes):
     parts = setup.installed_parts()
     try:
         texts = [(CORE / 'module.md').read_text(encoding='utf-8')] + [
-            (parts[name] / 'module.md').read_text(encoding='utf-8') for name in setup.needs(f'trampo-mode-{m}' for m in modes)]
+            (parts[name] / 'module.md').read_text(encoding='utf-8') for name in setup.needs(f'mode-{m}' for m in modes)]
     except (KeyError, OSError):
         return dict.fromkeys(SLOTS, True)
     out = {}

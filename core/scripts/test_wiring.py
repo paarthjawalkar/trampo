@@ -16,6 +16,7 @@ import testenv  # noqa: E402
 import common  # noqa: E402
 
 ROOT = HERE.parent
+PLUGIN = ROOT.parent
 WIRING = json.loads((ROOT / 'hooks' / 'hooks.json').read_text())['hooks']
 SHELL_TOOLS = ('Bash', 'mcp__plugin_context-mode_context-mode__ctx_execute', 'mcp__plugin_context-mode_context-mode__ctx_batch_execute',
                'mcp__plugin_context-mode_context-mode__ctx_execute_file')
@@ -33,8 +34,8 @@ def fire(event, data, tool=None):
     """Run every registered command as the host would: [(exit status, stdout, stderr)]."""
     out = []
     for command in registered(event, tool):
-        r = subprocess.run(command.replace('${CLAUDE_PLUGIN_ROOT}', str(ROOT)), shell=True, input=json.dumps(data),
-                           capture_output=True, text=True, env={**os.environ, 'CLAUDE_PLUGIN_ROOT': str(ROOT)})
+        r = subprocess.run(command.replace('${CLAUDE_PLUGIN_ROOT}', str(PLUGIN)), shell=True, input=json.dumps(data),
+                           capture_output=True, text=True, env={**os.environ, 'CLAUDE_PLUGIN_ROOT': str(PLUGIN)})
         out.append((r.returncode, r.stdout, r.stderr))
     return out
 

@@ -1,6 +1,8 @@
 ---
 name: mode-review
 version: 0.10.6
+depends:
+  - core
 kind: review
 seeds:
   - seeds/modes/review.md

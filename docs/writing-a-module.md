@@ -1,16 +1,16 @@
 # Writing a mode
 
-A mode is a folder with one layout, whether it ships upstream as a plugin or lives in a team's own repository.
+A mode is a folder with one layout, whether it ships upstream under `modules/` in the `trampo` plugin or lives in a
+team's own repository.
 
 ```
 mode-<name>/
-  module.md                    manifest: name, version, the ledger kind, the seeds, the slot verbs it calls
+  module.md                    manifest: name, version, the parts it depends on, the ledger kind, the seeds, the slot verbs it calls
   skills/<name>/SKILL.md       thin: open through the core session skill, then follow modes/<name>.md
   seeds/modes/<name>.md        the working instructions, copied into the workspace by setup
   seeds/...                    any other file the mode needs in the workspace
   templates/                   the records the mode fills
   scripts/<kind>.py            only for a part that ships an agent kind: its tick and FIELDS
-  .claude-plugin/plugin.json   only for a mode that ships as a plugin
 ```
 
 - **The substance goes in the seeded mode file, not the skill.** The team owns `modes/<name>.md` once setup has copied
@@ -27,4 +27,6 @@ mode-<name>/
   the file in the part that holds its `tick` and `FIELDS` (`findings: scripts/findings_agent.py`). The core runs it once
   the part is installed beside it at its version, and its ledger lines carry that kind. A kind another part or the core
   already has, or a file that is not in the part, is refused with its reason.
-- **Its version is the core's.** Upstream modes are listed in `.claude-plugin/marketplace.json`.
+- **Its version is the core's**, in its `module.md`. Upstream modes ship in the one plugin, whose manifest
+  (`.claude-plugin/plugin.json`) lists each mode's `skills/` folder. The parts it needs go under `depends:`
+  (`core`, `planning`, `practices`); setup reads them to tell which slots and seeds a chosen mode brings.

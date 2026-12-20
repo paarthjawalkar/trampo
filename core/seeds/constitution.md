@@ -1,6 +1,6 @@
 # <team name>: team constitution
 
-The team's own rules, added to the core rules of the `trampo-core` plugin. A rule here can add to a core rule and
+The team's own rules, added to the core rules of the `trampo` plugin. A rule here can add to a core rule and
 never remove one. A control file: it changes on an approver's yes naming constitution.md.
 
 - **Writing:** no em dashes, en dashes or other machine-written tells in prose (docs, commit messages, tracker and

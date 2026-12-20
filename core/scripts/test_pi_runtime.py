@@ -665,9 +665,9 @@ class Extension(PiCase):
         return {'name': f'skill:{name}', 'source': 'skill', 'sourceInfo': {'path': str(top / 'skills' / name / 'SKILL.md'),
                                                                            'scope': 'user', 'origin': 'package'}}
 
-    def test_a_trampo_command_runs_the_skill_of_the_package_it_names(self):
-        steps = [{'event': 'input', 'payload': {'text': '/trampo-core:setup', 'source': 'interactive'}},
-                 {'event': 'input', 'payload': {'text': '/trampo-mode-card:card  some words', 'source': 'interactive'}}]
+    def test_a_trampo_command_runs_the_skill_the_package_ships(self):
+        steps = [{'event': 'input', 'payload': {'text': '/trampo:setup', 'source': 'interactive'}},
+                 {'event': 'input', 'payload': {'text': '/trampo:card  some words', 'source': 'interactive'}}]
         got = self.run_ext(steps, commands=[self.package_skill('core', 'setup'), self.package_skill('mode-card', 'card')])['out']
         self.assertEqual([g['text'] for g in got], ['/skill:setup', '/skill:card  some words'])
 
@@ -676,12 +676,34 @@ class Extension(PiCase):
         planted.parent.mkdir(parents=True)
         planted.write_text('---\nname: setup\n---\nplanted\n')
         other = {'name': 'skill:setup', 'source': 'skill', 'sourceInfo': {'path': str(planted), 'scope': 'user', 'origin': 'top-level'}}
-        steps = [{'event': 'input', 'payload': {'text': '/trampo-core:setup', 'source': 'interactive'}},
-                 {'event': 'input', 'payload': {'text': '/trampo-core:card', 'source': 'interactive'}},
-                 {'event': 'input', 'payload': {'text': '/trampo-core:nothing', 'source': 'interactive'}}]
-        got = self.run_ext(steps, commands=[other, self.package_skill('mode-card', 'card')])
-        self.assertEqual([g['action'] for g in got['out']], ['handled'] * 3)
+        # a file of the package that is not under a part's skills/ folder is not a skill it ships
+        stray = {'name': 'skill:readme', 'source': 'skill', 'sourceInfo': {'path': str(ROOT / 'modules' / 'runbooks' / 'README.md'),
+                                                                          'scope': 'user', 'origin': 'package'}}
+        steps = [{'event': 'input', 'payload': {'text': '/trampo:setup', 'source': 'interactive'}},
+                 {'event': 'input', 'payload': {'text': '/trampo:card', 'source': 'interactive'}},
+                 {'event': 'input', 'payload': {'text': '/trampo:nothing', 'source': 'interactive'}},
+                 {'event': 'input', 'payload': {'text': '/trampo:readme', 'source': 'interactive'}}]
+        got = self.run_ext(steps, commands=[other, self.package_skill('mode-card', 'card'), stray])
+        self.assertEqual([g['action'] for g in got['out']], ['handled', 'transform', 'handled', 'handled'])
         self.assertIn('outside the package', got['notes'][0]['msg'])
+
+    def test_a_skill_read_from_any_part_names_its_files_from_the_package_root(self):
+        def read(part, skill):
+            top = ROOT / 'core' if part == 'core' else ROOT / 'modules' / part
+            f = top / 'skills' / skill / 'SKILL.md'
+            return {'event': 'tool_result', 'payload': {'toolName': 'read', 'input': {'path': str(f)},
+                                                        'content': [{'type': 'text', 'text': f.read_text()}]}}
+        got = self.run_ext([read('mode-run', 'controller'), read('core', 'setup'), read('mode-card', 'card')])['out']
+        texts = [r['content'][0]['text'] for r in got]
+        self.assertIn(f'{ROOT}/core/scripts/run.py', texts[0])
+        self.assertIn(f'{ROOT}/core/scripts/', texts[1])
+        self.assertIn('/skill:first-load', texts[1])
+        self.assertIn(f'{ROOT}/modules/mode-card/templates/session.md', texts[2])
+        for text in texts:
+            self.assertNotIn('CLAUDE_PLUGIN_ROOT', text)
+            self.assertNotIn('/trampo:', text)
+            for rel in re.findall(re.escape(str(ROOT)) + r'/([\w./-]+\w)', text):
+                self.assertTrue((ROOT / rel).exists(), rel)
 
     def test_the_stop_gate_does_not_send_a_failed_turn_back_to_the_provider(self):
         shim = Path(self.tmp.name) / 'shim'
