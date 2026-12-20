@@ -162,8 +162,8 @@ What a person still does with unattended agents:
 - An agent is never an approver. The health check fails a name that is both.
 - An unattended agent has no person to ask, so the backstop matters most here: a credential its account does not
   hold, or the other system's own approval step.
-- A worker loads the hooks only if the plugin is enabled for its session. The printed start command names the core
-  plugin's folder for that reason. `run.py state` says per worker whether the gate hook was seen.
+- A worker loads the hooks only if the plugin is enabled for its session. The printed start command names the trampo
+  plugin's folder, the repository root, for that reason. `run.py state` says per worker whether the gate hook was seen.
 - Sub-agents a worker starts are not known to load hooks.
 - The tick has no real runtime in its tests. A fake launch program stands in.
 - The mock's branch rule is a model of a code host's, not a copy of one.

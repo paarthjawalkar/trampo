@@ -6,7 +6,7 @@ description: Create a new Trampo workspace for a team. Interviews the team, then
 # Setup: interview, then build from the seeds
 
 Run in the folder that will become the workspace. Refuse if `workspace.yaml` already exists; offer `doctor` instead.
-`EV` means `python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/event.py"`.
+`EV` means `python3 -B "${CLAUDE_PLUGIN_ROOT}/core/scripts/event.py"`.
 
 ## 0. Lite or full
 
@@ -31,7 +31,7 @@ then go to section 2. Everything else is set by the build, and the summary shows
 card mode, people hours and agent hours the working week (Monday to Friday, 09:00 to 17:00 in the team's zone, agents following it), a change outside the workspace waits for the approver, the repositories' folders go into the person's own
 `areas` file so edits there go ahead, no gated commands (as in the full interview's recommended answers), the slots
 stay stubs, only the seeded team rules (writing, delegation, brevity), and the seed's review and size numbers. A control-file change still asks. Copying the card mode's and the runbooks part's seeds is done by the build. To change any default, run the
-full interview instead. Once built, the runbooks part's first load (`/trampo-runbooks:first-load`) is the next step.
+full interview instead. Once built, the runbooks part's first load (`/trampo:first-load`) is the next step.
 
 ## 1. Interview
 
@@ -47,7 +47,7 @@ for an approver"). Write down the person's words.
    per line, in the `areas` file beside their `user` file in the machine's config folder. A run binds a worker only to
    a worktree of a listed repository that sits inside one of that person's folders; the assistant never writes
    either half. If yes and the runbooks
-   part is installed, say that its first load (`/trampo-runbooks:first-load`) is the first thing to run once this
+   part is installed, say that its first load (`/trampo:first-load`) is the first thing to run once this
    setup has built the workspace; if it is not installed, say that part exists. The skill lives in that part.
 2. **Storage:** `git` (recommended: every person works in their own clone of one shared repository) or `files`, only
    for a team with no git, in a shared folder. Never both, and never git inside a synced folder.
@@ -97,16 +97,16 @@ for an approver"). Write down the person's words.
     data, and it alone writes its records. A system no core slot covers (a document store, a publishing channel, what
     a release or done means in the team's own process) can become a slot of the team's own later, declared in its own
     contract file (`protocols/slots.md`, "A slot of the team's own").
-    For a trial or a simulated team, offer the mock (`slots: mock`): setup copies `${CLAUDE_PLUGIN_ROOT}/mocks/slot`
+    For a trial or a simulated team, offer the mock (`slots: mock`): setup copies `${CLAUDE_PLUGIN_ROOT}/core/mocks/slot`
     to each of those slot files and writes the shared folder's path in `slots/mock-home`, so every clone reads one world
     (`protocols/slots.md`, "The mock adapter"). A team with no scanner can fill the findings slot from a sheet it keeps:
-    copy `${CLAUDE_PLUGIN_ROOT}/adapters/findings-file` to `slots/findings` and name the folder of sheets in
+    copy `${CLAUDE_PLUGIN_ROOT}/core/adapters/findings-file` to `slots/findings` and name the folder of sheets in
     `slots/findings-folder` (`protocols/slots.md`, "findings"). After filling any slot, run
-    `python3 -B ${CLAUDE_PLUGIN_ROOT}/scripts/slot_contract.py .` and read out what it says: it checks the slots in use.
+    `python3 -B ${CLAUDE_PLUGIN_ROOT}/core/scripts/slot_contract.py .` and read out what it says: it checks the slots in use.
     Offer a findings setup only when the team will fill the findings slot and the summary lists it. A findings setup
     is the team's own control file, `findings/<name>.yaml`: which of the slot's sources a findings agent acts on, the
     ranks, the guards it never breaks, the proof and the output. Name the ready-made ones (each file in
-    `${CLAUDE_PLUGIN_ROOT}/findings/`, security first), ask which ready-made one to start from, or none, and write its
+    `${CLAUDE_PLUGIN_ROOT}/core/findings/`, security first), ask which ready-made one to start from, or none, and write its
     name under `findings` in the answers. The build writes it on the same yes as the rest of the summary. It starts with
     no source classed: each source the slot lists is unmapped, counted and never touched, until the team classes it
     under `sources:`, on an approver's yes naming `findings/` or the file. The security setup also needs the packages
@@ -150,7 +150,7 @@ does not name one, ask once for the team's zone (such as `Europe/Paris`) and wri
 You do not write `workspace.yaml`, `constitution.md`, the slots or `memory/shared/approval-gates.md` yourself, and you
 never ask a person to type a command: not to add an approver, not to start a repository, not to share. One command
 builds the control files, on the person's typed agreement to a summary. `SETUP` is
-`python3 -B ${CLAUDE_PLUGIN_ROOT}/scripts/setup.py`.
+`python3 -B ${CLAUDE_PLUGIN_ROOT}/core/scripts/setup.py`.
 
 1. Write the interview's answers to a file in the folder (`setup-answers.yaml`), in the form the head of `setup.py`
    lists: `team`, `storage`, `branch`, `remote`, `approvers`, `modes`, `repositories`, `gated_commands`, `backstops`,

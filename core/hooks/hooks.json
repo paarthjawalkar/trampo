@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks.py gate",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/core/scripts/hooks.py gate",
             "timeout": 15
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks.py post-tool",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/core/scripts/hooks.py post-tool",
             "timeout": 15
           }
         ]
@@ -30,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks.py index",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/core/scripts/hooks.py index",
             "timeout": 5
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks.py start",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/core/scripts/hooks.py start",
             "timeout": 20
           }
         ]
@@ -51,12 +51,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks.py needs-you",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/core/scripts/hooks.py needs-you",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks.py sync-gate",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/core/scripts/hooks.py sync-gate",
             "timeout": 20
           }
         ]
@@ -67,7 +67,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks.py touch",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}\"/core/scripts/hooks.py touch",
             "timeout": 5
           }
         ]

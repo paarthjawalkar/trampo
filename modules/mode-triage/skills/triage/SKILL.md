@@ -5,7 +5,7 @@ description: Triage an alarm, a notice or a report in a Trampo workspace, decide
 
 Open through the core `session` skill (kind `triage`, subject the incident id, `--source` the channel), then follow
 `modes/triage.md` in the workspace. The team owns that file and may have changed it; it wins over anything here. An
-incident folder starts from `${CLAUDE_PLUGIN_ROOT}/templates/incident/`, copied to `incidents/<YYYY-MM-DD>-<slug>/`.
+incident folder starts from `${CLAUDE_PLUGIN_ROOT}/modules/mode-triage/templates/incident/`, copied to `incidents/<YYYY-MM-DD>-<slug>/`.
 
 Triage records and explains; it never fixes. Production reads follow the rule in `AGENTS.md`: the redacting
 monitoring slot only, counts and single values where no filter exists, never from a sandboxed or unattended worker. Read the reporter's own evidence before opening a terminal. Close

@@ -20,13 +20,14 @@ Item types, the point scale, the planning window, markup and the team's referenc
 project's CLAUDE.md or AGENTS.md, for example `House style for work items: docs/house-style.md`. The team's file wins
 over the default and over the skills.
 
-## Install it alone
+## Install it
 
-It needs nothing else: no core, no slot, no mode.
+It ships in the `trampo` plugin and needs nothing else: no workspace, no slot, no mode. Its skills work in any
+project once the plugin is installed.
 
 ```bash
 claude plugin marketplace add trampo-framework/trampo
-claude plugin install trampo-planning@trampo
+claude plugin install trampo@trampo
 ```
 
 ## With the rest of Trampo

@@ -364,7 +364,7 @@ class Seeds(Case):
                           'std-06': 'MAJOR', 'std-07': 'MAJOR', 'std-08': 'MAJOR', 'std-09': 'MINOR'})
         flat = self.flat('seeds/memory/review/standards.md').lower()
         for words in ('secret', 'sign-in', 'untrusted input', 'money', 'error', 'each changed branch',
-                      '/trampo-practices:code-principles', "safety first, then yagni, occam's razor, solid, dry, miller's law"):
+                      '/trampo:code-principles', "safety first, then yagni, occam's razor, solid, dry, miller's law"):
             self.assertIn(words, flat)
         self.assertEqual(text.count('**Evidence:** none yet'), 9)
 

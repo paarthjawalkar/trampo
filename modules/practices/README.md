@@ -14,13 +14,14 @@ any session, with any tools.
 - **grill-me:** question a plan one point at a time, each with a recommended answer, until every decision in it is
   agreed or marked open. Written after the grilling skill by Matt Pocock (MIT licence); Trampo's NOTICE file records it.
 
-## Install it alone
+## Install it
 
-It needs nothing else: no core, no slot, no mode.
+It ships in the `trampo` plugin and needs nothing else: no workspace, no slot, no mode. Its skills work in any
+project once the plugin is installed.
 
 ```bash
 claude plugin marketplace add trampo-framework/trampo
-claude plugin install trampo-practices@trampo
+claude plugin install trampo@trampo
 ```
 
 ## With the rest of Trampo

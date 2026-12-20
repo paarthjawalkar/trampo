@@ -928,7 +928,7 @@ def dispatch(run, item, brief, worktree):
     (work / f'{item}.goal').write_text(goal + '\n', encoding='utf-8')
     # a start typed inside a session inherits the mark of a child session, and a worker so marked saves no transcript
     return ('env -u CLAUDE_CODE_CHILD_SESSION claude --bg "$(cat ' + str(work / f'{item}.goal') + ')" --permission-mode bypassPermissions --disallowed-tools '
-            f'AskUserQuestion --autocompact 250000 --add-dir {tree} --add-dir {record} --plugin-dir {Path(__file__).resolve().parent.parent} '
+            f'AskUserQuestion --autocompact 250000 --add-dir {tree} --add-dir {record} --plugin-dir {Path(__file__).resolve().parent.parent.parent} '
             f'--settings {work / f"{item}.settings.json"}')
 
 

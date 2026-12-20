@@ -72,4 +72,4 @@ agrees to it, often from an accepted candidate in `memory/review/lessons.md`.
 **Evidence:** none yet; the team records how often findings under it are raised and kept.
 **Applies to:** new modules, abstractions, interfaces and duplicated code.
 **Severity:** MINOR
-**How to apply:** the order is safety first, then YAGNI, Occam's Razor, SOLID, DRY, Miller's Law, as set out in `/trampo-practices:code-principles`; read it, do not restate it. Cite the one or two that drive the finding.
+**How to apply:** the order is safety first, then YAGNI, Occam's Razor, SOLID, DRY, Miller's Law, as set out in `/trampo:code-principles`; read it, do not restate it. Cite the one or two that drive the finding.

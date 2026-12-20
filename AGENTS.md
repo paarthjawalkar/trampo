@@ -23,7 +23,9 @@ labelled as new in `docs/decisions.md`, with the reason the proven way could not
   cryptography. Every hook lets a call through when it cannot tell; the pre-push hook is the one that refuses.
 - **The docs say what the code does.** A change to a script changes the protocol, the skill and the constitution line
   that describe it, in the same commit. Delete what describes a removed feature.
-- **One version everywhere:** `core/.claude-plugin/plugin.json`, each mode's `plugin.json` and `module.md`, and
+- **One plugin, one version everywhere.** The repository root is the `trampo` plugin (`.claude-plugin/plugin.json`);
+  every path a skill or hook names starts at `${CLAUDE_PLUGIN_ROOT}`, the root, and `core/scripts/test_plugin.py`
+  fails on one that does not exist there. The version is in that manifest, each part's `module.md`, and
   `core/seeds/workspace.yaml`. The tests compare them.
 - Comments say why, never what. No change narration in code. Facts about how the system behaves go in `docs/`, not in
   comments.

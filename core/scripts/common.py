@@ -27,7 +27,7 @@ def runtime_session_id():
 
 
 def core_version():
-    return json.loads((HERE.parent / '.claude-plugin' / 'plugin.json').read_text())['version']
+    return json.loads((HERE.parent.parent / '.claude-plugin' / 'plugin.json').read_text())['version']
 
 
 def known_zone(name):

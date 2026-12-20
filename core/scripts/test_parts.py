@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""The parts a team can install without the core: each is listed in the marketplace at the core's version, declares no
-dependency, ships exactly the skills it names, reaches nothing outside its own folder, and ships only skills a mode
-calls as a step, directly or through another skill it ships. Every part, the core included, declares each slot verb it
-calls."""
+"""The parts that work without the core: each carries the core's version in its module.md, declares no dependency,
+ships exactly the skills it names, reaches nothing outside its own folder, and ships only skills a mode calls as a
+step, directly or through another skill it ships. Every part, the core included, declares each slot verb it calls."""
 import json
 import os
 import re
@@ -15,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import testenv  # noqa: E402
+import common  # noqa: E402
 import slot  # noqa: E402
 
 ROOT = HERE.parent.parent
@@ -27,10 +27,16 @@ WATCH = ROOT / 'modules/practices/skills/watch-change'
 MAC_ONLY = (r'\bdate\s+-[A-Za-z]*[vj]', r'\bstat\s+-f\b', r"\bsed\s+-i\s*''", r'\bdf\s+-g\b', r'\blaunchctl\b',
             r'\bosascript\b', r'\bpbcopy\b')
 MODES = sorted(d for d in (ROOT / 'modules').glob('mode-*') if d.is_dir())
-STEP = re.compile(r'/trampo-(' + '|'.join(PARTS) + r'):([\w-]+)')
+SKILL_PART = {skill: part for part, skills in PARTS.items() for skill in skills}
+STEP = re.compile(r'/trampo:([\w-]+)')
 SLOT_CALL = re.compile(r'slot\.py\s+\S+\s+([\w-]+)\s+([\w-]+)')
 CORE_SCRIPT = re.compile(r'core/scripts/(\w+\.py)')
 ALL_PARTS = [ROOT / 'core'] + sorted(d for d in (ROOT / 'modules').iterdir() if d.is_dir())
+
+
+def steps(text):
+    """(part, skill) for each planning or practices skill the text calls as `/trampo:<skill>`."""
+    return {(SKILL_PART[s], s) for s in STEP.findall(text) if s in SKILL_PART}
 
 
 def files(part):
@@ -76,20 +82,15 @@ def slot_calls(part, parts=ALL_PARTS):
 
 
 class Listed(unittest.TestCase):
-    def test_each_part_is_in_the_marketplace_under_its_own_name(self):
-        listed = {p['source']: p for p in json.loads((ROOT / '.claude-plugin/marketplace.json').read_text())['plugins']}
+    def test_the_plugin_reaches_each_parts_skills(self):
+        meta = json.loads((ROOT / '.claude-plugin/plugin.json').read_text())
         for part in PARTS:
-            entry = listed.get(f'./modules/{part}')
-            self.assertIsNotNone(entry, part)
-            self.assertEqual(entry['name'], f'trampo-{part}')
-            self.assertTrue(entry['description'])
+            self.assertIn(f'./modules/{part}/skills', meta['skills'], part)
 
     def test_each_manifest_carries_the_core_version_and_needs_nothing(self):
         for part in PARTS:
-            meta = json.loads((ROOT / 'modules' / part / '.claude-plugin/plugin.json').read_text())
-            self.assertEqual((meta['name'], meta['version'], meta['license']), (f'trampo-{part}', testenv.VERSION, 'Apache-2.0'))
-            self.assertNotIn('dependencies', meta, part)
             module = (ROOT / 'modules' / part / 'module.md').read_text()
+            self.assertNotIn('depends:', module, part)
             self.assertIn(f'name: {part}\n', module)
             self.assertIn(f'version: {testenv.VERSION}\n', module)
             self.assertNotIn('kind:', module)
@@ -109,27 +110,25 @@ class Boundary(unittest.TestCase):
     def test_nothing_names_the_core_a_workspace_path_or_another_parts_skill(self):
         for part in PARTS:
             names = other_skills(part)
-            plugins = [p['name'] for p in json.loads((ROOT / '.claude-plugin/marketplace.json').read_text())['plugins']
-                       if p['name'] != f'trampo-{part}']
+            own = '${CLAUDE_PLUGIN_ROOT}/modules/' + part + '/'
             self.assertTrue(files(part), f'modules/{part} ships nothing')
             for f in files(part):
-                text, rel = f.read_text(), f.relative_to(ROOT).as_posix()
+                rel = f.relative_to(ROOT).as_posix()
+                # the plugin root is the repository, so a part reaches its own files through modules/<part>/
+                text = f.read_text().replace(own, '${CLAUDE_PLUGIN_ROOT}/')
                 for token in WORKSPACE:
                     self.assertNotRegex(text, r'(?<![\w.-])' + re.escape(token), f'{rel} names {token}')
-                for name in plugins:
-                    self.assertNotIn(name, text, f'{rel} names the {name} plugin')
                 for name in names:
                     self.assertNotRegex(text, r'[`/:]' + re.escape(name) + r'\b' if '-' not in name else re.escape(name),
                                         f'{rel} names the {name} skill')
 
     def test_every_file_a_skill_points_to_is_shipped(self):
         for part in PARTS:
-            top = ROOT / 'modules' / part
             self.assertTrue(files(part), f'modules/{part} ships nothing')
             for f in files(part):
                 text = f.read_text()
                 for rel in re.findall(r'\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+\w)', text):
-                    self.assertTrue((top / rel).is_file(), f'{f.relative_to(ROOT)} points to {rel}')
+                    self.assertTrue(rel.startswith(f'modules/{part}/') and (ROOT / rel).is_file(), f'{f.relative_to(ROOT)} points to {rel}')
                 for rel in re.findall(r'`(reference/[\w.-]+\.md)`', text) if f.name == 'SKILL.md' else []:
                     self.assertTrue((f.parent / rel).is_file(), f'{f.relative_to(ROOT)} points to {rel}')
 
@@ -142,7 +141,7 @@ class Wired(unittest.TestCase):
                 if rel.split('/')[2] not in ('skills', 'seeds'):
                     continue
                 self.assertIsNone(re.search(r'(planning|practices) part is installed', text), f'{rel} makes a step optional')
-                called |= set(STEP.findall(text))
+                called |= steps(text)
         shipped = {(part, skill) for part, skills in PARTS.items() for skill in skills}
         self.assertEqual(sorted(called - shipped), [], 'called, but not shipped')
         todo = sorted(called)
@@ -157,8 +156,8 @@ class Wired(unittest.TestCase):
 
     def test_every_mode_that_calls_a_part_declares_it(self):
         for mode in MODES:
-            needs = json.loads((mode / '.claude-plugin/plugin.json').read_text()).get('dependencies', [])
-            called = {f'trampo-{part}' for text in mode_texts(mode).values() for part, _ in STEP.findall(text)}
+            needs = common.listed(common.parse_yaml((mode / 'module.md').read_text().split('---')[1]), 'depends')
+            called = {part for text in mode_texts(mode).values() for part, _ in steps(text)}
             self.assertEqual(sorted(called - set(needs)), [], f'{mode.name} calls a part it does not declare')
 
 

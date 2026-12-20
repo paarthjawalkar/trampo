@@ -1,6 +1,10 @@
 ---
 name: mode-card
 version: 0.10.6
+depends:
+  - core
+  - planning
+  - practices
 kind: card
 seeds:
   - seeds/modes/card.md

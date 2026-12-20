@@ -12,7 +12,7 @@ const CORE_ROOT = path.join(REPO_ROOT, "core");
 const HOOKS_PY = path.join(CORE_ROOT, "scripts", "hooks.py");
 const DOCTOR_PY = path.join(CORE_ROOT, "scripts", "doctor.py");
 
-const CLAUDE_SLASH_RE = /^\/trampo-([a-z0-9-]+):([a-z0-9-]+)(\s+[\s\S]*)?$/;
+const CLAUDE_SLASH_RE = /^\/trampo:([a-z0-9-]+)(\s+[\s\S]*)?$/;
 const TYPED_ENTRY = "trampo-typed";
 
 interface HookOutput {
@@ -84,29 +84,23 @@ function findWorkspace(startDir: string, sessionId?: string): string | null {
   return null;
 }
 
+// The Claude Code plugin's root is the repository, so every part's ${CLAUDE_PLUGIN_ROOT} is the package root here.
 function pluginRootForPath(filePath: string): string | null {
   const resolved = path.resolve(filePath);
-  const corePrefix = CORE_ROOT + path.sep;
-  if (resolved === CORE_ROOT || resolved.startsWith(corePrefix)) {
-    return CORE_ROOT;
-  }
-  const modulesRoot = path.join(REPO_ROOT, "modules") + path.sep;
-  if (resolved.startsWith(modulesRoot)) {
-    const rel = resolved.slice(modulesRoot.length);
-    const mod = rel.split(path.sep)[0];
-    if (mod) return path.join(REPO_ROOT, "modules", mod);
+  for (const top of [CORE_ROOT, path.join(REPO_ROOT, "modules")]) {
+    if (resolved === top || resolved.startsWith(top + path.sep)) return REPO_ROOT;
   }
   return null;
 }
 
 function expandPluginVars(text: string, pluginRoot: string): string {
-  if (!text.includes("CLAUDE_PLUGIN_ROOT") && !text.includes("/trampo-")) {
+  if (!text.includes("CLAUDE_PLUGIN_ROOT") && !text.includes("/trampo:")) {
     return text;
   }
   return text
     .replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, pluginRoot)
     .replace(/\$CLAUDE_PLUGIN_ROOT\b/g, pluginRoot)
-    .replace(/\/trampo-[a-z0-9-]+:([a-z0-9-]+)/g, "/skill:$1");
+    .replace(/\/trampo:([a-z0-9-]+)/g, "/skill:$1");
 }
 
 function runPython(script: string, args: string[], stdinPayload: unknown, timeoutMs = 15000): Promise<HookOutput> {
@@ -200,25 +194,20 @@ async function evaluateGate(
   return undefined;
 }
 
-function skillPart(part: string): string {
-  return part === "core" ? path.join(CORE_ROOT, "skills") : path.join(REPO_ROOT, "modules", part, "skills");
-}
-
-function insidePackage(file: string, top: string): boolean {
+function insidePackageSkills(file: string): boolean {
   try {
-    const real = fs.realpathSync(file);
-    const root = fs.realpathSync(top) + path.sep;
-    return real.startsWith(root);
+    const rel = path.relative(fs.realpathSync(REPO_ROOT), fs.realpathSync(file)).split(path.sep);
+    return (rel[0] === "core" && rel[1] === "skills") || (rel[0] === "modules" && rel.length > 3 && rel[2] === "skills");
   } catch {
     return false;
   }
 }
 
-function packageSkillRefusal(commands: readonly { name: string; sourceInfo?: { path?: string } }[], part: string, skill: string): string | null {
+function packageSkillRefusal(commands: readonly { name: string; sourceInfo?: { path?: string } }[], skill: string): string | null {
   const named = commands.filter((c) => c.name === `skill:${skill}`);
   const file = named.length === 1 ? named[0].sourceInfo?.path : undefined;
-  if (file && insidePackage(file, skillPart(part))) return null;
-  return `/skill:${skill} is not the skill the ${part} part of the Trampo package ships (${
+  if (file && insidePackageSkills(file)) return null;
+  return `/skill:${skill} is not a skill the Trampo package ships (${
     named.length === 0 ? "no skill of that name is loaded" : "a skill of that name comes from outside the package, or more than one is loaded"
   }), so it was not run. Remove the other skill of that name, or run the one you mean by its path.`;
 }
@@ -277,12 +266,12 @@ export default function trampoExtension(pi: ExtensionAPI) {
     if (event.source === "extension") return { action: "continue" };
     const m = CLAUDE_SLASH_RE.exec(event.text.trim());
     if (!m) return { action: "continue" };
-    const refusal = packageSkillRefusal(pi.getCommands(), m[1], m[2]);
+    const refusal = packageSkillRefusal(pi.getCommands(), m[1]);
     if (refusal) {
       if (ctx.hasUI) ctx.ui.notify(refusal, "error");
       return { action: "handled" };
     }
-    return { action: "transform", text: `/skill:${m[2]}${m[3] ?? ""}` };
+    return { action: "transform", text: `/skill:${m[1]}${m[2] ?? ""}` };
   });
 
   pi.on("session_start", async (event, ctx) => {

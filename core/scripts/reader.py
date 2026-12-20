@@ -20,6 +20,8 @@ import common
 
 ENV = 'TRAMPO_READ_ONLY'
 CORE = Path(__file__).resolve().parent.parent
+# the plugin's root is the repository: the hooks and every skill name their paths from there
+PLUGIN = CORE.parent
 # git's verbs that only read; any other is refused in a read worker, so a verb git adds later starts refused
 GIT_READS = ('', 'grep', 'show', 'log', 'ls-files', 'ls-tree', 'rev-parse', 'rev-list', 'cat-file', 'blame', 'diff', 'status',
              'merge-base', 'for-each-ref', 'show-ref', 'describe', 'name-rev', 'version', 'help')
@@ -91,7 +93,7 @@ def start(ws, unit, brief, into):
     return (f'cd {shlex.quote(str(own))} && env -u CLAUDE_CODE_CHILD_SESSION {ENV}={shlex.quote(str(own))} claude --bg '
             f'"$(cat {shlex.quote(str(text))})" --permission-mode dontAsk --strict-mcp-config --setting-sources project '
             f'--disallowed-tools '
-            + ' '.join(map(shlex.quote, off)) + f' --plugin-dir {shlex.quote(str(CORE))} --settings {shlex.quote(str(conf))}')
+            + ' '.join(map(shlex.quote, off)) + f' --plugin-dir {shlex.quote(str(PLUGIN))} --settings {shlex.quote(str(conf))}')
 
 
 def refusal(said):

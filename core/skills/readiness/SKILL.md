@@ -70,7 +70,7 @@ answers come back, walk again over what they changed; what that opens is one mor
 
 ## 5. A run's record and its verdict
 
-Write `sessions/<run>/readiness.md` from `${CLAUDE_PLUGIN_ROOT}/templates/readiness.md`, with `Verdict: READY`,
+Write `sessions/<run>/readiness.md` from `${CLAUDE_PLUGIN_ROOT}/core/templates/readiness.md`, with `Verdict: READY`,
 `Verdict: READY FOR <items>` or `Verdict: NOT READY` on its first line. A partial start is a valid verdict.
 Under `## Hosts`, one line per item names the hosts its work dials and no more (`- <item>: <host>, <host>`, or
 `- <item>: none`): dispatch gives each worker exactly its line and refuses an item that has none.

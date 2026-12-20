@@ -51,8 +51,8 @@ Verify every claim the card makes against the code and the data, then write into
 - **Premise check:** confirmed, or the list of discrepancies. Discrepancies go to the card as one comment (drafted,
   shown, posted on a yes with `slot.py . tracker comment <card> <file>`), and the run stops there. A fixture is part of
   the premise: any account, environment or sample the card names is a claim to verify before anything runs against it.
-  Draft the corrected text for that comment with `/trampo-planning:write-acceptance-criteria` (a story) or
-  `/trampo-planning:write-task-description` (a task or a bug), so the item is fixed at its source.
+  Draft the corrected text for that comment with `/trampo:write-acceptance-criteria` (a story) or
+  `/trampo:write-task-description` (a task or a bug), so the item is fixed at its source.
 - **Goal list:** the card cut into vertical slices, each buildable and checkable on its own, each with an estimate.
   Each slice states 3 to 5 criteria (each one a thing a test can check) and an expected size in changed lines outside
   tests. A slice expected over about 200 lines is split before slice one, not at pre-push. Map every requirement of the
@@ -119,8 +119,8 @@ back to the implementer with the evidence. A slice is done when its check passes
 recorded only once the main thread has run that test again itself.
 
 Every build brief carries a reuse step: before writing code, the helper searches for what already does the job and
-reuses it, weighing any structural choice with `/trampo-practices:code-principles`. When more than one fix would work,
-choose one with `/trampo-practices:code-principles` and write the choice and its reason in the record's Decisions table.
+reuses it, weighing any structural choice with `/trampo:code-principles`. When more than one fix would work,
+choose one with `/trampo:code-principles` and write the choice and its reason in the record's Decisions table.
 
 Every build brief also carries:
 
@@ -138,7 +138,7 @@ Every build brief also carries:
   changed behaviour the existing tests do not cover. A claim about what the dependency does is checked by reading the
   shipped code and diffing the two versions. Version age is not evidence.
 
-On a bug, the first slice reproduces it before anything is fixed, following `/trampo-practices:reproduce-first`.
+On a bug, the first slice reproduces it before anything is fixed, following `/trampo:reproduce-first`.
 
 ## 3. Full check, then share for review
 
@@ -196,7 +196,7 @@ On a bug, the first slice reproduces it before anything is fixed, following `/tr
 3. **A merge that starts the production deploy is not the deploy.** Watch the deploying step itself, record it as its
    own gate row, and watch passively afterwards: read health and logs (`slot.py . monitoring query <file>`), send
    production nothing whose cost nobody measured. When the change's failures only show over time (a job, a schedule,
-   an automation), watch it with `/trampo-practices:watch-change`, its last checkpoint covering the rarest event it reads.
+   an automation), watch it with `/trampo:watch-change`, its last checkpoint covering the rarest event it reads.
    Production reads (rule in `AGENTS.md`) run only through the redacting monitoring slot, in the main thread or its
    read-only helper, never inside a sandboxed worker, and going around the redaction needs a person's yes.
 4. When a change spans two things that release on different clocks, name the safe order before either ships.
@@ -283,7 +283,7 @@ first write a row for every message since the last one. The count that matters i
    that never discriminates. What it finds edits this file or the template now.
 4. **A discrepancy class goes back to its source.** Each class of discrepancy the premise check found (the shape that
    let the card be written wrong, not the card's facts) becomes one rule in the team's house style for work items,
-   which `/trampo-planning:write-acceptance-criteria` reads before every draft, so authors stop producing it.
+   which `/trampo:write-acceptance-criteria` reads before every draft, so authors stop producing it.
 5. Write the one line: what would have made this card need no improvable interaction.
 6. **System facts go to the runbooks.** List what this card learned about a system, as opposed to about the card: a
    moved screen, a renamed table, a sign-in step. Write each system's facts into `sessions/<item>/runbooks/<system>.md`

@@ -1,9 +1,0 @@
-{
-  "name": "trampo-planning",
-  "version": "0.10.6",
-  "description": "Trampo part: planning, drafting epics, work items, acceptance criteria and sizes; needs nothing",
-  "author": {
-    "name": "Trampo maintainers"
-  },
-  "license": "Apache-2.0"
-}

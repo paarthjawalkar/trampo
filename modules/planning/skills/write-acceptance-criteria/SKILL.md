@@ -10,7 +10,7 @@ Write acceptance criteria (AC) for a story or work item so it has a clear, testa
 without asking a question.
 
 Read the house style first: the file the project's CLAUDE.md or AGENTS.md names, or
-`${CLAUDE_PLUGIN_ROOT}/house-style.md`. It sets the default depth, the story frame, the markup and the rules the team
+`${CLAUDE_PLUGIN_ROOT}/modules/planning/house-style.md`. It sets the default depth, the story frame, the markup and the rules the team
 added from its own items' mistakes, which every draft keeps, LEAN or FULL.
 
 > Writing, not checking. If the person already has criteria and wants to know whether the code satisfies them, this
