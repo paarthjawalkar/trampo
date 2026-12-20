@@ -141,9 +141,12 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
   carry integer indexes (`.a.b[0]`, `.a[-1]`), and every named key in it is still checked; a jq option that takes a
   value before the filter (`-L`, `--arg`, `--indent`, an unknown long option) sends the call to the whole-text check.
   A shell grep or rg is also refused when it reaches a secret file its text does not name: through a link it names,
-  or in a folder a recursive search walks. grep walks with `-r`, `-R`, `--dereference-recursive` or `-d recurse`,
-  and with `-R` also through links; rg always walks, and counts a hidden file only with `--hidden`, `-.` or `-u`
-  given twice. A path the shell would still expand (`"$PWD"`, `~`, a glob) is not walked. A shell search over more
+  or in a folder a recursive search walks. The walk starts for grep spelled `-r`, `-R`, `--recursive`,
+  `--dereference-recursive`, `-d recurse`, `-drecurse` or `--directories=recurse` (and `--directories recurse`), and
+  follows links for `-R` and `--dereference-recursive`; rg always walks, and counts a hidden file only with
+  `--hidden`, `-.`, or `-u` given twice (`-uu`, `-u -u`, `--unrestricted` twice). Abbreviated long options
+  (`--recur`, `--dir=recurse`, `--dereference`, `--unr`) and a `-d` placed after a letter that takes a value in the
+  same word (`-Td recurse`) are not recognised, so those calls pass, as on main. A path the shell would still expand (`"$PWD"`, `~`, a glob) is not walked. A shell search over more
   than 5000 folders is not checked past that limit: it is judged by what the walk saw and otherwise let through, with
   the sandbox as the hard stop (the Grep tool still refuses past the limit). rg's `-L` follows links and prints matches, so it is not read as grep's quiet
   `-L`. A Grep glob is refused
