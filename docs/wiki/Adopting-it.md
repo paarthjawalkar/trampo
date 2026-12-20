@@ -19,7 +19,7 @@ The diagram answers: what are the steps, and where does a person have to agree?
 
 ```mermaid
 flowchart TD
-  a["1. Install the core plugin"] --> b["2. Install the parts you want"]
+  a["1. Install the trampo plugin"] --> b["2. Choose the parts<br/>in the interview"]
   b --> c["3. Open an empty folder,<br/>run the setup skill"]
   c --> d["4. Interview,<br/>one question at a time"]
   d --> e["5. One summary is shown"]

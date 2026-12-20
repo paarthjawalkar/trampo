@@ -79,5 +79,17 @@ class OnePlugin(unittest.TestCase):
         self.assertGreater(named, 20)
 
 
+    def test_a_launch_example_passes_the_plugin_root_and_the_migration_says_so(self):
+        # a launch program that passes the core folder loads the hooks with core/ as the root, and every hook then fails
+        docs = [ROOT / 'docs/agents.md', ROOT / 'docs/wiki/Controllers-and-agents.md']
+        for f in docs:
+            text = ' '.join(f.read_text().split())
+            for m in re.finditer(r'--plugin-dir\s+(\S+(?: \S+){0,4})', text):
+                self.assertNotIn('core', m.group(1), f'{f.relative_to(ROOT)}: {m.group(0)}')
+            self.assertIsNone(re.search(r"core plugin(?:'s folder|, named in the printed command by its folder)", text), f.relative_to(ROOT))
+        unreleased = (ROOT / 'CHANGELOG.md').read_text().split('## [', 2)[1]
+        self.assertRegex(' '.join(unreleased.split()), r'`launch` program[^.]*--plugin-dir[^.]*repository root')
+
+
 if __name__ == '__main__':
     unittest.main()

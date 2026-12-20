@@ -123,7 +123,7 @@ A standing grant is a written entry in `memory/shared/grants.md` that opens a ga
 
 ## Where the hooks live
 
-- The session hooks (the gate, the prompt counter, the start steps, the stop checks) come with the core plugin.
+- The session hooks (the gate, the prompt counter, the start steps, the stop checks) come with the trampo plugin.
 - Git's hooks are installed by a session start, inside the workspace repository's own `.git/hooks` folder. Nothing
   outside the repository is written.
 - The install writes `pre-push` and `prepare-commit-msg`. A hook already there is renamed to `<name>.next` and
